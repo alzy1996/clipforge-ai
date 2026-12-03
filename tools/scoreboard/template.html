@@ -1,0 +1,311 @@
+<title>Clip Brain Scoreboard</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: one person judges 10 clips fast, calm and exact
+   IDEA the ClipForge editor itself: its dark panels, its timeline, its review cards
+   PICTURE the 37:13 VOD track drawn to true time scale, 10 numbered clip blocks that turn green / red as Sam marks them
+   COLOUR product dark: ground #141517, panels #18191B / #1D1E20, ink #F2F3F5; skill orange, funny yellow, keep green, delete red
+   TYPE Inter 800 for numbers and titles + Inter 400/500 for text
+   LAYOUT laptop: title + tally row, the track full width, then 2 columns of cards; phone: title, tally, track, one card per screen, sticky verdict line */
+:root{color-scheme:dark;--bg:#141517;--p1:#18191B;--p2:#1D1E20;--p3:#222627;--line:#2E3134;--ink:#F2F3F5;--dim:#A9AEB4;--skill:#FC7827;--funny:#FFD60A;--keep:#34C77B;--del:#F0524F;--focus:#FFFFFF}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+header.band{padding-block:28px 8px}
+.top{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:flex-end;justify-content:space-between}
+h1{font-size:clamp(32px,4.2vw,44px);line-height:1.05;letter-spacing:-.02em;font-weight:800;margin:0}
+.sub{color:var(--dim);margin:8px 0 0;max-width:62ch}
+.tally{display:grid;grid-template-columns:repeat(4,auto);gap:4px 22px}
+.tally b{display:block;font-size:34px;line-height:1;font-weight:800;font-variant-numeric:tabular-nums}
+.tally span{font-size:13px;color:var(--dim);white-space:nowrap}
+.k b{color:var(--keep)}.d b{color:var(--del)}
+.track{margin-top:20px;background:var(--p1);border:1px solid var(--line);border-radius:10px;padding:14px 16px 10px}
+.tk-h{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--dim);margin-bottom:8px}
+.lanes{position:relative;height:118px}
+.bar{position:absolute;left:0;right:0;bottom:22px;height:22px;background:var(--p3);border-radius:4px}
+.blk{position:absolute;top:0;bottom:0;min-width:4px;border-radius:2px}
+.pin{position:absolute;width:30px;height:28px;margin-left:-15px;border-radius:6px;border:2px solid currentColor;background:var(--p2);color:var(--dim);font:800 14px/24px Inter,sans-serif;text-align:center;cursor:pointer;padding:0}
+.pin::after{content:"";position:absolute;left:50%;top:100%;width:1px;background:currentColor;height:var(--stem,8px)}
+.pin.skill{color:var(--skill)}.pin.funny{color:var(--funny)}
+.pin.keep{background:var(--keep);color:#0B2016;border-color:var(--keep)}.pin.del{background:var(--del);color:#2A0B0B;border-color:var(--del)}
+.pin.keep::after{background:var(--keep)}.pin.del::after{background:var(--del)}
+.ticks{position:absolute;left:0;right:0;bottom:0;height:18px;font-size:12px;color:var(--dim)}
+.ticks i{position:absolute;font-style:normal;transform:translateX(-50%);white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--dim);margin-top:8px}
+.legend s{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;text-decoration:none;vertical-align:-1px}
+main.band{padding-block:20px 120px}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.card{background:var(--p1);border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;grid-template-columns:minmax(0,46%) minmax(0,1fr);gap:14px;scroll-margin-top:16px}
+.card.keep{border-color:var(--keep)}.card.del{border-color:var(--del)}
+.media{background:#000;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;aspect-ratio:9/16}
+.media.w{aspect-ratio:16/9;align-self:start}
+.media video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.info{display:flex;flex-direction:column;gap:10px}
+.rk{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.rk b{font-size:40px;line-height:1;font-weight:800;letter-spacing:-.02em}
+.chip{font-size:13px;font-weight:600;border-radius:6px;padding:2px 8px;white-space:nowrap}
+.chip.skill{background:var(--skill);color:#2A1300}.chip.funny{background:var(--funny);color:#2A2300}
+.when{color:var(--ink);font-variant-numeric:tabular-nums}
+.why{display:flex;flex-wrap:wrap;gap:6px}
+.why span{font-size:13px;background:var(--p3);border:1px solid var(--line);border-radius:6px;padding:2px 8px}
+.meta{font-size:13px;color:var(--dim)}
+.fmt{display:flex;flex-wrap:wrap;gap:6px}
+.fmt button{font:500 13px Inter,sans-serif;color:var(--ink);background:var(--p2);border:1px solid var(--line);border-radius:6px;min-height:36px;padding:0 10px;cursor:pointer}
+.fmt button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.vv{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:auto}
+.v{font:800 16px Inter,sans-serif;min-height:52px;border-radius:8px;border:2px solid var(--line);background:var(--p2);color:var(--ink);cursor:pointer}
+.v.keep[aria-pressed=true]{background:var(--keep);border-color:var(--keep);color:#0B2016}
+.v.del[aria-pressed=true]{background:var(--del);border-color:var(--del);color:#2A0B0B}
+.v:hover,.fmt button:hover,.rs button:hover{border-color:var(--dim)}
+button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.v:disabled{opacity:.5;cursor:not-allowed}
+.rs{display:flex;flex-wrap:wrap;gap:6px}
+.rs button{font:500 13px Inter,sans-serif;min-height:36px;padding:0 10px;border-radius:18px;border:1px solid var(--line);background:var(--p2);color:var(--ink);cursor:pointer}
+.rs button[aria-pressed=true]{border-color:var(--del);color:var(--del)}
+h2{font-size:24px;line-height:1.15;letter-spacing:-.01em;margin:48px 0 6px;font-weight:800}
+.lead{color:var(--dim);margin:0 0 14px;max-width:72ch}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.panel{background:var(--p1);border:1px solid var(--line);border-radius:12px;padding:16px}
+.panel h3{margin:0 0 8px;font-size:16px}
+.panel p{margin:0;color:var(--dim);font-size:15px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+th{color:var(--dim);font-weight:500}
+.ok{color:var(--keep);font-weight:600}.bad{color:var(--del);font-weight:600}
+.rows{display:grid;gap:6px}
+.row{display:grid;grid-template-columns:7.5em minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:14px}
+.row i{display:block;height:12px;border-radius:3px;background:var(--dim)}
+.row i.hl{background:var(--skill)}
+.row span:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ac{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pair figure{margin:0}.pair img{width:100%;border-radius:6px;display:block;background:#000}
+.pair figcaption{font-size:13px;color:var(--dim);margin-top:4px}
+footer{position:fixed;left:0;right:0;bottom:0;background:var(--p2);border-top:1px solid var(--line);padding-top:10px;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:5}
+.foot{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+#line{font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.fr{display:flex;gap:12px;align-items:center}
+#copy{font:600 15px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:0;background:var(--ink);color:var(--bg);cursor:pointer}
+#save{font-size:13px;color:var(--dim);white-space:nowrap}
+.note{font-size:13px;color:var(--dim);margin-top:24px}
+@media(max-width:980px){.cards{grid-template-columns:minmax(0,1fr)}.grid3,.ac{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){#vodname{display:none}#qc th:nth-child(n+6):not(:last-child),#qc td:nth-child(n+6):not(:last-child){display:none}.card{grid-template-columns:minmax(0,1fr)}.media{max-height:72vh}.tally{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 12px;width:100%}.tally b{font-size:28px}table{font-size:13px}th,td{padding:6px 4px}.row{grid-template-columns:6.5em minmax(0,1fr) 4.8em}}
+@media(prefers-reduced-motion:no-preference){.card{transition:border-color .15s}}
+</style>
+
+<header class="band"><div class="wrap">
+  <div class="top">
+    <div>
+      <h1 id="h1">Clip Brain v0</h1>
+      <p class="sub" id="sub"></p>
+    </div>
+    <div class="tally" aria-live="polite">
+      <div class="k"><b id="nk">0</b><span>KEEP</span></div>
+      <div class="d"><b id="nd">0</b><span>DELETE</span></div>
+      <div><b id="nl">10</b><span>Left</span></div>
+      <div><b id="nf">0/5</b><span>Funny kept</span></div>
+    </div>
+  </div>
+  <div class="track">
+    <div class="tk-h"><span>Where the 10 clips sit in the VOD (true time scale)</span><span id="vodname"></span></div>
+    <div class="lanes" id="lanes"><div class="bar" id="bar"></div><div class="ticks" id="ticks"></div></div>
+    <div class="legend"><span><s style="background:var(--skill)"></s>Skill</span><span><s style="background:var(--funny)"></s>Funny</span><span><s style="background:var(--keep)"></s>KEEP</span><span><s style="background:var(--del)"></s>DELETE</span><span>Tap a number to jump to its clip</span></div>
+  </div>
+</div></header>
+
+<main class="band"><div class="wrap">
+  <div class="cards" id="cards"></div>
+
+  <h2>Measured on this run</h2>
+  <p class="lead" id="mlead"></p>
+  <div class="grid3" id="facts"></div>
+
+  <h2>Loudness and frames, every file</h2>
+  <p class="lead">Each export is measured after encoding. Target −14 LUFS ± 1, true peak ≤ −1 dBTP, exact frame count. Both formats share one audio mix, so their numbers match.</p>
+  <div class="scroll"><table id="qc"></table></div>
+
+  <h2>Time per stage</h2>
+  <p class="lead" id="tlead"></p>
+  <div class="rows" id="times"></div>
+
+  <h2>9:16 layout A vs layout C</h2>
+  <p class="lead" id="aclead"></p>
+  <div class="ac" id="ac"></div>
+  <p class="note" id="note"></p>
+</div></main>
+
+<footer class="band"><div class="wrap foot">
+  <div id="line">KEEP – · DELETE –</div>
+  <div class="fr"><span id="save">Loading saved marks…</span><button id="copy" type="button">Copy line</button></div>
+</div></footer>
+
+<script>
+{
+const B = /*BOARD*/null;
+const X = B.extra || {}, CP = X.copy || {};   // measured extras + the VOD-specific words (see vod1_extra.json)
+const REASONS = ["Nothing happens", "Starts wrong", "Ends wrong", "Too long"];
+const $ = s => document.querySelector(s);
+const esc = v => String(v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const mmss = t => { t = Math.max(0, t); return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0"); };
+const id = c => "c" + String(c.rank).padStart(2, "0");
+const db1 = v => Number(v).toFixed(1).replace("-", "\u2212");   // −13.6, true minus sign
+const marks = {};          // c01 → {verdict, reasons}
+let db = null, canWrite = true, ready = false;
+const chain = {};          // one write at a time per document
+
+$("#vodname").textContent = B.vod;
+$("#h1").textContent = CP.title || "Clip Brain v0";
+$("#aclead").textContent = CP.ac_lead || "";
+$("#note").textContent = CP.note || "";
+$("#sub").textContent = `${CP.game || "Game"} · ${mmss(B.duration)} · ${B.clips.length} clips picked by the engine (${B.clips.filter(c => c.kind === "funny").length} funny, ${B.clips.filter(c => c.kind === "skill").length} skill). Watch each one, then press KEEP or DELETE.`;
+
+function fmts(c) {
+  const f = [["916", "9:16"], ["169", "16:9"]];
+  if (c.has_c) f.push(["C", "9:16 layout C"]);
+  if (c.full && c.full["9x16"]) f.push(["f916", "Full 9:16"], ["f169", "Full 16:9"]);
+  return f;
+}
+function src(c, f) {
+  const b = "media/" + id(c);
+  return {"916": [b + "_916.mp4", b + "_916.jpg", 0], "169": [b + "_169.mp4", b + "_169.jpg", 1], "C": [b + "_C.mp4", b + "_C.jpg", 0],
+          "f916": ["media/" + c.full["9x16"]?.file, b + "_916.jpg", 0], "f169": ["media/" + c.full["16x9"]?.file, b + "_169.jpg", 1]}[f];
+}
+$("#cards").innerHTML = B.clips.map(c => {
+  const k = id(c), [v, p] = src(c, "916");
+  const q = c.qc["9x16"];
+  return `<article class="card" id="${k}">
+    <div class="media" id="m-${k}"><video id="v-${k}" src="${esc(v)}" poster="${esc(p)}" preload="none" controls playsinline></video></div>
+    <div class="info">
+      <div class="rk"><b>#${c.rank}</b><span class="chip ${esc(c.kind)}">${c.kind === "funny" ? "Funny" : "Skill"}</span><span class="when">${esc(c.start)} – ${esc(c.end)} · ${c.len.toFixed(1)} s</span></div>
+      <div class="why">${c.why.map(w => `<span>${esc(w)}</span>`).join("")}</div>
+      <div class="meta">Score ${c.score.toFixed(2)} · ${db1(q.lufs)} LUFS · peak ${db1(q.tp)} dBTP · ${c.passes} loudness passes · captions: ${c.captions === "none" ? "off (no clear speech)" : esc(c.captions)}</div>
+      <div class="fmt" role="group" aria-label="Format">${fmts(c).map(([f, n], i) => `<button type="button" data-k="${k}" data-f="${f}" aria-pressed="${i === 0}">${n}</button>`).join("")}</div>
+      <div class="vv"><button type="button" class="v keep" data-k="${k}" data-v="keep" aria-pressed="false">KEEP</button><button type="button" class="v del" data-k="${k}" data-v="delete" aria-pressed="false">DELETE</button></div>
+      <div class="rs" id="r-${k}" hidden>${REASONS.map(r => `<button type="button" data-k="${k}" data-r="${esc(r)}" aria-pressed="false">${esc(r)}</button>`).join("")}</div>
+    </div></article>`;
+}).join("");
+
+// --- the track -------------------------------------------------------------------------------
+const lanes = $("#lanes");
+lanes.insertAdjacentHTML("beforeend", B.clips.map(c => `<button type="button" class="pin ${esc(c.kind)}" id="p-${id(c)}" data-k="${id(c)}" aria-label="Clip ${c.rank}, ${esc(c.start)}">${c.rank}</button>`).join(""));
+$("#bar").innerHTML = B.clips.map(c => `<span class="blk" id="b-${id(c)}" style="left:${(100 * c.in / B.duration).toFixed(3)}%;width:${(100 * (c.out - c.in) / B.duration).toFixed(3)}%;background:var(--${c.kind === "funny" ? "funny" : "skill"})"></span>`).join("");
+function drawTrack() {
+  const W = lanes.clientWidth, laneH = 32, base = 50, half = 17;   // base = bar top (44) + 6
+  const step = W < 520 ? 600 : 300;
+  let t = "";
+  for (let s = 0; s <= B.duration; s += step) t += `<i style="left:${(100 * s / B.duration).toFixed(2)}%">${mmss(s)}</i>`;
+  $("#ticks").innerHTML = t;
+  const last = [];       // right edge (px) per lane; a pin goes to the lowest lane where it fits
+  [...B.clips].sort((a, b) => a.in - b.in).forEach(c => {
+    const x = Math.min(Math.max(W * ((c.in + c.out) / 2) / B.duration, 15), W - 15);
+    let lane = 0;
+    while (last[lane] !== undefined && x - half < last[lane]) lane++;
+    last[lane] = x + half;
+    const el = $("#p-" + id(c));
+    el.style.left = x + "px";
+    el.style.top = "auto";
+    el.style.bottom = (base + lane * laneH) + "px";
+    el.style.setProperty("--stem", (8 + lane * laneH) + "px");
+  });
+  lanes.style.height = (base + last.length * laneH + 2) + "px";
+}
+const ro = new ResizeObserver(drawTrack); ro.observe(lanes);
+lanes.addEventListener("click", e => { const b = e.target.closest(".pin"); if (b) $("#" + b.dataset.k).scrollIntoView({behavior: "smooth", block: "start"}); });
+
+// --- marks -------------------------------------------------------------------------------------
+function render() {
+  let nk = 0, nd = 0, nf = 0;
+  const keep = [], del = [];
+  B.clips.forEach(c => {
+    const k = id(c), m = marks[k] || {}, v = m.verdict || null;
+    $("#" + k).className = "card" + (v === "keep" ? " keep" : v === "delete" ? " del" : "");
+    $("#p-" + k).className = `pin ${c.kind}` + (v === "keep" ? " keep" : v === "delete" ? " del" : "");
+    document.querySelectorAll(`.v[data-k="${k}"]`).forEach(b => { b.setAttribute("aria-pressed", String(b.dataset.v === v)); b.disabled = !canWrite; });
+    const rs = $("#r-" + k); rs.hidden = v !== "delete";
+    rs.querySelectorAll("button").forEach(b => { b.setAttribute("aria-pressed", String((m.reasons || []).includes(b.dataset.r))); b.disabled = !canWrite; });
+    if (v === "keep") { nk++; keep.push(c.rank); if (c.kind === "funny") nf++; }
+    if (v === "delete") { nd++; del.push(c.rank + ((m.reasons || []).length ? ` (${m.reasons.join(", ").toLowerCase()})` : "")); }
+  });
+  $("#nk").textContent = nk; $("#nd").textContent = nd; $("#nl").textContent = B.clips.length - nk - nd;
+  $("#nf").textContent = `${nf}/${B.clips.filter(c => c.kind === "funny").length}`;
+  $("#line").textContent = `KEEP ${keep.join(" ") || "–"} · DELETE ${del.join(" ") || "–"}`;
+}
+function saveState(t) { $("#save").textContent = t; }
+function write(k, next) {
+  const c = B.clips.find(x => id(x) === k), prev = marks[k];
+  if (next) marks[k] = next; else delete marks[k];
+  render();
+  if (!db) { saveState("Not saved here: copy the line"); return; }
+  saveState("Saving…");
+  const ref = db.collection("labels").doc(k);
+  chain[k] = (chain[k] || Promise.resolve()).then(() => next ? ref.set({rank: c.rank, clip_id: c.id, verdict: next.verdict, reasons: next.reasons || [], at: new Date().toISOString()}) : ref.delete())
+    .then(() => saveState("Saved"), e => {
+      if (prev) marks[k] = prev; else delete marks[k];
+      if (e && e.code === "invalid_argument") canWrite = false;
+      saveState(canWrite ? "Not saved, try again" : "View only: marks can't be saved");
+      render();
+    });
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || !b.dataset.k) return;
+  const k = b.dataset.k, m = marks[k] || {};
+  if (b.dataset.v) write(k, m.verdict === b.dataset.v ? null : {verdict: b.dataset.v, reasons: []});
+  else if (b.dataset.r) {
+    const r = new Set(m.reasons || []); r.has(b.dataset.r) ? r.delete(b.dataset.r) : r.add(b.dataset.r);
+    write(k, {verdict: "delete", reasons: REASONS.filter(x => r.has(x))});
+  } else if (b.dataset.f) {
+    const c = B.clips.find(x => id(x) === k), [v, p, wide] = src(c, b.dataset.f), vid = $("#v-" + k);
+    vid.pause(); vid.poster = p; vid.src = v; $("#m-" + k).classList.toggle("w", !!wide);
+    b.parentNode.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  }
+});
+$("#copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("#line").textContent); $("#copy").textContent = "Copied"; }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($("#line")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); $("#copy").textContent = "Selected: copy it"; }
+  setTimeout(() => { $("#copy").textContent = "Copy line"; }, 2000);
+});
+
+// --- measured -------------------------------------------------------------------------------------
+const fails = B.clips.reduce((n, c) => n + Object.values(c.qc).filter(q => !q.pass).length, 0);
+const nfiles = B.clips.reduce((n, c) => n + Object.keys(c.qc).length, 0);
+const L = B.clips.flatMap(c => Object.values(c.qc).map(q => q.lufs)), T = B.clips.flatMap(c => Object.values(c.qc).map(q => q.tp));
+$("#mlead").textContent = `Cloud test box: 4 CPU cores, no GPU, so every file was encoded with ${B.encoder}. On your RTX 3070 the engine uses NVENC and CUDA instead.`;
+const g = X.gate || {};
+$("#facts").innerHTML = [
+  ["Loudness QC", `${nfiles - fails} of ${nfiles} files pass. Loudness ${db1(Math.min(...L))} to ${db1(Math.max(...L))} LUFS, true peak ${db1(Math.min(...T))} to ${db1(Math.max(...T))} dBTP.`],
+  ["Captions", `${CP.captions_intro || ""} The gate removed ${g.total} unsure or false lines (${g.low_prob} unsure, ${g.repeat_text} repeated, ${g.blocklist} known fake lines). ${g.kept_note || ""} ${CP.captions_outro || ""}`],
+  ["Funny vs skill", CP.kinds || ""]
+].map(([h, p]) => `<div class="panel"><h3>${esc(h)}</h3><p>${esc(p)}</p></div>`).join("");
+$("#qc").innerHTML = `<thead><tr><th>#</th><th>Kind</th><th>Length</th><th>LUFS</th><th>Peak dBTP</th><th>Frames</th><th>Passes</th><th>16:9 MB</th><th>9:16 MB</th><th>QC</th></tr></thead><tbody>` +
+  B.clips.map(c => { const a = c.qc["16x9"], b = c.qc["9x16"], ok = a.pass && b.pass;
+    return `<tr><td>${c.rank}</td><td>${c.kind === "funny" ? "Funny" : "Skill"}</td><td>${c.len.toFixed(1)} s</td><td>${db1(a.lufs)}</td><td>${db1(a.tp)}</td><td>${esc(a.frames)}</td><td>${c.passes}</td><td>${(c.bytes["16x9"] / 1e6).toFixed(1)}</td><td>${(c.bytes["9x16"] / 1e6).toFixed(1)}</td><td class="${ok ? "ok" : "bad"}">${ok ? "Pass" : "Fail"}</td></tr>`; }).join("") + `</tbody>`;
+const st = X.times || [];
+const tmax = Math.max(...st.map(s => s[1]));
+$("#tlead").textContent = X.time_note || "";
+$("#times").innerHTML = st.map(([n, s, hl]) => `<div class="row"><span>${esc(n)}</span><span><i class="${hl ? "hl" : ""}" style="width:${Math.max(0.6, 100 * s / tmax).toFixed(1)}%"></i></span><span>${s < 10 ? s.toFixed(1) : Math.round(s)} s</span></div>`).join("");
+$("#ac").innerHTML = B.clips.filter(c => c.has_c).map(c => `<div class="pair"><figure><img src="media/${id(c)}_916.jpg" alt="Clip ${c.rank}, layout A" loading="lazy"><figcaption>#${c.rank} layout A</figcaption></figure><figure><img src="media/${id(c)}_C.jpg" alt="Clip ${c.rank}, layout C" loading="lazy"><figcaption>#${c.rank} layout C</figcaption></figure></div>`).join("");
+render();
+
+// --- saved marks (db) ----------------------------------------------------------------------------
+(async () => {
+  const cl = window.claude;
+  try { db = cl && cl.use ? await cl.use("db") : null; } catch (e) { db = null; }
+  if (!db) { saveState("Not saved here: copy the line"); return; }
+  try { const u = await cl.use("user"); if (u) { const ce = await u.canEdit(); if (ce === false) canWrite = false; } } catch (e) {}
+  const timer = setTimeout(() => { if (!ready) saveState("Saved marks can't be reached yet"); }, 10000);
+  db.collection("labels").onSnapshot(snap => {
+    for (const k of Object.keys(marks)) delete marks[k];
+    snap.docs.forEach(d => { const x = d.data(); if (x && (x.verdict === "keep" || x.verdict === "delete")) marks[d.id] = {verdict: x.verdict, reasons: Array.isArray(x.reasons) ? x.reasons.filter(r => REASONS.includes(r)) : []}; });
+    if (!snap.metadata.fromCache) { ready = true; clearTimeout(timer); saveState(canWrite ? (snap.empty ? "Marks save here" : "Saved") : "View only"); }
+    render();
+  }, e => { clearTimeout(timer); saveState("Saved marks unavailable: copy the line"); });
+})();
+}
+</script>

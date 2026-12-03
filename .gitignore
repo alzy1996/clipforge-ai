@@ -1,0 +1,78 @@
+# --- Recordings, media, audio dumps (never in git) ---
+*.mp4
+*.mkv
+*.mov
+*.flv
+*.avi
+*.webm
+*.wav
+*.flac
+*.m4a
+*.aac
+*.npz
+
+# --- Images: third-party reference screenshots never go in git ---
+# Only our own images are allowed, in the folders re-included below.
+*.png
+*.jpg
+*.jpeg
+*.webp
+!docs/img/**
+!app/src/assets/**
+!app/public/**
+!app/src-tauri/icons/**
+
+# --- AI models + binaries (downloaded / fetched by tools, pinned by SHA-256) ---
+*.gguf
+*.onnx
+*.bin
+*.safetensors
+*.pt
+*.exe
+*.dll
+*.msi
+*.msix
+*.zip
+*.7z
+/app/src-tauri/binaries/
+/models/
+
+# --- Caption fonts (tools/fetch_fonts.py, pinned by SHA-256, SIL OFL; bundled by the installer) ---
+/engine/assets/fonts/
+*.ttf
+*.otf
+
+# --- Secrets (never in git) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# --- Build output, caches, local state ---
+node_modules/
+/app/dist/
+/app/src-tauri/target/
+/engine/build/
+/engine/dist/
+__pycache__/
+*.egg-info/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+/cache/
+*.log
+*.db
+*.db-wal
+*.db-shm
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

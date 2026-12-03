@@ -1,0 +1,63 @@
+{
+  "schema": "clipforge.profile/1",
+  "id": "helldivers2",
+  "extends": "generic",
+  "version": 1,
+  "title": "Helldivers 2",
+  "status": "draft",
+  "camera": "third_person",
+  "match": {"filename": ["(?i)hell\\s*divers\\s*(2|ii)"]},
+  "rois": {"banner_top":   [0.355, 0.066, 0.290, 0.036],
+           "comms_bottom": [0.200, 0.945, 0.600, 0.050],
+           "pickup_right": [0.780, 0.400, 0.215, 0.090],
+           "world_center": [0.300, 0.300, 0.400, 0.350],
+           "menu_left":    [0.020, 0.060, 0.160, 0.360],
+           "squad_left":   [0.020, 0.730, 0.180, 0.100]},
+  "events": [
+    {"id": "bot_drop",    "roi": "banner_top",   "pattern": "(?i)bot\\s*drop\\s*detected",
+     "score": "skill", "weight": 0.6, "window": [2, 20], "verified": true,
+     "note": "VOD #1: 11 drops in 37 min; the banner stays about 30 s."},
+    {"id": "mission_end", "roi": "comms_bottom",
+     "pattern": "(?i)extract\\s*with\\s*hono(u)?r|done\\s*your\\s*duty|carved\\s*another\\s*foothold",
+     "score": "skill", "weight": 0.5, "window": [40, 5], "verified": true,
+     "note": "Democracy Officer end-of-mission lines only: the same speaker also talks at mission start (VOD #1 0:08)."},
+    {"id": "rare_sample", "roi": "pickup_right", "pattern": "(?i)rare\\s*sample", "exclude": "(?i)dropped",
+     "score": "skill", "weight": 0.1, "window": [6, 4], "verified": true,
+     "note": "ACQUIRED RARE SAMPLE. A DROPPED sample is a death side effect, not a pickup."},
+    {"id": "player_down", "roi": "world_center", "pattern": "(?i)eliminated|killed\\s*by",
+     "score": "funny", "weight": 0.6, "window": [15, 5], "verified": true,
+     "note": "YOUR death screen: ELIMINATED + 'Killed by <cause>' + ITEMS DROPPED, 1 s after the death, on screen about 5 s (VOD #1 17:08)."},
+    {"id": "teammate_down", "roi": "world_center", "pattern": "(?i)reinforce\\W*dead\\W*teammates",
+     "score": "funny", "weight": 0.3, "window": [15, 5], "verified": true,
+     "note": "Shown when a teammate dies, on screen about 1 s (VOD #1: 6 times)."},
+    {"id": "shuttle_landing", "roi": "banner_top", "pattern": "(?i)shuttle\\s*landing",
+     "score": "skill", "weight": 0.0, "window": [30, 10], "verified": true,
+     "note": "Candidate: the extraction shuttle arriving (possible climax). Seen on VOD #1."},
+    {"id": "respawn_drop", "roi": "world_center", "pattern": "(?i)reinforce", "exclude": "(?i)dead|teammate|request",
+     "score": "funny", "weight": 0.0, "window": [45, 5], "verified": true,
+     "note": "Candidate: the in-world REINFORCE beacon (+ distance) when a dead player is called back (VOD #1 17:26)."},
+    {"id": "dropped_item", "roi": "pickup_right", "pattern": "(?i)\\bdropped\\b",
+     "score": "funny", "weight": 0.0, "window": [15, 5], "verified": true,
+     "note": "Candidate: '<player> DROPPED <item>', a side effect of any squad member's death."}
+  ],
+  "rejected": [
+    {"text": "Mission Control warning: you are in range of enemy artillery / you are leaving the mission area",
+     "roi": "comms_bottom",
+     "why": "Ambient zone warnings: 30 times in VOD #1 (37 min), not tied to a play. Was mc_warning (skill 0.3)."},
+    {"text": "Democracy Officer start-of-mission lines", "roi": "comms_bottom",
+     "why": "Mission start, not the end (VOD #1 0:08). mission_end now matches the end-of-mission lines only."},
+    {"text": "Tremors Detected", "roi": "banner_top", "why": "Planet hazard banner, not a play."},
+    {"text": "REINFORCE ... Activating", "roi": "menu_left",
+     "why": "Calling a teammate back, 10-30 s after the death the world_center cues already mark. Plain REINFORCE list text is there whenever the stratagem menu is open."},
+    {"text": "<player> REINFORCE AVAILABLE", "roi": "squad_left",
+     "why": "Marks every dead squad member, but the squad list always shows text, so the text-presence trigger cannot see it appear. P3: a per-row check."}
+  ],
+  "kill_feed": null,
+  "weights": {
+    "skill": {"kills": 0.00, "event": 0.35, "action": 0.25, "loud": 0.20, "motion": 0.20}
+  },
+  "tuning": {
+    "ocr": {"text_on": {"banner_top": 0.06, "comms_bottom": 0.015, "pickup_right": 0.03, "world_center": 0.008}}
+  },
+  "vertical": {"crop_x": 0.5, "caption_y": {"916_A": 0.25}}
+}
