@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clipforge-engine"
+version = "0.1.0"
+description = "ClipForge (codename) engine: finds skill + funny clips in gameplay recordings, offline."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "numpy>=2.0",
+  "onnxruntime>=1.18",
+  "rapidocr-onnxruntime==1.4.4",
+  "faster-whisper==1.2.1",
+  "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+# Only for tools/yamnet_to_onnx.py (build-time model conversion, never shipped).
+tools = ["onnx>=1.16", "h5py>=3.10"]
+
+[project.scripts]
+clipforge = "clipforge_engine.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["clipforge_engine*"]
+
+[tool.setuptools.package-data]
+clipforge_engine = ["migrations/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "media: needs ffmpeg + ffprobe on PATH (synthetic fixtures made on the fly)",
+  "models: needs downloaded model files (skipped when missing)",
+  "slow: takes more than ~10 s",
+]

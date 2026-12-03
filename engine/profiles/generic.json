@@ -1,0 +1,50 @@
+{
+  "schema": "clipforge.profile/1",
+  "id": "generic",
+  "version": 1,
+  "title": "Any game",
+  "status": "default",
+  "match": {"filename": []},
+  "rois": {},
+  "events": [],
+  "kill_feed": null,
+  "weights": {
+    "funny": {"laugh": 0.40, "scream": 0.15, "contrast": 0.25, "loud": 0.10, "event": 0.10},
+    "skill": {"kills": 0.45, "event": 0.20, "action": 0.15, "loud": 0.10, "motion": 0.10}
+  },
+  "audio_groups": {
+    "laugh": ["Laughter", "Baby laughter", "Giggle", "Snicker", "Belly laugh", "Chuckle, chortle"],
+    "scream": ["Screaming", "Shout", "Yell", "Bellow", "Whoop"],
+    "cheer": ["Cheering", "Applause", "Crowd"],
+    "explosion": ["Explosion", "Boom"],
+    "gunfire": ["Gunshot, gunfire", "Machine gun", "Fusillade", "Artillery fire", "Cap gun"],
+    "speech": ["Speech", "Conversation", "Narration, monologue"]
+  },
+  "audio_norm": {"laugh": [0.05, 0.35], "scream": [0.05, 0.35], "cheer": [0.05, 0.35],
+                 "explosion": [0.10, 0.40], "gunfire": [0.10, 0.40]},
+  "pick": {
+    "thresholds": {"audio": 0.35, "action": 0.35, "contrast": 0.30, "loud": 0.40},
+    "nms_s": 5, "max_inactive": 0.5,
+    "top_n_per_hour": 8, "top_n_min": 10, "top_n_max": 20,
+    "merge_gap_s": 3, "min_len_s": 6, "max_len_s": 60, "max_per_5min": 3,
+    "window": {"laugh": [10, 5], "scream": [10, 5], "contrast": [8, 6], "loud": [6, 6],
+               "action": [6, 6], "kill": [4, 4], "mark": [25, 5]}
+  },
+  "tuning": {
+    "analysis_lufs": -23,
+    "tracks":   {"samples": 3, "sample_s": 60, "silent_lufs": -60, "dup_corr": 0.95, "dup_lufs_lu": 0.5,
+                 "dup_max_lag_s": 0.25, "mic_speech_min": 0.5, "mic_game_max": 0.2, "quiet_lufs": -30},
+    "signals":  {"base_audio_s": 150, "base_loud_s": 60, "loud_db": [3, 12], "contrast_db": [4, 12],
+                 "contrast_before_s": [-6, -1], "contrast_after_s": [0, 3], "top_k": 3,
+                 "silent_lufs": -70, "motion_block_s": 10},
+    "inactive": {"black_luma": 0.07, "black_std": 0.03, "frozen_motion": 0.5, "frozen_s": 3},
+    "ocr":      {"change_min": 12, "stable_max": 4, "max_calls_per_3h": 2000, "event_merge_s": 10},
+    "snap":     {"in_search_s": [-2, 1], "silence_min_s": 0.3, "out_after_word_s": 0.4,
+                 "laugh_end": 0.2, "laugh_end_hold_s": 1, "laugh_max_extend_s": 6, "out_search_s": 2},
+    "words":    {"speech_skip": 0.05, "pad_s": [3, 8]},
+    "director": {"keep_base": 0.4, "keep_gain": 0.6, "drop_factor": 0.2},
+    "mark_floor": 0.9
+  },
+  "vertical": {"crop_x": 0.5,
+               "caption_y": {"916_A": 0.68, "916_B": 0.42, "916_C": 0.72, "169": 0.85}}
+}

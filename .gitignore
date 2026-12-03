@@ -53,6 +53,7 @@ node_modules/
 /engine/build/
 /engine/dist/
 __pycache__/
+*.egg-info/
 *.pyc
 .venv/
 .pytest_cache/
