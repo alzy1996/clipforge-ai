@@ -1,0 +1,68 @@
+{
+ "extra": {
+  "gate": {
+   "total": 33,
+   "low_prob": 20,
+   "repeat_text": 9,
+   "blocklist": 4,
+   "kept_note": "Only 8 words passed: 1 in clip 1 (below the 2-word minimum) and a 7-word sentence that starts 5 s after clip 3 ends, so no clip got burned captions."
+  },
+  "times": [
+   [
+    "INGEST",
+    5.1,
+    false
+   ],
+   [
+    "HEAR",
+    35.8,
+    false
+   ],
+   [
+    "SEE",
+    72.1,
+    false
+   ],
+   [
+    "PICK",
+    0.1,
+    false
+   ],
+   [
+    "WORDS",
+    96.7,
+    true
+   ],
+   [
+    "SNAP",
+    0.1,
+    false
+   ],
+   [
+    "PREVIEW",
+    3.4,
+    false
+   ],
+   [
+    "RENDER A",
+    263.9,
+    true
+   ],
+   [
+    "RENDER C",
+    241.9,
+    true
+   ]
+  ],
+  "time_note": "One full job on the 37:13 VOD took about 8 minutes of compute on the 4-core cloud box (7 min 57 s with layout A). WORDS and RENDER, in orange, are the stages your GPU takes over: CUDA for Whisper, NVENC for the encodes.",
+  "copy": {
+   "title": "Clip Brain v0 · VOD #1",
+   "game": "Helldivers 2",
+   "captions_intro": "VOD #1 has no mic track (track 2 is silent), so Whisper only hears teammates in game chat.",
+   "captions_outro": "The real caption test needs VOD #2 with your voice.",
+   "kinds": "5 funny clips come from laughs and down / death cues in the game mix, 5 skill clips from HUD events (bot drops, samples, mission end) and loud action. Pass mark: 6 of 10 KEEP on funny, measured on VOD #2.",
+   "ac_lead": "A crops the middle 404 × 720 of the 720p frame and enlarges it 2.67×, so it looks soft. C keeps the whole frame at 1080 × 608 with a blurred copy behind it: sharper, but the action is smaller. The same moment from clips 1, 4 and 7; play C from each card's buttons.",
+   "note": "Preview copies are made smaller to load fast (9:16 at 540 × 960, 16:9 at 854 × 480). Clip 6 also has its real export files (“Full 9:16” / “Full 16:9”) so the true sharpness can be judged. VOD media stays in this private page and never goes into git."
+  }
+ }
+}
