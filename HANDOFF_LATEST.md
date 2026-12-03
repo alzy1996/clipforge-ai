@@ -77,25 +77,27 @@
 - **Export loudness:** gain + 4× oversampled limiter, measured on the encoded file. Rejected: `loudnorm` linear (fell back to dynamic) and a compressor variant (LRA 3.5).
 - **UI preview build:** one source HTML + patch scripts that assert the exact match count of every replacement before writing (all-or-nothing) + Playwright probes for overflow, contrast, hit sizes and glyph order at 7 widths × 2 languages × 14 states.
 - **Owner review:** independent reviewer → FIXES; every claim re-checked on VOD #1 before the docs changed.
+- **YAMNet:** our own converter `tools/yamnet_to_onnx.py` (Google `yamnet.h5`, SHA-256 pinned) — no TensorFlow at runtime. Model folder: `<data>/models/yamnet` (dev data dir in this session: scratchpad `cfdata3`). Tests read `CLIPFORGE_YAMNET_DIR`.
+- **Level check:** 40 ESC-50 laugh clips + 10 fireworks clips (CC BY-NC, test data only, never committed) mixed over VOD #1 game windows → analysis level −35 LUFS (`docs/02` §20).
 
 ## 7. Open issues
 1. **PR #1 merge:** waiting for Sam's one-word **MERGE**. Nothing is merged without it.
 2. **REINFORCE correction:** menu text alone is not a death signal; the 17:26 beacon + drop pod is a likely respawn. Weight-0 candidates; verify in P2 (`docs/02` §20).
 3. **VOD #2 with Sam's voice** is needed (VOD #1 has no usable mic track) — funny detection can't be tuned without it.
-4. **Network approvals for Phase 2:** Hugging Face (Whisper weights) + `storage.googleapis.com` (YAMNet). Asked only when first blocked.
+4. **Network approvals for Phase 2:** Hugging Face (Whisper weights), asked only when first blocked. `storage.googleapis.com` (YAMNet) was already reachable — no card needed.
 5. **VOD #1 file-name date** is ambiguous (04-12-2024 = 4 Dec or 12 Apr). Only matters for MARK IT matching.
 6. **Payout platform** (pays out to Oman?) and **brand name** — before Phase 5. **AMD / Intel test PC** — Phase 5.
 7. **Artifact thumbnail:** none set; Sam can set one from the artifact's Share menu.
-8. **Verify list** (marked "verify" in `docs/02`): YAMNet class names · Silero VAD in faster-whisper · LGPL FFmpeg build (libass + HarfBuzz/FriBidi, `h264_mf`) · hotkey swallow · NVIDIA redistribution terms · Qwen3-VL VRAM · AMD/Intel free-VRAM counter · llama-server `--device` flags · libass size factor per font · `zscale` / `libplacebo` in the LGPL build · YAMNet level effect (−23 LUFS gain) · HD2 9:16 caption height · full-file keyframe gaps + CFR on VOD #1.
+8. **Verify list** (marked "verify" in `docs/02`; resolved items are in §20): LGPL FFmpeg build (libass + HarfBuzz/FriBidi, `h264_mf`) · hotkey swallow · NVIDIA redistribution terms · Qwen3-VL VRAM · AMD/Intel free-VRAM counter · llama-server `--device` flags · libass size factor per font · `zscale` / `libplacebo` in the LGPL build · HD2 9:16 caption height.
 
 ## 8. Next steps — Phase 2 (`docs/02` §19)
 
 | # | Build step | State |
 |---|---|---|
-| 1 | Engine skeleton: protocol loop, SQLite migrations, CLI + unit tests | IN PROGRESS |
-| 2 | INGEST (track roles, game from file name) | NEXT |
-| 3 | HEAR: YAMNet ONNX + loudness | — |
-| 4 | SEE basic: motion, inactive parts, HD2 HUD events (ROIs measured on VOD #1 full-res frames) + death/respawn check | — |
+| 1 | Engine skeleton: protocol loop, SQLite migrations, CLI + unit tests | DONE `bd22f75` |
+| 2 | INGEST (track roles, game from file name) | DONE `bd22f75` — VOD #1 in 5.1 s; track 3 = duplicate of track 1 (21 ms lag) |
+| 3 | HEAR: YAMNet ONNX + loudness | DONE `8609831` — VOD #1 in 18.0 s; analysis level measured → −35 LUFS (was −23) |
+| 4 | SEE basic: motion, inactive parts, HD2 HUD events (ROIs measured on VOD #1 full-res frames) + death/respawn check | NEXT |
 | 5 | PICK + scoring, unit test per formula | — |
 | 6 | WORDS: CPU here, CUDA on Sam's PC | — |
 | 7 | SNAP | — |
