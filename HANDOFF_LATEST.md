@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-03 · **Phase:** 1 written (v1.1, owner-review fixes applied) → WAITING for Sam's APPROVED / MODIFY · **AI credits spent:** 0
+**Updated:** 2026-12-03 · **Phase:** 1 **APPROVED** (Sam, 2026-12-03) → Phase 2 "Clip Brain v0" IN PROGRESS · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -8,15 +8,16 @@
 |---|---|
 | Step 0 — 6 decisions | DONE (`docs/01_PRD_Review_v1.md` §0) |
 | PRD review v1 | DONE (`docs/01`) |
-| Phase 1 — architecture + UI spec (text only) | WRITTEN — waiting for APPROVED / MODIFY |
-| Owner review of Phase 1 | FIXES (9 must-fix + 5 should-fix) → main claims re-measured on VOD #1 → all applied (v1.1, `docs/02` §20) |
-| Phase 2 — Clip Brain v0 (command line) | NOT STARTED — plan in `docs/02` §19 |
+| Phase 1 — architecture + UI spec (text only) | **APPROVED** 2026-12-03 (`docs/02` v1.1, `docs/03`) |
+| Phase 1 — clickable UI preview | LIVE (private artifact, link in §2). Owner-review fixes applied. |
+| Phase 2 — Clip Brain v0 (command line) | IN PROGRESS — plan in `docs/02` §19, step status in §8 below |
 | Phases 3–5 | NOT STARTED |
 
 ## 2. Links
 - **Repo (private):** https://github.com/alzy1996/clipforge-ai
 - **Work branch:** `claude/sweet-babbage-wxpqth`
-- **Draft PR #1 (Phase 1):** https://github.com/alzy1996/clipforge-ai/pull/1
+- **Draft PR #1:** https://github.com/alzy1996/clipforge-ai/pull/1 (Phase 1 docs; Phase 2 commits land on the same branch until Sam says MERGE)
+- **UI preview (private artifact, v1):** https://claude.ai/artifact/E6fRjVgtHQiVNxhPEHjK86
 - **Claude session:** https://claude.ai/code/session_01KKPjSWGRDGPX7mcUN7JZnj
 
 ## 3. Locked decisions (Sam, Step 0)
@@ -32,19 +33,18 @@
 | Languages | English + Arabic (UI + captions) |
 | Standing rules from Sam's protocol | No AI music · never speed up clips or voices · −14 LUFS / −1 dBTP · H.264 High, BT.709, source fps, AAC 192k · 9:16 = 1080×1920 |
 
-## 4. Proposed in Phase 1 (become locked on APPROVED)
+## 4. Locked in Phase 1 (APPROVED 2026-12-03)
 
 **Architecture**
-- App ⇄ engine over stdin/stdout (no web server).
-- The engine runs in a Job Object and is the only SQLite writer.
-- One GPU stage at a time, each in its own process.
-- Free-VRAM check before every GPU stage.
+- App ⇄ engine over stdin/stdout JSON lines (no web server). Protocol in `docs/02` §7.
+- The engine runs in a Job Object and is the only SQLite writer (`docs/02` §3, §8).
+- One GPU stage at a time, each in its own process. Free-VRAM check before every GPU stage.
 
 **Pipeline and scoring**
 - INGEST → HEAR → SEE → PICK → WORDS → DIRECTOR → SNAP → PREVIEW → REVIEW → RENDER, audio-first.
-- Formulas in `docs/02` §5, with starting weights per profile. KPI = precision@10.
+- Formulas in `docs/02` §5, starting weights per profile. KPI = precision@10 from Sam's KEEP / DELETE.
 
-**Game profile** — Helldivers 2 v0 (draft):
+**Game profile** — Helldivers 2 v0:
 - Events: bot_drop · mc_warning · mission_end · rare_sample.
 - Death/respawn candidates at weight 0 (verify in P2): respawn_drop (17:26 beacon + drop pod) · reinforce_call (15:07 code entry) · dropped_item.
 - Plain REINFORCE menu text is rejected (it is always listed while the menu is open).
@@ -53,70 +53,60 @@
 **Export**
 - 9:16 layouts: A centre crop · B facecam split 35/65 · C full frame + blur.
 - File names: `<Game>_<Kind>_<rank>_<start>_<format>.mp4`.
-- Loudness (measured): gain → 4× oversample → `alimiter` at −2.0 dBFS → AAC → measure the encoded file → secant gain steps → stop at −14 ± 0.5, max 4 passes. VOD #1 clips: 2 passes → −14.5 / −14.1 LUFS, TP −1.6 / −1.8 dBTP.
+- Loudness: gain → 4× oversample → `alimiter` at −2.0 dBFS → AAC → measure the encoded file → secant gain steps → stop at −14 ± 0.5, max 4 passes.
 
-**UI**
-- Tokens:
-
-  | Token | Hex |
-  |---|---|
-  | bg | `#141517` |
-  | panel | `#18191B` |
-  | panel-2 | `#1D1E20` |
-  | raised | `#222627` |
-  | video | `#8A35E4` |
-  | audio | `#3393AF` |
-  | captions | `#1D9BC1` |
-  | playhead | `#FC7827` |
-  | button | `#FFFFFF` |
-
-- Coloured text (error, audio) only on bg / panel / panel-2. On raised / selected: `--error-text #F36A67`, `--audio-text #3BA0BD`, or `--text` + a coloured icon. Lowest allowed text pair: 4.71:1.
-- Fonts: Inter (EN) / Cairo (AR) for the UI. Captions use Montserrat ExtraBold (EN), and Cairo Black / Lalezar (AR).
+**UI** (`docs/03`)
+- Tokens: bg `#141517` · panel `#18191B` · panel-2 `#1D1E20` · raised `#222627` · video `#8A35E4` · audio `#3393AF` · captions `#1D9BC1` · playhead `#FC7827` · button `#FFFFFF`.
+- Coloured text only on bg / panel / panel-2; lowest allowed text pair 4.71:1.
+- Fonts: Inter (EN) / Cairo (AR) for the UI. Captions: Montserrat ExtraBold (EN), Cairo Black / Lalezar (AR).
 
 **10× feature:** MARK IT hotkey (default F9) + marked-only mode.
 
-## 5. Method that worked
-- **VOD #1 download** came from Sam's WeTransfer link.
-  - The cloud environment's network allow-list got `wetransfer.com` + `download.wetransfer.com` (Sam approved, 2026-12-03).
-  - Result: 1,767,621,114 bytes at ~28 MB/s.
-  - Stored read-only at `/home/user/clipforge-vods/`, outside both repos. **This copy is lost when the cloud session ends.**
-- **VOD inspection:** `ffprobe` + `ebur128` per audio track + keyframe gaps + a 16-frame contact sheet. Results are in `docs/02` §18.
-  - The scripts lived in the session scratchpad and are not committed (Phase 1 = text only). They are rebuilt under `tools/` in Phase 2.
-- **UI reference:** median colour sampling + WCAG contrast maths → `docs/03` §3.
-- **Keyframe scan:** `-skip_frame nokey` also needs `-fps_mode passthrough` (20-s test: 599 frames → 20).
-- **Export loudness:** gain + 4× oversampled limiter, measured on the encoded file (see §4 Export).
-  - Rejected: `loudnorm` linear (fell back to dynamic mode, missed −14) and a compressor variant (squashed the dynamics, LRA 3.5).
-- **Owner review:** independent reviewer → FIXES. Every main claim was re-checked on VOD #1 frames/audio before the docs changed.
+## 5. UI preview — real vs sample
+- **Real (from VOD #1):** the 5 clips c1–c5 (video, thumbnails, durations), HUD event names, loudness. Every clip window was re-levelled to −14.0 LUFS (c2 was −14.8); true peak −1.3 to −1.7 dBTP; A/V lag 0 ms.
+- **Sample (labelled in the page):** scores, caption words (VOD #1 has no separate mic track), funny cues, processing progress (simulated), export (simulated — nothing is saved).
+- **13 demo states** (loading / error / empty for Home, Job sheet, Processing, Review, Export) via the "State" menu in the top bar.
+- **Measured:** 0 overflow and 0 console errors at 390, 400, 700, 1024, 1280×720, 1440 and 1920 px, EN + AR, all states. Arabic glyph order checked (keys, transport, "+1", "2.67×", "10 %"). Smallest text pair 5.05:1. Hit areas ≥ 36 × 36.
+- **Not checked:** WebView2 itself, screen readers, real phone drag.
+- **Source:** the artifact itself (read it back with the Artifact tool, `read`). The patch + test scripts lived in the session scratchpad (gone with the session). Preview media is cut from VOD #1 → never committed to git.
 
-## 6. Open issues
-1. **Correction:** "REINFORCE = someone died" is **partly right**. The menu text alone is not a death signal, but the 17:26 in-world beacon + drop pod is likely a respawn after a death. Kept as weight-0 candidates; verify in P2 (`docs/02` §20).
-2. **VOD #2 with Sam's voice** is needed. VOD #1 has no usable mic track, so funny detection can't be tuned on it.
-3. **Phase 2 network approvals:** Hugging Face (Whisper weights) + `storage.googleapis.com` (YAMNet).
-4. **VOD #1 file-name date** is ambiguous (04-12-2024 = 4 Dec or 12 Apr). It only matters for MARK IT matching.
-5. **Payout platform:** check which selling platform pays out to Oman — before Phase 5.
-6. **Brand name** — before Phase 5.
-7. **AMD / Intel test PC** — Phase 5.
-8. **Verify list** (marked "verify" in `docs/02`):
-   - YAMNet class names.
-   - The Silero VAD bundled in faster-whisper.
-   - The LGPL FFmpeg build (libass + HarfBuzz/FriBidi, `h264_mf`).
-   - Whether the hotkey swallows the key.
-   - NVIDIA speed-pack redistribution terms.
-   - Qwen3-VL VRAM numbers.
-   - Free-VRAM counter for AMD / Intel (`\GPU Adapter Memory(*)\Dedicated Usage`).
-   - llama-server `--device` / `--list-devices` flags on the pinned build.
-   - libass size factor per caption font.
-   - `zscale` / `libplacebo` (HDR tone-map) in the LGPL FFmpeg build.
-   - YAMNet level effect (the −23 LUFS analysis gain).
-   - HD2 9:16 caption height (25 %).
-   - Full-file keyframe gaps + CFR timestamps on VOD #1.
+## 6. Method that worked
+- **VOD #1 download:** Sam's WeTransfer link; the environment allow-list got `wetransfer.com` + `download.wetransfer.com` (Sam approved). 1,767,621,114 bytes. Stored read-only at `/home/user/clipforge-vods/` (outside both repos; lost when the cloud session ends).
+- **VOD inspection:** `ffprobe` + `ebur128` per track + keyframe gaps + contact sheet → `docs/02` §18.
+- **Keyframe scan:** `-skip_frame nokey` needs `-fps_mode passthrough` (20-s test: 599 frames → 20).
+- **Export loudness:** gain + 4× oversampled limiter, measured on the encoded file. Rejected: `loudnorm` linear (fell back to dynamic) and a compressor variant (LRA 3.5).
+- **UI preview build:** one source HTML + patch scripts that assert the exact match count of every replacement before writing (all-or-nothing) + Playwright probes for overflow, contrast, hit sizes and glyph order at 7 widths × 2 languages × 14 states.
+- **Owner review:** independent reviewer → FIXES; every claim re-checked on VOD #1 before the docs changed.
 
-## 7. Next steps
-1. Sam reviews draft PR #1 → **APPROVED**, or **MODIFY** + the item to change.
-2. On APPROVED → Phase 2 (`docs/02` §19):
-   - First: engine skeleton + measure the Helldivers 2 HUD ROIs on full-res frames of VOD #1.
+## 7. Open issues
+1. **PR #1 merge:** waiting for Sam's one-word **MERGE**. Nothing is merged without it.
+2. **REINFORCE correction:** menu text alone is not a death signal; the 17:26 beacon + drop pod is a likely respawn. Weight-0 candidates; verify in P2 (`docs/02` §20).
+3. **VOD #2 with Sam's voice** is needed (VOD #1 has no usable mic track) — funny detection can't be tuned without it.
+4. **Network approvals for Phase 2:** Hugging Face (Whisper weights) + `storage.googleapis.com` (YAMNet). Asked only when first blocked.
+5. **VOD #1 file-name date** is ambiguous (04-12-2024 = 4 Dec or 12 Apr). Only matters for MARK IT matching.
+6. **Payout platform** (pays out to Oman?) and **brand name** — before Phase 5. **AMD / Intel test PC** — Phase 5.
+7. **Artifact thumbnail:** none set; Sam can set one from the artifact's Share menu.
+8. **Verify list** (marked "verify" in `docs/02`): YAMNet class names · Silero VAD in faster-whisper · LGPL FFmpeg build (libass + HarfBuzz/FriBidi, `h264_mf`) · hotkey swallow · NVIDIA redistribution terms · Qwen3-VL VRAM · AMD/Intel free-VRAM counter · llama-server `--device` flags · libass size factor per font · `zscale` / `libplacebo` in the LGPL build · YAMNet level effect (−23 LUFS gain) · HD2 9:16 caption height · full-file keyframe gaps + CFR on VOD #1.
 
-## 8. Re-attach in a new session
+## 8. Next steps — Phase 2 (`docs/02` §19)
+
+| # | Build step | State |
+|---|---|---|
+| 1 | Engine skeleton: protocol loop, SQLite migrations, CLI + unit tests | IN PROGRESS |
+| 2 | INGEST (track roles, game from file name) | NEXT |
+| 3 | HEAR: YAMNet ONNX + loudness | — |
+| 4 | SEE basic: motion, inactive parts, HD2 HUD events (ROIs measured on VOD #1 full-res frames) + death/respawn check | — |
+| 5 | PICK + scoring, unit test per formula | — |
+| 6 | WORDS: CPU here, CUDA on Sam's PC | — |
+| 7 | SNAP | — |
+| 8 | RENDER: 16:9 + 9:16 (layouts A + C), captions, loudness QC | — |
+| 9 | Scoreboard: top 10 per VOD → Sam marks KEEP / DELETE | — |
+
+**Pass mark:** ≥ 6/10 KEEP (funny). VOD #1 = skill/events baseline; funny needs VOD #2.
+
+**Sam:** reply **MERGE** for PR #1 · send **VOD #2** (20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed) · approve the network cards when they pop up.
+
+## 9. Re-attach in a new session
 - **VOD #1:** the WeTransfer link from the chat (expires 2026-12-06), or send the file again.
 - **The UI reference screenshot** (not stored in the repo).
 - **VOD #2**, when ready.
