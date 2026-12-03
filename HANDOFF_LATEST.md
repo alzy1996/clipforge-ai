@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-03 · **Phase:** 1 **APPROVED** (Sam, 2026-12-03) · Phase 2 "Clip Brain v0" **BUILT** (all 9 steps) · Sam's verdict on VOD #1: **10 / 10 KEEP** → waiting for VOD #2 + APPROVED + MERGE · **AI credits spent:** 0
+**Updated:** 2026-12-03 · **Phase:** 1 **APPROVED** (Sam, 2026-12-03) · Phase 2 "Clip Brain v0" **BUILT** (all 9 steps) · Sam's verdict on VOD #1: **10 / 10 KEEP** · PR #1 **merged into `main`** (Sam's MERGE, 2026-12-03) → waiting for VOD #2 + APPROVED · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -15,8 +15,8 @@
 
 ## 2. Links
 - **Repo (private):** https://github.com/alzy1996/clipforge-ai
-- **Work branch:** `claude/sweet-babbage-wxpqth`
-- **Draft PR #1:** https://github.com/alzy1996/clipforge-ai/pull/1 (Phase 1 docs + Phase 2 engine; merges only on Sam's one-word **MERGE**)
+- **Work branch:** `claude/sweet-babbage-wxpqth` (restarts from `main` for the next phase, with a new draft PR)
+- **PR #1:** https://github.com/alzy1996/clipforge-ai/pull/1 (Phase 1 docs + Phase 2 engine): **merged into `main`** with a merge commit (all 12 step commits kept) on Sam's one-word **MERGE**, 2026-12-03
 - **UI preview (private artifact):** https://claude.ai/artifact/E6fRjVgtHQiVNxhPEHjK86
 - **VOD #1 scoreboard (private artifact, KEEP / DELETE):** https://claude.ai/artifact/L2572qFCDdSCGGHeKCDwhw
   - Marks save in its database: collection `labels`, documents `c01`…`c10` = `{rank, clip_id, verdict: keep|delete, reasons[], at}`.
@@ -108,7 +108,7 @@
 - **Earlier methods** (keyframe scan with passthrough, loudness test, YAMNet level check at −35 LUFS, OCR text-presence trigger): `docs/02` §18–§20.
 
 ## 7. Open issues
-1. **PR #1 merge:** waiting for Sam's one-word **MERGE**. Nothing is merged without it.
+1. **Merge rule:** every PR merges only on Sam's one-word **MERGE** (PR #1 merged 2026-12-03).
 2. **No DELETE examples yet:** VOD #1 is all KEEP, so the P3 weight tuning (precision@10) has nothing to push down. It needs VOD #2's marks.
 3. **VOD #2 with Sam's voice on its own mic track** is needed. Funny detection, captions and the Arabic caption test can't be judged on VOD #1.
    - VOD #1's mic track (track 2) was silent, so Sam checks the recorder's separate-mic-track setting first.
@@ -123,7 +123,7 @@
 ## 8. Next steps
 1. ~~**Sam:** mark the 10 VOD #1 clips~~ **DONE** 2026-12-03: all 10 KEEP (on the page + pasted in chat; also stored in the job with `clipforge label`).
 2. **Sam:** send **VOD #2**: 20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed. The VOD #1 WeTransfer link expires **2026-12-06**.
-3. **Sam:** reply **APPROVED** (Phase 2) and **MERGE** (PR #1) when happy.
+3. **Sam:** reply **APPROVED** (Phase 2) when happy. (~~MERGE PR #1~~ done 2026-12-03.)
 4. **Claude, on VOD #2:**
    - Run the full job and build scoreboard #2.
    - Measure funny precision against the pass mark (≥ 6/10 KEEP).
