@@ -415,12 +415,17 @@ Engine error messages (`err.*`) are in the architecture doc §7, in the same fil
 | Letter-spacing | default | **none** |
 
 - **Contrast:** yellow on its black outline 14.88:1 · white 21:1.
-- **Size calibration:** libass scales each font by its own metrics, so the same size value draws a different visible size per font (reviewer's estimate: Montserrat ≈ 0.64, Cairo ≈ 0.53 of the set size — verify). In P2 each font's factor is measured on rendered frames; the preview uses the same factors.
+- **Size calibration (measured in P2 on libass frames, complex shaping):** libass scales each font by its own metrics, so the same size value draws a different visible size per font. The preview uses the same factors.
+  - Montserrat ExtraBold: visible "H" = 0.45 × size, em = 0.643 × size (reviewer's estimate 0.64 ✓).
+  - Cairo Black: visible alif = 0.37 × size, em = 0.529 × size (estimate 0.53 ✓).
+  - Lalezar: visible alif = 0.36 × size, em = 0.633 × size.
+  - A test re-measures them on every CI run (± 3 %).
+- **Arabic word order:** with one colour per word, the highlighted first word must sit on the RIGHT. The .ass style uses `Encoding −1` for this. With the default value the first word sat on the left (measured 0.06 of the line width vs 0.93 fixed). The Arabic gate re-checks it before every burn-in.
 - **Default position (caption block centre), per game profile:**
 
   | Format / layout | Position | Profile key |
   |---|---|---|
-  | 9:16 · A centre crop | 68 % of height · **Helldivers 2: 25 %** (upper band — the third-person diver sits in the lower middle; verify on VOD #1 frames in P2) | `vertical.caption_y.916_A` |
+  | 9:16 · A centre crop | 68 % of height · **Helldivers 2: 25 %** (upper band — the third-person diver sits in the lower middle; checked on VOD #1 frames in P2: clear of the compass / banner above and the diver below) | `vertical.caption_y.916_A` |
   | 9:16 · B facecam split | 42 % (just below the seam — never on the face) | `916_B` |
   | 9:16 · C full frame + blur | 72 % (under the picture) | `916_C` |
   | 16:9 | 85 % | `169` |

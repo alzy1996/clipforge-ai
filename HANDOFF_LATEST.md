@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-03 · **Phase:** 1 **APPROVED** (Sam, 2026-12-03) → Phase 2 "Clip Brain v0" IN PROGRESS · **AI credits spent:** 0
+**Updated:** 2026-12-03 · **Phase:** 1 **APPROVED** (Sam, 2026-12-03) · Phase 2 "Clip Brain v0" **BUILT** (all 9 steps) → waiting for Sam's KEEP / DELETE + VOD #2 + APPROVED · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -8,16 +8,19 @@
 |---|---|
 | Step 0 — 6 decisions | DONE (`docs/01_PRD_Review_v1.md` §0) |
 | PRD review v1 | DONE (`docs/01`) |
-| Phase 1 — architecture + UI spec (text only) | **APPROVED** 2026-12-03 (`docs/02` v1.1, `docs/03`) |
-| Phase 1 — clickable UI preview | LIVE (private artifact, link in §2). Owner-review fixes applied. |
-| Phase 2 — Clip Brain v0 (command line) | IN PROGRESS — plan in `docs/02` §19, step status in §8 below |
-| Phases 3–5 | NOT STARTED |
+| Phase 1 — architecture + UI spec (text only) | **APPROVED** 2026-12-03 (`docs/02`, `docs/03`) |
+| Phase 1 — clickable UI preview | LIVE (private artifact, link in §2) |
+| Phase 2 — Clip Brain v0 (command line) | **BUILT** — all 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC. Waiting for Sam's marks in the scoreboard + VOD #2. |
+| Phases 3–5 | NOT STARTED (P3 starts only after Sam's APPROVED for P2) |
 
 ## 2. Links
 - **Repo (private):** https://github.com/alzy1996/clipforge-ai
 - **Work branch:** `claude/sweet-babbage-wxpqth`
-- **Draft PR #1:** https://github.com/alzy1996/clipforge-ai/pull/1 (Phase 1 docs; Phase 2 commits land on the same branch until Sam says MERGE)
-- **UI preview (private artifact, v1):** https://claude.ai/artifact/E6fRjVgtHQiVNxhPEHjK86
+- **Draft PR #1:** https://github.com/alzy1996/clipforge-ai/pull/1 (Phase 1 docs + Phase 2 engine; merges only on Sam's one-word **MERGE**)
+- **UI preview (private artifact):** https://claude.ai/artifact/E6fRjVgtHQiVNxhPEHjK86
+- **VOD #1 scoreboard (private artifact, KEEP / DELETE):** https://claude.ai/artifact/L2572qFCDdSCGGHeKCDwhw
+  - Marks save in its database: collection `labels`, documents `c01`…`c10` = `{rank, clip_id, verdict: keep|delete, reasons[], at}`.
+  - Read them with the ArtifactData tool (`list`, collection `labels`). Only the owner / editors can write (rule on `labels`: read view, write admin).
 - **Claude session:** https://claude.ai/code/session_01KKPjSWGRDGPX7mcUN7JZnj
 
 ## 3. Locked decisions (Sam, Step 0)
@@ -33,82 +36,101 @@
 | Languages | English + Arabic (UI + captions) |
 | Standing rules from Sam's protocol | No AI music · never speed up clips or voices · −14 LUFS / −1 dBTP · H.264 High, BT.709, source fps, AAC 192k · 9:16 = 1080×1920 |
 
-## 4. Locked in Phase 1 (APPROVED 2026-12-03)
+## 4. Locked so far (Phase 1 APPROVED + Phase 2 measured)
 
 **Architecture**
-- App ⇄ engine over stdin/stdout JSON lines (no web server). Protocol in `docs/02` §7.
-- The engine runs in a Job Object and is the only SQLite writer (`docs/02` §3, §8).
-- One GPU stage at a time, each in its own process. Free-VRAM check before every GPU stage.
+- App ⇄ engine over stdin/stdout JSON lines (no web server). Engine stdout = protocol only. Protocol in `docs/02` §7.
+- The engine is the only SQLite writer (WAL). One GPU stage at a time, each in its own process. Free-VRAM check before every GPU stage.
+- Pipeline: INGEST → HEAR → SEE → PICK → WORDS → (DIRECTOR, P3) → SNAP → PREVIEW → REVIEW → RENDER.
+  - Resume skips finished stages; `--redo a,b` re-runs those stages and everything after them.
+- All tuning lives in profile JSON (`engine/profiles/generic.json`; `helldivers2.json` extends it). Never in code.
 
-**Pipeline and scoring**
-- INGEST → HEAR → SEE → PICK → WORDS → DIRECTOR → SNAP → PREVIEW → REVIEW → RENDER, audio-first.
-- Formulas in `docs/02` §5, starting weights per profile. KPI = precision@10 from Sam's KEEP / DELETE.
+**Helldivers 2 profile v1 (measured on VOD #1)**
+- HUD events: bot_drop · rare_sample · mission_end (end lines only).
+- Death cues: player_down (funny 0.6), teammate_down (funny 0.3).
+- Rejected: mc_warning (zone warnings), reinforce_call, plain REINFORCE menu text.
+- 9:16 captions sit in the upper band (25 %) so the diver and HUD stay clear (checked on VOD #1 frames).
 
-**Game profile** — Helldivers 2 v0:
-- Events: bot_drop · mc_warning · mission_end · rare_sample.
-- Death/respawn candidates at weight 0 (verify in P2): respawn_drop (17:26 beacon + drop pod) · reinforce_call (15:07 code entry) · dropped_item.
-- Plain REINFORCE menu text is rejected (it is always listed while the menu is open).
-- 9:16 captions for HD2 sit in the upper band (25 %) so the diver isn't covered (verify).
+**WORDS (Whisper large-v3-turbo, faster-whisper 1.2.1)**
+- Model `dropbox-dash/faster-whisper-large-v3-turbo`, pinned revision, SHA-256 per file.
+- CPU int8 beam 1 here; CUDA int8_float16 / int8 beam 5 on NVIDIA.
+- Seed fixed at load (`models.WHISPER_SEED`), so words are repeatable.
+- Gate (`tuning.words.gate`): blocklist → same text in ≥ 3 segments → repetition loop → mean word probability < 0.6. A clip needs ≥ 2 kept words.
 
-**Export**
-- 9:16 layouts: A centre crop · B facecam split 35/65 · C full frame + blur.
-- File names: `<Game>_<Kind>_<rank>_<start>_<format>.mp4`.
-- Loudness: gain → 4× oversample → `alimiter` at −2.0 dBFS → AAC → measure the encoded file → secant gain steps → stop at −14 ± 0.5, max 4 passes.
+**Export (RENDER)**
+- Encoders: `h264_nvenc` → `h264_amf` → `h264_qsv` → `h264_mf` → `libx264` (dev / CI only). The test encode is cached in `encoders.json`.
+- Loudness: gain → 4× oversample → `alimiter` −2.0 dBFS → AAC → measure the encoded file → secant steps → stop at −14 ± 0.5, max 4 passes.
+- QC: −14 ± 1 LUFS, TP ≤ −1 dBTP, exact frames.
+- 9:16 layouts:
+  - A: centre crop (404×720 from 720p, lanczos + unsharp).
+  - B: facecam split (later).
+  - C: full frame 1080×608 at y 656 over a blurred copy.
+- Captions: `.ass` burned with `ass=c.ass:fontsdir=fonts:shaping=complex`, style `Encoding` −1.
+  - Arabic burn-in only after `verify_arabic` passes 4 checks (solid alif, joined, RTL, first word on the right); otherwise an `.srt` is written.
+- Fonts: Montserrat ExtraBold (EN), Cairo Black / Lalezar (AR), fetched by `tools/fetch_fonts.py` (SHA-256 pinned, OFL, git-ignored).
+- File names: `<Game>_<Kind>_<rank>_<mmss>_<fmt>.mp4`, with `_v2` / `_v3` instead of overwriting.
 
 **UI** (`docs/03`)
 - Tokens: bg `#141517` · panel `#18191B` · panel-2 `#1D1E20` · raised `#222627` · video `#8A35E4` · audio `#3393AF` · captions `#1D9BC1` · playhead `#FC7827` · button `#FFFFFF`.
-- Coloured text only on bg / panel / panel-2; lowest allowed text pair 4.71:1.
-- Fonts: Inter (EN) / Cairo (AR) for the UI. Captions: Montserrat ExtraBold (EN), Cairo Black / Lalezar (AR).
+- Skill = orange `#FC7827`, funny = yellow `#FFD60A`.
+- Fonts: Inter (EN) / Cairo (AR) for the UI.
 
 **10× feature:** MARK IT hotkey (default F9) + marked-only mode.
 
-## 5. UI preview — real vs sample
-- **Real (from VOD #1):** the 5 clips c1–c5 (video, thumbnails, durations), HUD event names, loudness. Every clip window was re-levelled to −14.0 LUFS (c2 was −14.8); true peak −1.3 to −1.7 dBTP; A/V lag 0 ms.
-- **Sample (labelled in the page):** scores, caption words (VOD #1 has no separate mic track), funny cues, processing progress (simulated), export (simulated — nothing is saved).
-- **13 demo states** (loading / error / empty for Home, Job sheet, Processing, Review, Export) via the "State" menu in the top bar.
-- **Measured:** 0 overflow and 0 console errors at 390, 400, 700, 1024, 1280×720, 1440 and 1920 px, EN + AR, all states. Arabic glyph order checked (keys, transport, "+1", "2.67×", "10 %"). Smallest text pair 5.05:1. Hit areas ≥ 36 × 36.
-- **Not checked:** WebView2 itself, screen readers, real phone drag.
-- **Source:** the artifact itself (read it back with the Artifact tool, `read`). The patch + test scripts lived in the session scratchpad (gone with the session). Preview media is cut from VOD #1 → never committed to git.
+## 5. Phase 2 results on VOD #1 (measured, `docs/02` §18)
+- **Clips:** 10 = 5 funny + 5 skill, 9.3–56.5 s long, spread from 0:16 to 33:22.
+- **Time:** ≈ 8 min of compute for 37:13 of video on a 4-core cloud CPU with no GPU.
+  - INGEST 5.1 · HEAR 35.8 · SEE 72.1 · PICK 0.1 · WORDS 96.7 · SNAP 0.1 · PREVIEW 3.4 · RENDER A 263.9 / C 241.9 s.
+- **QC:** 40 / 40 exports pass (layouts A + C): −14.0 to −13.6 LUFS, true peak −1.9 to −1.7 dBTP, frames exact.
+- **Captions:** 0 of 10 clips burned.
+  - VOD #1 has no mic; Whisper heard teammates in game chat only.
+  - The gate removed 33 segments (20 unsure, 9 repeated, 4 hallucinations). The 8 kept words fall outside the final spans.
+- **Arabic bugs found and fixed:** letters drawn as boxes (`subtitles` filter) and the highlighted word on the wrong side (`Encoding` 1). Both are now in the Arabic gate and the tests.
+- **My frame check (not Sam's verdict):**
+  - Strong: #4, #5, #9, #2.
+  - Weak: #6, #8, #10 (mostly running through fog) and #3 (dark, little motion).
+  - The P3 vision check is meant to drop running-only clips.
+- **Tests:** 241 engine unit tests pass. CI runs them on engine changes (fonts are fetched and cached in CI).
 
 ## 6. Method that worked
-- **VOD #1 download:** Sam's WeTransfer link; the environment allow-list got `wetransfer.com` + `download.wetransfer.com` (Sam approved). 1,767,621,114 bytes. Stored read-only at `/home/user/clipforge-vods/` (outside both repos; lost when the cloud session ends).
-- **VOD inspection:** `ffprobe` + `ebur128` per track + keyframe gaps + contact sheet → `docs/02` §18.
-- **Keyframe scan:** `-skip_frame nokey` needs `-fps_mode passthrough` (20-s test: 599 frames → 20).
-- **Export loudness:** gain + 4× oversampled limiter, measured on the encoded file. Rejected: `loudnorm` linear (fell back to dynamic) and a compressor variant (LRA 3.5).
-- **UI preview build:** one source HTML + patch scripts that assert the exact match count of every replacement before writing (all-or-nothing) + Playwright probes for overflow, contrast, hit sizes and glyph order at 7 widths × 2 languages × 14 states.
-- **Owner review:** independent reviewer → FIXES; every claim re-checked on VOD #1 before the docs changed.
-- **YAMNet:** our own converter `tools/yamnet_to_onnx.py` (Google `yamnet.h5`, SHA-256 pinned) — no TensorFlow at runtime. Model folder: `<data>/models/yamnet` (dev data dir in this session: scratchpad `cfdata3`). Tests read `CLIPFORGE_YAMNET_DIR`.
-- **Level check:** 40 ESC-50 laugh clips + 10 fireworks clips (CC BY-NC, test data only, never committed) mixed over VOD #1 game windows → analysis level −35 LUFS (`docs/02` §20).
+- **VOD #1 download:** Sam's WeTransfer link. The allow-list got `wetransfer.com` + `download.wetransfer.com` (Sam approved). The file is read-only at `/home/user/clipforge-vods/` (outside both repos; lost when the session ends).
+- **Engine runs (dev):**
+  - `cd engine && . .venv/bin/activate`, then `export CLIPFORGE_YAMNET_DIR=<data>/models/yamnet`.
+  - Run: `clipforge --data-dir <data> run "<vod>" --out <folder> --layout A`. Add `--resume <job> --redo words` etc. to re-run stages.
+  - Models: `clipforge --data-dir <data> models status` / `models fetch whisper` (Whisper from Hugging Face; YAMNet converted by `tools/yamnet_to_onnx.py`).
+  - Sam's verdicts into the job: `clipforge --data-dir <data> label <job> "KEEP 1 2 4 · DELETE 3 5"` (VOD #1 job: `j_4968e5f1a9ef`, scratch data only).
+- **Measure, don't guess:** every number in `docs/02` §18 / §20 comes from a run, a probe script or rendered frames. Looking at real rendered frames found the Arabic word-order bug that the tests had missed.
+- **Scoreboard:**
+  - `tools/scoreboard/prep_board.py` (read-only on the job) makes the preview copies, posters and `scoreboard.html`.
+  - Publish privately in ≤ 64 MB parts with the `db` + `user` capabilities; details are in the script's header.
+  - `vod1_extra.json` holds the VOD #1 measured extras and page words.
+- **Earlier methods** (keyframe scan with passthrough, loudness test, YAMNet level check at −35 LUFS, OCR text-presence trigger): `docs/02` §18–§20.
 
 ## 7. Open issues
 1. **PR #1 merge:** waiting for Sam's one-word **MERGE**. Nothing is merged without it.
-2. **REINFORCE correction:** menu text alone is not a death signal; the 17:26 beacon + drop pod is a likely respawn. Weight-0 candidates; verify in P2 (`docs/02` §20).
-3. **VOD #2 with Sam's voice** is needed (VOD #1 has no usable mic track) — funny detection can't be tuned without it.
-4. **Network approvals for Phase 2:** Hugging Face (Whisper weights), asked only when first blocked. `storage.googleapis.com` (YAMNet) was already reachable — no card needed.
-5. **VOD #1 file-name date** is ambiguous (04-12-2024 = 4 Dec or 12 Apr). Only matters for MARK IT matching.
-6. **Payout platform** (pays out to Oman?) and **brand name** — before Phase 5. **AMD / Intel test PC** — Phase 5.
-7. **Artifact thumbnail:** none set; Sam can set one from the artifact's Share menu.
-8. **Verify list** (marked "verify" in `docs/02`; resolved items are in §20): LGPL FFmpeg build (libass + HarfBuzz/FriBidi, `h264_mf`) · hotkey swallow · NVIDIA redistribution terms · Qwen3-VL VRAM · AMD/Intel free-VRAM counter · llama-server `--device` flags · libass size factor per font · `zscale` / `libplacebo` in the LGPL build · HD2 9:16 caption height.
+2. **Sam's KEEP / DELETE on VOD #1:** in the scoreboard, or as one pasted line. These labels start the P3 weight tuning (precision@10).
+3. **VOD #2 with Sam's voice on its own mic track** is needed. Funny detection, captions and the Arabic caption test can't be judged on VOD #1.
+   - VOD #1's mic track (track 2) was silent, so Sam checks the recorder's separate-mic-track setting first.
+4. **720p sources look soft in 9:16** (×2.67). Layout C keeps more detail; the UI warns before export.
+5. **CUDA / NVENC paths are untested** (no GPU here). The first run on Sam's RTX 3070 measures them.
+6. **Windows LGPL ffmpeg build** must have libass + HarfBuzz + FriBidi. Checked when the sidecars are fetched (P4/P5).
+7. **VOD #1 file-name date** is ambiguous (04-12-2024). It only matters for MARK IT matching.
+8. **Before Phase 5:** payout platform (does it pay out to Oman?) and the brand name. **Phase 5:** an AMD / Intel test PC.
+9. **Artifact thumbnails:** none set. Sam can set one from each artifact's Share menu.
+10. **Verify list** still open in `docs/02`: hotkey swallow · NVIDIA redistribution terms · Qwen3-VL VRAM · AMD/Intel free-VRAM counter · llama-server `--device` flags · `zscale` / `libplacebo` in the LGPL build.
 
-## 8. Next steps — Phase 2 (`docs/02` §19)
-
-| # | Build step | State |
-|---|---|---|
-| 1 | Engine skeleton: protocol loop, SQLite migrations, CLI + unit tests | DONE `bd22f75` |
-| 2 | INGEST (track roles, game from file name) | DONE `bd22f75` — VOD #1 in 5.1 s; track 3 = duplicate of track 1 (21 ms lag) |
-| 3 | HEAR: YAMNet ONNX + loudness | DONE `8609831` — VOD #1 in 18.0 s; analysis level measured → −35 LUFS (was −23) |
-| 4 | SEE basic: motion, inactive parts, HD2 HUD events (ROIs measured on VOD #1 full-res frames) + death/respawn check | NEXT |
-| 5 | PICK + scoring, unit test per formula | — |
-| 6 | WORDS: CPU here, CUDA on Sam's PC | — |
-| 7 | SNAP | — |
-| 8 | RENDER: 16:9 + 9:16 (layouts A + C), captions, loudness QC | — |
-| 9 | Scoreboard: top 10 per VOD → Sam marks KEEP / DELETE | — |
-
-**Pass mark:** ≥ 6/10 KEEP (funny). VOD #1 = skill/events baseline; funny needs VOD #2.
-
-**Sam:** reply **MERGE** for PR #1 · send **VOD #2** (20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed) · approve the network cards when they pop up.
+## 8. Next steps
+1. **Sam:** open the scoreboard, press KEEP or DELETE on all 10, then say done (or paste the line).
+2. **Sam:** send **VOD #2**: 20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed. The VOD #1 WeTransfer link expires **2026-12-06**.
+3. **Sam:** reply **APPROVED** (Phase 2) and **MERGE** (PR #1) when happy.
+4. **Claude, on VOD #2:**
+   - Run the full job and build scoreboard #2.
+   - Measure funny precision against the pass mark (≥ 6/10 KEEP).
+   - Run the first real caption test (EN / AR).
+5. **Phase 3** (after APPROVED): DIRECTOR (vision check), weight tuning from Sam's labels, the MARK IT engine.
 
 ## 9. Re-attach in a new session
 - **VOD #1:** the WeTransfer link from the chat (expires 2026-12-06), or send the file again.
-- **The UI reference screenshot** (not stored in the repo).
 - **VOD #2**, when ready.
+- **The UI reference screenshot** (not stored in the repo).
+- Scratch data (models, job database, renders) is lost with the session. Rebuild it with `clipforge models fetch whisper` + a fresh run. Sam's marks stay safe in the scoreboard's database.

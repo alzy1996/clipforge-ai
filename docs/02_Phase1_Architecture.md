@@ -1,6 +1,6 @@
-# ClipForge — Phase 1 Architecture (v1.1)
+# ClipForge — Phase 1 Architecture (v1.2)
 
-**Date:** 2026-12-03 · **Phase:** 1 of 5 · **Version:** v1.1 (owner-review fixes applied — §20) · **Status:** WAITING FOR SAM — APPROVED / MODIFY
+**Date:** 2026-12-03 · **Phase:** 2 of 5 built · **Version:** v1.2 (Phase 2 measurements — §18, §20) · **Status:** Phase 1 APPROVED · Phase 2 waiting for Sam's KEEP / DELETE + MERGE
 **Type:** text only — no product code is written in Phase 1.
 **Reads with:** `01_PRD_Review_v1.md` (why each fix exists) · `03_Phase1_UI_Spec.md` (screens).
 
@@ -13,15 +13,19 @@
 - **App:** Tauri v2 + React. It talks to a Python **engine** over stdin/stdout (JSON lines). No web server, no ports, no CORS.
 - **Engine:** it runs the pipeline **INGEST → HEAR → SEE → PICK → WORDS → DIRECTOR → SNAP → PREVIEW**, then the user REVIEWs, then RENDER.
 - **GPU:** one GPU stage at a time, and each stage runs in its own process. When that process exits, its VRAM is free again, so stages never stack up in video memory. Before each GPU stage the engine checks the PC's free VRAM (a running game counts); if it is too low, the job pauses and asks instead of failing.
-- **Audio first:** sound (laughs, screams, loud spikes) and HUD text pick ~10–20 windows. Only those windows go to Whisper and the vision AI — an estimated 10–20× less AI work than scanning everything (measured in P2/P3).
+- **Audio first:** sound (laughs, screams, loud spikes) and HUD text pick ~10–20 windows. Only those windows go to Whisper and the vision AI. Measured in P2: Whisper heard 359 s of the 37:13 VOD #1 (16 %, ≈ 6× less than all of it). The vision AI share is measured in P3.
 - **Scoring:** every signal is defined 0–1 with exact math (§5). Weights live in per-game JSON, never in code. The weights are tuned on Sam's KEEP/DELETE labels, and the score that counts is **precision@10**.
 - **Data:** SQLite (WAL) with the engine as the only writer. Every cut is stored in VOD time, so trims never break captions. What the user sets is never overwritten.
 - **10× feature, MARK IT:** a hotkey while playing guarantees a clip. "Marked-only" mode gives clips in ~1–2 min (estimate).
 - **Measured on VOD #1 (§18):**
-  - 720p30, keyframe every 1.0 s (first 120 s; full-file check in P2), so a keyframe-only scan gives ~1 fps — it needs `-fps_mode passthrough` (§4.3).
+  - 720p30, keyframe every 1.0 s over the whole file (CFR), so a keyframe-only scan gives ~1 fps — it needs `-fps_mode passthrough` (§4.3).
   - No usable mic track, so funny tuning needs **VOD #2 with Sam's voice**.
   - 720p makes the 9:16 output soft (2.67× upscale).
-  - Export loudness method tested on 2 clips: 2 passes → −14.5 / −14.1 LUFS, true peak −1.6 / −1.8 dBTP (§12).
+- **Phase 2 result (§18, §19):** the command-line engine turns VOD #1 into 10 clips (5 funny + 5 skill) in ≈ 8 min of compute on a 4-core cloud CPU with no GPU.
+  - 40 exports (2 formats × layouts A and C) all pass QC: −14.0 to −13.6 LUFS, true peak −1.9 to −1.7 dBTP, exact frame counts.
+  - Captions: 0 of 10 clips got burned captions. VOD #1 has only teammates in game chat, and the WORDS gate (§4.5) drops what Whisper is unsure of.
+  - Arabic captions: two bugs found and fixed before any real use (letters drawn as boxes; highlighted word on the wrong side). Both are now checked before every Arabic burn-in (§12, §20).
+  - Sam's KEEP / DELETE marks go into the private scoreboard page (§19).
 
 ---
 
@@ -208,18 +212,34 @@ How the PRD's 6 agents map to these stages (nothing is lost):
 6. **Diversity:** max 3 clips per 5-min block (knob; marks exempt).
 
 ### 4.5 WORDS (GPU on NVIDIA, else CPU)
-- **Model:** faster-whisper **large-v3-turbo**, `word_timestamps=True`, `vad_filter=True`.
+- **Model:** faster-whisper **large-v3-turbo**: the CTranslate2 conversion `dropbox-dash/faster-whisper-large-v3-turbo` at a pinned revision (MIT, 1.62 GB). Every file is SHA-256 checked, and the download resumes (`models.py`). Options: `word_timestamps=True`, `vad_filter=True`, `condition_on_previous_text=False`.
 - **Device:**
   - NVIDIA with the "speed pack" (CUDA libs) installed: CUDA. The compute type comes from `ctranslate2.get_supported_compute_types("cuda")`: int8_float16 when listed, else int8 (e.g. older Pascal 8 GB cards).
   - Otherwise: CPU int8.
   - Beam: 5 on GPU, 1 on CPU (knob).
-- **Range per clip:** [in − 3 s, out + 8 s]. This covers every move SNAP can make.
-- **Skip** a window when YAMNet speech < 5 % of it (profile `tuning.words.speech_skip`). Captions are off for that clip.
+- **Range per clip:** [in − 3 s, out + 8 s] around PICK's span and the user's trim. This covers every move SNAP can make.
+- **Skip** a window when fewer than 5 % of its YAMNet hops hear speech ≥ 0.3 (`tuning.words.speech_skip`, `speech_hop_min`). Captions are off for that clip.
 - **Language:**
   - Setting: Auto / English / Arabic.
-  - Auto detects on the first speech window, then locks for the VOD (no flip-flopping).
+  - Auto detects once on the earliest clip with speech (argmax over EN / AR). The result is locked for the job (`caption_lang_locked` in the job options), so there is no flip-flopping.
+  - VOD #1: ar 0.71 vs en 0.23 on the first clip. A per-clip check gave Arabic on all 10 clips (0.62–0.99), so the lock was right: the voices are teammates speaking Gulf Arabic in the game's voice chat.
+- **Gate (`tuning.words.gate`, added in P2):** a Whisper segment becomes caption words only when all four hold:
+  1. It contains no known Whisper hallucination. The blocklist holds subtitle credits and outros such as "المترجم…", "ترجمة نانسي قنقر" and "thanks for watching". Matching ignores Arabic marks and letter variants.
+  2. Its text does not come back in ≥ 3 segments of the same clip. That is a decode loop: on VOD #1, "يجب أن تأتي معي" appeared 3 times where other decodes of the same audio said "تباً!" and "مرحباً".
+  3. It is not a repetition loop inside itself (≥ 4 words with one word ≥ 50 % of them).
+  4. Its mean word probability is ≥ 0.6.
+  - A clip with fewer than 2 kept words gets captions off.
+  - Rejected segments stay in `words_<job>.json` with the reason. Nothing is silently lost.
+  - `captions_on` is decided on the WORDS range ([in − 3 s, out + 8 s]). RENDER burns only the kept words inside the final span and reports the real status per export (`burned` / `srt` / `none`). On VOD #1, clip 3 kept a 7-word sentence that starts 5 s after its end, so nothing was burned.
+  - Measured on VOD #1 (game mix, no mic): garbage lines scored 0.12–0.47, "المترجم…" 0.49, and the best real lines 0.63–0.81.
+  - Two hallucinations scored above 0.6 ("ترجمة نانسي قنقر" 0.72, "المترجم للقناة" 0.61), so only the blocklist stops them.
+  - faster-whisper's avg_logprob, no_speech and compression ratio belong to the whole 30-s decode window (every segment in it gets the same value), so the gate uses word probabilities instead.
+  - A per-segment language check was tested and rejected. On 1–3-s segments Whisper's language ID flips with ±0.5 s of padding (ar 0.54 ↔ 0.94; en 0.25 ↔ ar 0.76).
+- **Repeatable:** Whisper's temperature fallback samples at random. The CTranslate2 seed is fixed when the model loads, and two separate processes gave identical words (verified).
 - **Word times** are stored in **VOD time**.
 - **Arabic (Gulf dialect) accuracy** is tested on a VOD with Arabic voice. If it's poor, AR captions ship as "beta".
+  - VOD #1 only has teammates over in-game chat (no mic), and Whisper is unsure of them. The real test is VOD #2 with Sam's mic.
+- **CPU speed** (cloud box, 4 CPUs, int8, beam 1): 10 clips = 359 s of audio. First run 134 s (RTF 0.37, 0.10–0.91 per clip); final run with the seed fixed 90.4 s (RTF 0.25, 0.09–0.65 per clip). The model loads in 4.7 s.
 - **CPU vs speed pack:**
   - P2 measures CPU speed on Sam's PC.
   - If CPU is too slow and the speed pack is too big, switch WORDS to whisper.cpp (Vulkan) after a timestamp-accuracy bake-off.
@@ -241,23 +261,30 @@ How the PRD's 6 agents map to these stages (nothing is lost):
 
 ### 4.7 SNAP (CPU)
 All numbers below are start values in profile `tuning.snap`.
-- **In-point:** the nearest silence (VAD non-speech ≥ 0.3 s AND M below baseline) inside [in − 2 s, in + 1 s]. Never inside a word.
+- **Silence** = Silero VAD non-speech (fine settings, `tuning.words.vad`) AND momentary loudness M below the baseline B, for ≥ 0.3 s.
+  - M is a 400-ms window ending at t, so it stands for t − 0.2 s.
+  - Voice track = the mic, else the mix.
+- **In-point:** kept if it already sits in a silence. Otherwise it moves to the middle of the nearest silence inside [in − 2 s, in + 1 s]. Never inside a word (it moves to the word's start).
 - **Out-point:**
-  - Start at ≥ 0.4 s after the last word that ends in the window.
-  - If a laugh or scream is still running, extend until the laugh signal stays < 0.2 for 1 s (max +6 s).
-  - Then move to the nearest silence in [out, out + 2 s].
+  1. At least 0.4 s after the last word that starts before out. If that word's sentence (its Whisper segment) ends within 6 s (`speech_max_extend_s`), out waits for the end of the sentence.
+  2. If a laugh or scream is still running (max of s_laugh / s_scream ≥ 0.2), extend until it stays < 0.2 for 1 s (max +6 s).
+  3. Then move to the nearest silence in [out, out + 2 s].
+  4. Never inside a word.
+- **Repeatable:** PICK's own span is stored (`pick_span`), so a re-run snaps from the same start.
 - **Frame alignment:** in and out are rounded to frame boundaries.
 - **User trims are never re-snapped.**
 
 ### 4.8 PREVIEW (GPU encode)
+- **Thumbnail** 320×180 JPG at the anchor (clamped into the clip). Built in P2.
+- **Waveform JSON:** peak per 20 ms of the mic (or mix) over [in − 10 s, out + 10 s]. Built in P2.
 - **Proxy:** [in − 10 s, out + 10 s], 960×540, H.264, keyframe every 0.5 s (smooth scrubbing), AAC 128 kbps, mixed audio.
   - Fixes WebView2 not playing MKV/HEVC/multi-track (B4).
-- **Thumbnail** 320×180 JPG at the anchor.
-- **Waveform JSON:** peak per 20 ms of the mic (or mix).
+  - Built in **P4**, together with the Review screen that plays it. Nothing reads it before then, so P2 does not spend the encode time.
 - **Made only for final candidates**, after DIRECTOR.
 
 ### 4.9 RENDER (GPU encode)
-- One ffmpeg run per clip makes both formats (`split` → two outputs). Full spec in §12.
+- Per clip, the loudness passes run first on audio-only encodes (fast). Then one ffmpeg run per format reuses the chosen gain. Full spec in §12.
+- v1 said one run with `split` for both formats. Separate runs keep each file's QC apart and let one failed format be redone alone.
 
 ---
 
@@ -501,7 +528,8 @@ CREATE TABLE jobs (
   status TEXT NOT NULL
     CHECK (status IN ('queued','running','paused','done','failed','cancelled','interrupted')),
   stage TEXT, error_code TEXT,
-  created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT
+  created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT,
+  options_json TEXT NOT NULL DEFAULT '{}'      -- 0002: out_dir, layout, top, caption_lang_locked (survive a resume)
 );
 
 CREATE TABLE stage_runs (
@@ -586,7 +614,8 @@ CREATE TABLE exports (
   layout TEXT, path TEXT, encoder TEXT,
   status TEXT NOT NULL CHECK (status IN ('queued','running','done','failed','cancelled')),
   lufs REAL, true_peak_db REAL, size_bytes INTEGER, duration_s REAL, error_code TEXT,
-  created_at TEXT NOT NULL, finished_at TEXT
+  created_at TEXT NOT NULL, finished_at TEXT,
+  qc_json TEXT                                 -- 0002: measured QC (I, TP, frames, passes); a fail is flagged, never hidden
 );
 
 CREATE TABLE labels (                          -- Sam's KEEP / DELETE = ground truth
@@ -835,34 +864,49 @@ The clip above is an **illustration of the format** (Bot Drop seen at 10:28 = 62
 | Codec | H.264 High · yuv420p · BT.709 tags (`colorspace`, `color_primaries`, `color_trc`) · `+faststart` |
 | Frame rate | Same as the source (VFR → CFR at the rounded average) |
 | 16:9 size | Source size (setting: Source / 1080p). VOD #1 → 1280×720 |
-| Bitrate | YouTube's recommended upload rates, e.g. 720p30 5 · 1080p30 8 · 1080p60 12 Mbps. 9:16 1080×1920 = 1080p rate at source fps. Re-check the table at build. |
-| Encoder order | `h264_nvenc` → `h264_amf` → `h264_qsv` → `h264_mf`. A 1-s test encode on first run, cached per driver version. |
+| Bitrate | YouTube's recommended upload rates, chosen by the short side and fps (≤ 30 / > 30): 720 → 5 / 7.5 · 1080 → 8 / 12 · 1440 → 16 / 24 · 2160 → 35 / 53 Mbps. 9:16 1080×1920 = 1080p rate at source fps. maxrate 1.5×, bufsize 2×, GOP 2 s (`tuning.render`). |
+| Encoder order | `h264_nvenc` → `h264_amf` → `h264_qsv` → `h264_mf` → `libx264`. `libx264` is the dev / CI fallback only, because the shipped LGPL build has none. A 1-s test encode runs on first use; the result is cached in `encoders.json` per ffmpeg build + NVIDIA driver. |
 | Audio mix | mic 0 dB + game −3 dB when separate, else the mix |
 | Loudness | **Measured method** (tested on VOD #1, §18): gain → `aresample=176400` (4× oversample) → `alimiter=limit=0.7943:attack=5:release=50:level=disabled` (ceiling −2.0 dBFS) → back to the source rate → AAC. Pass 1 gain = −14 − I(source clip). Each pass measures the **encoded** file; next gain = g + (−14 − I) / slope, with the slope from the last 2 passes (first 0.5, kept 0.2–1.0). Stop when I is within −14 ± 0.5, max 4 passes. Two-pass `loudnorm` linear was rejected: it fell back to dynamic mode on these clips and missed −14. |
 | Audio codec | AAC 192 kbps stereo |
-| QC after every file | Measured on the encoded file: I = −14 ± 1 LU (aim ± 0.5), TP ≤ −1.0 dBTP, duration ± 1 frame. A fail is flagged, never hidden. |
+| QC after every file | Measured on the encoded file: I = −14 ± 1 LU (aim ± 0.5), TP ≤ −1.0 dBTP, duration ± 1 frame. The result is stored in `exports.qc_json`. A fail sets `error_code = QC_FAILED` and is flagged, never hidden. |
 | Speed | NEVER speed up clips or voices. No AI music. |
 
 **9:16 layouts (1080×1920)**
 
 | Layout | How | When |
 |---|---|---|
-| **A · Centre crop** (default without facecam) | Full height. Width = h × 9/16, centred at `crop_x` (profile; the user can drag it). Light sharpen when upscaled. | Action in the middle |
+| **A · Centre crop** (default without facecam) | Full height. Width = h × 9/16 rounded to an even number, centred at `crop_x` (profile; the user can drag it) and clamped to the frame. Lanczos to 1080×1920, then `unsharp=5:5:0.6` when upscaled. | Action in the middle |
 | **B · Facecam split** | Facecam box on top 35 % (1080×672), game crop below 65 % (1080×1248). Box from OpenCV YuNet, confirmed once by the user. | VOD has a facecam |
-| **C · Full frame + blur** | Whole 16:9 frame at 1080×608 in the middle; the same frame blurred + darkened behind it | Action spread across the screen |
+| **C · Full frame + blur** | Whole 16:9 frame at 1080×608 in the middle (y 656). Behind it, the same frame is scaled to 480 high, cropped to 270 × 480, box-blurred (radius 12), scaled to 1080×1920 and darkened by 0.12. | Action spread across the screen |
 
-VOD #1 (720p, no facecam) → A or C. A crops ~405×720 (rounded to an even width) and upscales ×2.67, so it **will look soft**. The UI warns before export.
+VOD #1 (720p, no facecam) → A or C. A crops 404×720 and upscales ×2.67, so it **will look soft**. The UI warns before export.
 
 **Captions (.ass, libass burn-in)**
 - **Files:** one `.ass` per clip and format, written by `captions_ass.py`.
-- **Burn-in:** ffmpeg runs with its working folder = the clip's tmp folder and a relative file name (`subtitles=c.ass:fontsdir=fonts`). This avoids Windows path escaping.
+- **Burn-in:** ffmpeg runs with its working folder = the clip's tmp folder and a relative file name, which avoids Windows path escaping. The filter is `ass=c.ass:fontsdir=fonts:shaping=complex`.
+  - Not `subtitles=`: in ffmpeg 6.1 that filter shapes "simple" (Unicode presentation forms) and has no shaping option. Cairo lacks the isolated alif / lam / hamza forms, so they came out as **empty boxes** (measured, §20).
+  - The style's `Encoding` is −1 (libass picks the text direction from the text). With 1 the base direction is left-to-right and bidi runs separately per colour run, so the highlighted Arabic word landed on the **wrong side**. Measured: the first word sat at 0.06 of the line width with 1 and at 0.93 with −1. English is unchanged (0.18 both).
 - **Words per line:** 1–3 words, wrapped by **measured pixel width** (≤ 800 px at 1080 wide), not by character count.
-- **Size calibration:** libass scales each font by its own metrics, so one size value draws a different visible size per font. Each font is calibrated on rendered frames in P2, and the preview uses the same values.
+- **Size calibration:** libass scales each font by its own metrics, so one size value draws a different visible size per font. Each font was calibrated on rendered libass frames (complex shaping) in P2, and the preview uses the same values. A test re-measures them on every run (± 3 %).
+  - Montserrat ExtraBold: "H" = 0.45 × fs, em = 0.643 × fs.
+  - Cairo Black: alif = 0.37 × fs, em = 0.529 × fs.
+  - Lalezar: alif = 0.36 × fs, em = 0.633 × fs.
+  - Line width is measured with HarfBuzz shaping (`uharfbuzz`) at the em size, plus 2 × outline.
 - **Colours:** the current word turns highlight yellow #FFD60A, the rest stay white #FFFFFF, with a black outline. No shadow.
 - **Language rules:**
   - EN: UPPERCASE option.
-  - AR: no uppercase, **no letter-spacing**, RTL. Needs libass with HarfBuzz + FriBidi; confirm the LGPL build has them in P2.
-- **Fonts** are bundled (offline, OFL): Montserrat ExtraBold (EN), Cairo Black and Lalezar (AR).
+  - AR: no uppercase, **no letter-spacing**, RTL. Needs libass with HarfBuzz + FriBidi.
+    - The Linux dev / CI ffmpeg 6.1.1 has libass 0.17.1 + HarfBuzz 8.3.0 + FriBidi 1.0.13.
+    - The Windows LGPL build is checked when the sidecars are fetched (P4 / P5). This cloud box cannot run it.
+- **Arabic gate:** before any Arabic burn-in, `verify_arabic` renders test lines through the same filter and checks 4 things:
+  1. The isolated alif is solid, not an empty box (inner fill 1.00 vs 0.00 when broken).
+  2. The letters are joined (width ratio matches HarfBuzz joined shaping).
+  3. The line runs right-to-left.
+  4. With colour tags between the words, the first word still sits on the right.
+  - If any check fails, an `.srt` is written next to the clip instead.
+- **Caption words** come only from segments that pass the WORDS gate (§4.5).
+- **Fonts** are bundled (offline, OFL): Montserrat ExtraBold (EN), Cairo Black and Lalezar (AR). `tools/fetch_fonts.py` fetches them (SHA-256 pinned, OFL licence files included). They are git-ignored.
 - **Sizes and safe zones:** in `03_Phase1_UI_Spec.md` §14.
 
 **File names**
@@ -871,8 +915,11 @@ Videos\ClipForge\Helldivers 2\HELLDIVERS 2_04-12-2024_8-56-29-913\
     Helldivers2_Skill_01_10m26s_16x9.mp4
     Helldivers2_Skill_01_10m26s_9x16.mp4
 ```
-- Pattern: `<Game>_<Skill|Funny|Marked>_<rank>_<clip start in the VOD>_<format>.mp4`. The rank is 01 = best of this VOD.
-- An existing file is **never overwritten**; `_v2` is added instead.
+- Pattern: `<Game>_<Skill|Funny|Marked>_<rank>_<clip start in the VOD>_<format>.mp4`.
+  - Game = the profile title without spaces or symbols (`Helldivers2`; `Clip` for generic).
+  - The rank is the overall rank: 01 = best of this VOD.
+- An existing file is **never overwritten**: `_v2`, then `_v3`, is added instead.
+- Default folder: `Videos\ClipForge\<game title>\<VOD name>\` (CLI `--out` changes it, and the job remembers it).
 
 ---
 
@@ -960,13 +1007,14 @@ clipforge-ai/
 │  │  ├─ media.py                    ffprobe/ffmpeg wrappers · encoder probe
 │  │  ├─ profiles.py                 load + validate + extends
 │  │  ├─ scoring.py                  §5 formulas — pure functions, unit-tested
-│  │  ├─ captions_ass.py             .ass writer (EN + AR)
+│  │  ├─ captions_ass.py             .ass writer (EN + AR) · calibration · Arabic gate
+│  │  ├─ encoders.py                 H.264 encoder choice (1-s test, cached) + per-encoder args
 │  │  ├─ marks.py                    marks.jsonl import + start-time matching
-│  │  ├─ models.py                   download + SHA-256 + resume
+│  │  ├─ models.py                   download + SHA-256 + resume · Whisper load (seeded)
 │  │  ├─ yamnet.py                   YAMNet front end (numpy) + ONNX session
 │  │  ├─ cli.py                      P2: clipforge run "<vod>" --mode both
-│  │  ├─ workers/whisper_worker.py
-│  │  └─ stages/ ingest · hear · see · pick · words · director · snap · preview · render
+│  │  ├─ workers/whisper_worker.py   P3 (GPU stages in their own process); P2 runs WORDS in-process
+│  │  └─ stages/ common · ingest · hear · see · pick · words · director (P3) · snap · preview · render
 │  ├─ profiles/ generic.json · helldivers2.json
 │  └─ tests/ unit/ · fixtures/       synthetic media made by ffmpeg — no real VODs in git
 ├─ app/                              Tauri v2 + React 18 + TS + Vite + Tailwind (P4 →)
@@ -985,6 +1033,7 @@ clipforge-ai/
 │  ├─ fetch_sidecars.ps1             FFmpeg LGPL + llama.cpp Vulkan, pinned versions + SHA-256
 │  ├─ build_engine.ps1               Nuitka --standalone
 │  ├─ yamnet_to_onnx.py              Google yamnet.h5 → yamnet.onnx (SHA-256 pinned, checked vs numpy)
+│  ├─ fetch_fonts.py                 caption fonts + OFL licences (SHA-256 pinned)
 │  └─ scoreboard/                    KEEP / DELETE review page (P2)
 └─ .github/workflows/
    ├─ engine-tests.yml               Linux unit tests on every push/PR
@@ -1037,6 +1086,14 @@ clipforge-ai/
 | Export loudness test (clips at 10:26 and 9:56) | gain + 4× oversampled limiter at −2.0 dBFS, AAC-encoded, then measured: pass 2 → **−14.5 / −14.1 LUFS** · true peak **−1.6 / −1.8 dBTP** · LRA 7.6 / 9.1 LU | the §12 method; both pass QC (−14 ± 1, TP ≤ −1) |
 | P2 pipeline on VOD #1 (cloud CPU, no GPU) | INGEST 5.1 s · HEAR 35.8 s · SEE 72.1 s (2,233 keyframes, 586 OCR calls) · PICK 0.14 s → 1 m 48 s for 37 min | §4; Sam's PC will be faster (GPU decode) |
 | Audio tracks (INGEST) | track 1 = mix · track 2 = silent → no mic · track 3 = duplicate of track 1 (21 ms early) | funny on VOD #1 relies on laughs + death cues; contrast needs a mic track (§5) |
+| P2 clips (PICK) | 10 = 5 funny + 5 skill · 9.3–56.5 s long (mean 25.5 s) · spread over the whole VOD (0:16 to 33:22) | Sam judges them in the scoreboard (§19) |
+| P2 WORDS (CPU int8, beam 1, seed fixed) | Whisper heard 358.7 s (16 % of the VOD) in 90.4 s, RTF 0.25 (0.09–0.65 per clip); stage 96.7 s with the model load · gate removed 33 segments: 20 unsure (< 0.6), 9 repeated text, 4 known hallucinations · kept 8 words: 1 in clip 1 (under the 2-word minimum) + a 7-word sentence 5 s after clip 3's end | **0 of 10 clips with burned captions.** The caption test needs VOD #2 (Sam's mic). |
+| P2 SNAP | 10 clips, mean cut-point move 0.66 s · 0.05 s | §4.7 |
+| P2 PREVIEW | 10 thumbnails + waveforms · 3.4 s | proxy in P4 (§4.8) |
+| P2 RENDER (`libx264`, no GPU here) | layout A: 20 files in 263.9 s · layout C: 20 files in 241.9 s · 2–3 loudness passes per clip · 16:9 at 5 Mbps, 9:16 at 8 Mbps → 6.0–60.8 MB per file | NVENC does this on Sam's PC |
+| P2 export QC (40 files) | **40 / 40 pass:** −14.0 to −13.6 LUFS · true peak −1.9 to −1.7 dBTP · frame counts exact | §12 method holds on all 10 clips |
+| P2 full job | ≈ 8 min of compute for 37:13 of video (477 s with layout A: INGEST 5.1 + HEAR 35.8 + SEE 72.1 + PICK 0.1 + WORDS 96.7 + SNAP 0.1 + PREVIEW 3.4 + RENDER 263.9) | 4-core cloud CPU; Sam's PC will be faster |
+| P2 frame check of the final clips (6 frames each, my reading) | Strong moments: #4 bot drop + explosion + "AREA SECURED" · #5 the "ELIMINATED" death screen · #9 the diver tumbles to the ground · #2 a fight under the shield. Weak: #6, #8, #10 are mostly running through fog; #3 is dark with little motion (0.03) | the vision check (DIRECTOR, P3) is meant to drop running-only clips |
 
 How it was measured:
 - `ffprobe` (format, streams, chapters) and keyframe timestamps over the first 120 s.
@@ -1044,33 +1101,38 @@ How it was measured:
 - A 16-frame contact sheet + frame checks at 15:07 and 17:26.
 - A 20-s keyframe-scan frame count, with and without passthrough.
 - 2 export passes per clip, each measured with `ebur128=peak=true` on the encoded AAC.
+- P2: the engine's own stage timings (SQLite `stage_runs`, run logs) and QC (`exports.qc_json`: `ebur128=peak=true` + frame count on every encoded file); a 6-frame contact sheet of every final 16:9 clip.
 
 ---
 
 ## 19. Phase 2 plan — "Clip Brain v0" (command line, no UI)
 
-**Build**
-1. Engine skeleton: protocol loop, SQLite migrations, CLI (`clipforge run "<vod>" --mode both --formats 16x9,9x16`).
-2. INGEST (track roles, game from file name).
-3. HEAR: YAMNet ONNX + loudness.
-4. SEE basic: motion, inactive parts, HD2 HUD events (ROIs measured on VOD #1 full-res frames) + a check of the death/respawn candidates.
-5. PICK + scoring, with a unit test for every formula.
-6. WORDS: CPU here, CUDA on Sam's PC.
-7. SNAP.
-8. RENDER: 16:9 + 9:16 (layouts A + C) with captions + loudness QC.
-9. Scoreboard: top 10 per VOD with thumbnails + clip files → Sam marks KEEP / DELETE.
+**Status (2026-12-03): all 9 steps built.** Waiting for Sam's KEEP / DELETE on VOD #1, VOD #2, and APPROVED.
+
+| # | Build step | State |
+|---|---|---|
+| 1 | Engine skeleton: protocol loop, SQLite migrations, CLI (`clipforge run "<vod>" --mode both --formats 16x9,9x16`) | DONE |
+| 2 | INGEST (track roles, game from file name) | DONE |
+| 3 | HEAR: YAMNet ONNX + loudness | DONE |
+| 4 | SEE basic: motion, inactive parts, HD2 HUD events (ROIs measured on VOD #1 full-res frames) + a check of the death/respawn candidates | DONE |
+| 5 | PICK + scoring, with a unit test for every formula | DONE |
+| 6 | WORDS: CPU here, CUDA on Sam's PC | DONE (CPU measured; CUDA path untested until Sam's PC) |
+| 7 | SNAP | DONE |
+| 8 | RENDER: 16:9 + 9:16 (layouts A + C) with captions + loudness QC | DONE (40 / 40 QC pass on VOD #1) |
+| 9 | Scoreboard: top 10 per VOD with thumbnails + clip files → Sam marks KEEP / DELETE | DONE: private page with the 10 clips, marks saved in its database |
+
+- **Tests:** 241 engine unit tests pass here. CI (`engine-tests`) runs them on every push or PR that touches the engine.
+- **Scoreboard:** https://claude.ai/artifact/L2572qFCDdSCGGHeKCDwhw (private; VOD media lives only there, never in git).
 
 **Pass mark:** ≥ 6/10 KEEP (funny). VOD #1 gives the skill/events baseline; the funny score needs VOD #2.
 
 **What Sam does for P2**
-- Approve the network cards when they pop up:
-  - `huggingface.co` (+ its download hosts) for the Whisper weights.
-  - `storage.googleapis.com` for YAMNet.
+- Network cards: `huggingface.co` + `us.aws.cdn.hf.co` approved (Whisper weights). `storage.googleapis.com` (YAMNet) needed no card.
+- Open the scoreboard, watch the 10 clips, press KEEP or DELETE on each (marks save by themselves), or paste the line it builds, e.g. `KEEP 1 2 4 7 · DELETE 3 5 6 8 9 10`.
 - Send **VOD #2**:
-  - 20–60 min **with your voice** (mic), ideally the mic on its own track.
+  - 20–60 min **with your voice** (mic) on its **own track**. VOD #1's mic track was silent, so check the recorder's mic-track setting first.
   - Some laughs or funny chaos.
   - Tell me the language (EN / AR / mixed).
-- Later: watch the top 10 and reply with ONE line, e.g. `KEEP 1 2 4 7 · DELETE 3 5 6 8 9 10`.
 
 ---
 
@@ -1104,3 +1166,16 @@ How it was measured:
 | 2026-12-03 | §4.4: merge → split → widen | Widening re-created overlaps: 56 of 130 neighbour windows shared seconds (the same moment could be picked twice). A settle step now merges (≤ 60 s) or cuts halfway. VOD #1: 70 windows, 0 overlaps. |
 | 2026-12-03 | §4.4: a clip = its whole window | A funny clip is its funny part (the funny anchors' own spans): VOD #1's top laugh went from a 59.4-s window to a 15.0-s clip. Skill clips keep the window. |
 | 2026-12-03 | §5 ACTION on HD2 | Measured, not changed yet: on the VOD #1 mix YAMNet explosion p99 = 0.052, gunfire p99 = 0.012, so with a_g = 0.10 action is 0 in 94 % of windows. Tuned in P3 with Sam's KEEP / DELETE labels (or a game track). |
+| 2026-12-03 | §12: burn captions with `subtitles=c.ass` | **Arabic alif / lam / hamza came out as empty boxes.** ffmpeg 6.1's `subtitles` filter shapes "simple" (Unicode presentation forms), and Cairo has no isolated forms for those letters. Now `ass=c.ass:fontsdir=fonts:shaping=complex` (HarfBuzz). Check 1 of the Arabic gate catches it: inner fill 0.00 broken vs 1.00 fixed. |
+| 2026-12-03 | §12: .ass style `Encoding` 1 (the usual value) | **The highlighted Arabic word was drawn on the wrong side.** Found by looking at rendered VOD #1 frames; the tests had passed. With 1 the base direction is left-to-right and each colour run is reordered on its own, so the first word sat at 0.06 of the line width (left). With −1 libass takes the direction from the text: 0.93 (right). English unchanged (0.18 both). Now check 4 of the Arabic gate, plus a regression test that sets 1 and must fail. |
+| 2026-12-03 | §4.5: every Whisper segment becomes caption words | **VOD #1 run 1 burned captions from every segment:** mostly game-chat lines Whisper was unsure of, plus subtitle-credit hallucinations (the gate later caught "ترجمة نانسي قنقر" ×3 and "اشتركوا في القناة"). Now the WORDS gate (§4.5): blocklist → same text in ≥ 3 segments → repetition loop → mean word probability < 0.6, and a clip needs ≥ 2 kept words. Final VOD #1 run: 33 segments gated out, captions on 1 of 10 clips. The real caption test needs VOD #2 (Sam's mic). |
+| 2026-12-03 | §4.5: segment confidence from avg_logprob / no_speech_prob / compression ratio | Those values belong to Whisper's whole 30-s decode window: every segment in it carries the same number. The gate uses the words' own probabilities. |
+| 2026-12-03 | §4.5: check the language per segment | Tested, rejected: on 1–3-s segments the language ID flips with ±0.5 s of padding (ar 0.54 ↔ 0.94; en 0.25 ↔ ar 0.76). One language per job (`caption_lang_locked`). |
+| 2026-12-03 | §4.5: Whisper output is repeatable | **Not by default:** the temperature fallback samples at random. VOD #1 clip 9 gave "المترجم الى الهواء" in one run and "ترجمة نانسي قنقر" in the next. The CTranslate2 seed is now fixed when the model loads (`models.WHISPER_SEED`); two separate processes then gave identical words. |
+| 2026-12-03 | §4.5: model = "large-v3-turbo" | Pinned: `dropbox-dash/faster-whisper-large-v3-turbo` (the old name `mobiuslabsgmbh/…` redirects there) at a fixed revision, SHA-256 per file. Download hosts: `huggingface.co` + `us.aws.cdn.hf.co` (Sam approved both network cards). |
+| 2026-12-03 | §4.7: silence = momentary loudness M below the baseline at t | M is a 400-ms window that ends at t, so it is placed at t − 0.2 s. PICK's own span is stored (`pick_span`), so a re-run snaps from the same start, not from the last snap. |
+| 2026-12-03 | §4.8: the 960×540 proxy is made in P2 | Moved to P4, with the Review screen that plays it. Nothing reads it before then. |
+| 2026-12-03 | §4.9: one ffmpeg run with `split` makes both formats | One run per format: each file's QC stays separate, and one failed format can be redone alone. |
+| 2026-12-03 | §12: 9:16 layout A crop | A clip with `crop_x` = 0 started the crop at x = 2 (the even-number helper has a floor of 2). Fixed, with a test. VOD #1 outputs were not affected (HD2 uses `crop_x` 0.5). |
+| 2026-12-03 | §12: encoder order ends at `h264_mf` | `libx264` added last, for dev / CI only (the shipped LGPL build has none). This cloud box has no GPU, so every P2 render here used `libx264`. |
+| 2026-12-03 | §12: bundled caption fonts (source not stated) | Static instances from `fonts.gstatic.com` (libass can't reliably pick a weight inside a variable font), fetched by `tools/fetch_fonts.py`, size + SHA-256 pinned, OFL files included. Line width is measured with HarfBuzz (`uharfbuzz` 0.57.0). |
