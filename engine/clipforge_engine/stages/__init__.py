@@ -11,11 +11,15 @@ STAGES: dict[str, Callable] = {}
 
 
 def _register() -> None:
-    from . import hear, ingest, pick, see
+    from . import hear, ingest, pick, preview, render, see, snap, words
     STAGES["ingest"] = ingest.run
     STAGES["hear"] = hear.run
     STAGES["see"] = see.run
     STAGES["pick"] = pick.run
+    STAGES["words"] = words.run
+    STAGES["snap"] = snap.run
+    STAGES["preview"] = preview.run
+    STAGES["render"] = render.run
 
 
 _register()

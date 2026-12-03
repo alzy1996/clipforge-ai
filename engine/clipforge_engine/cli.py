@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import __version__, log
+from . import __version__, log, models
 from .core import Core
 from .errors import EngineError
 from .paths import Paths
@@ -53,6 +53,26 @@ def parse_verdict_line(text: str) -> dict[int, str]:
     return out
 
 
+def _models(paths: Paths, action: str, name: str, quiet: bool) -> dict[str, Any]:
+    spec = models.SPECS[name]
+    folder = models.whisper_dir(paths) if name == "whisper" else paths.models / spec["name"]
+    if action == "fetch":
+        state = {"pct": -1}
+
+        def progress(done: int, total: int) -> None:
+            pct = int(1000 * done / total)
+            if not quiet and pct != state["pct"]:
+                state["pct"] = pct
+                print(f"  [download] {pct / 10:5.1f} %  {done / 1e6:8.1f} / {total / 1e6:.1f} MB   ",
+                      end="\r", file=sys.stderr, flush=True)
+        models.fetch(spec, folder, progress=progress)
+        if not quiet:
+            print(file=sys.stderr)
+    models.verify_manifest(folder)  # MODEL_MISSING (absent or corrupt) unless every file checks out
+    return {"model": spec["name"], "repo": spec["repo"], "revision": spec["revision"], "path": str(folder),
+            "size_bytes": sum(s for s, _ in spec["files"].values()), "verified": True}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="clipforge", description="ClipForge engine — Phase 2 command line")
     ap.add_argument("--data-dir", help="data folder (default: %%LOCALAPPDATA%%\\ClipForge or ~/.local/share)")
@@ -68,10 +88,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--mic-track", type=int)
     r.add_argument("--caption-lang", default="auto", choices=["auto", "en", "ar"])
     r.add_argument("--out", help="export folder (default: <Videos>/ClipForge/<Game>/<VOD name>)")
-    r.add_argument("--layout", default="A", choices=["A", "C"], help="9:16 layout: A centre crop, C full frame + blur")
+    r.add_argument("--layout", choices=["A", "C"], help="9:16 layout: A centre crop (default), C full frame + blur")
     r.add_argument("--top", type=int, help="export only the best N clips (default: all picked)")
     r.add_argument("--only", help="comma list of stages to run (debug)")
-    r.add_argument("--resume", help="job id to resume instead of starting a new job")
+    r.add_argument("--resume", help="job id to resume instead of starting a new job (--out/--layout/--top update it)")
+    r.add_argument("--redo", help="comma list of stages to run again on --resume (later stages follow)")
 
     p = sub.add_parser("probe", help="INGEST only: probe + track roles + game")
     p.add_argument("vod")
@@ -82,6 +103,10 @@ def main(argv: list[str] | None = None) -> int:
     lb = sub.add_parser("label", help="store Sam's verdict line for a job's ranks")
     lb.add_argument("job_id")
     lb.add_argument("verdict", help="e.g. \"KEEP 1 2 4 7 · DELETE 3 5 6 8 9 10\"")
+
+    m = sub.add_parser("models", help="model files: status, or download once at setup (pinned + SHA-256)")
+    m.add_argument("action", choices=["status", "fetch"])
+    m.add_argument("name", nargs="?", default="whisper", choices=sorted(models.SPECS))
 
     sub.add_parser("version")
     a = ap.parse_args(argv)
@@ -94,7 +119,9 @@ def main(argv: list[str] | None = None) -> int:
     log.setup(paths.logs)
     try:
         core = Core(paths)
-        if a.cmd == "probe":
+        if a.cmd == "models":
+            res = _models(paths, a.action, a.name, a.quiet)
+        elif a.cmd == "probe":
             res = core.add_vod(str(Path(a.vod).resolve()))
         elif a.cmd == "clips":
             res = {"clips": core.list_clips(a.job_id)}
@@ -109,6 +136,9 @@ def main(argv: list[str] | None = None) -> int:
             emit = _progress_printer(a.quiet)
             if a.resume:
                 job_id = a.resume
+                core.update_job_options(job_id, {"out_dir": a.out, "layout": a.layout, "top": a.top})
+                for st in (s.strip() for s in (a.redo or "").split(",") if s.strip()):
+                    core.store.run("DELETE FROM stage_runs WHERE job_id=? AND stage=?", (job_id, st))
                 core.store.run("UPDATE jobs SET status='queued' WHERE id=?", (job_id,))
             else:
                 vod = core.add_vod(str(Path(a.vod).resolve()))
@@ -117,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
                           f"warnings {vod['warnings']}", file=sys.stderr)
                 job_id = core.create_job(vod["vod_id"], mode=a.mode, formats=[f.strip() for f in a.formats.split(",")],
                                          game_id=a.game, mic_track=a.mic_track, caption_lang=a.caption_lang,
-                                         options={"out_dir": a.out, "layout": a.layout, "top": a.top})
+                                         options={"out_dir": a.out, "layout": a.layout or "A", "top": a.top})
             only = tuple(s.strip() for s in a.only.split(",")) if a.only else None
             job = core.run_job(job_id, emit=emit, only=only)
             res = {"job": job, "clips": core.list_clips(job_id)}

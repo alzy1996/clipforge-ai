@@ -164,8 +164,8 @@ def validate(p: dict[str, Any]) -> list[str]:
         "ocr": ("edge_min", "text_on_default", "refresh_s", "ref_height", "max_calls_per_3h", "event_merge_s",
                 "det_min_side"),
         "snap": ("silence_min_s", "out_after_word_s", "laugh_end", "laugh_end_hold_s",
-                 "laugh_max_extend_s", "out_search_s"),
-        "words": ("speech_skip",),
+                 "laugh_max_extend_s", "out_search_s", "speech_max_extend_s"),
+        "words": ("speech_skip", "speech_hop_min"),
         "director": ("keep_base", "keep_gain", "drop_factor"),
     }
     for sec, keys in need.items():
@@ -173,6 +173,12 @@ def validate(p: dict[str, Any]) -> list[str]:
         for k in keys:
             if not _num(blk.get(k) if isinstance(blk, dict) else None):
                 errs.append(f"tuning.{sec + '.' if sec else ''}{k} must be a number")
+    vad = t.get("words", {}).get("vad") if isinstance(t.get("words"), dict) else None
+    if not (isinstance(vad, dict) and all(_num(vad.get(k)) for k in ("threshold", "min_silence_ms", "pad_ms"))):
+        errs.append("tuning.words.vad needs numbers threshold, min_silence_ms, pad_ms")
+    errs.extend(_check_words_gate(t.get("words", {}).get("gate") if isinstance(t.get("words"), dict) else None))
+    errs.extend(_check_captions(t.get("captions")))
+    errs.extend(_check_render(t.get("render")))
     text_on = t.get("ocr", {}).get("text_on", {}) if isinstance(t.get("ocr"), dict) else None
     if not isinstance(text_on, dict) or not all(_num(v) and 0 < v < 1 for v in text_on.values()):
         errs.append("tuning.ocr.text_on must map ROI names to shares between 0 and 1")
@@ -284,3 +290,79 @@ class Registry:
                     if any(re.search(rx, t) for t in texts):
                         return {"id": pid, "source": source, "confidence": 1.0}
         return {"id": None, "source": None, "confidence": 0.0}
+
+
+def _pair(v: Any) -> bool:
+    return isinstance(v, list) and len(v) == 2 and all(_num(x) for x in v)
+
+
+def _hex(v: Any) -> bool:
+    return isinstance(v, str) and len(v) == 7 and v[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in v[1:])
+
+
+def _check_words_gate(g: Any) -> list[str]:
+    if not isinstance(g, dict):
+        return ["tuning.words.gate is missing"]
+    errs = [f"tuning.words.gate.{k} must be a number" for k in ("seg_prob_min", "min_words", "repeat_segments",
+                                                                 "repeat_min_words", "repeat_share")
+            if not _num(g.get(k))]
+    if not errs and not (0 <= g["seg_prob_min"] <= 1 and 0 < g["repeat_share"] <= 1):
+        errs.append("tuning.words.gate: seg_prob_min and repeat_share are shares (0–1)")
+    bl = g.get("blocklist")
+    if not (isinstance(bl, list) and all(isinstance(x, str) and x.strip() for x in bl)):
+        errs.append("tuning.words.gate.blocklist must be a list of non-empty strings")
+    return errs
+
+
+def _check_captions(c: Any) -> list[str]:
+    if not isinstance(c, dict):
+        return ["tuning.captions is missing"]
+    errs: list[str] = []
+    fonts = c.get("fonts") if isinstance(c.get("fonts"), dict) else {}
+    for fam, f in fonts.items():
+        if not (isinstance(f, dict) and isinstance(f.get("file"), str) and isinstance(f.get("visible_glyph"), str)
+                and all(_num(f.get(k)) and f[k] > 0 for k in ("visible_per_fs", "em_per_fs"))):
+            errs.append(f"tuning.captions.fonts.{fam} needs file, visible_glyph, visible_per_fs > 0, em_per_fs > 0")
+    for lang in ("en", "ar"):
+        if c.get("font", {}).get(lang) not in fonts:
+            errs.append(f"tuning.captions.font.{lang} must name a font in tuning.captions.fonts")
+        for fmt in ("916", "169"):
+            if not _num(c.get("size_pct", {}).get(fmt, {}).get(lang)):
+                errs.append(f"tuning.captions.size_pct.{fmt}.{lang} must be a number")
+    for fmt in ("916", "169"):
+        if not _num(c.get("outline_pct", {}).get(fmt)):
+            errs.append(f"tuning.captions.outline_pct.{fmt} must be a number")
+    for k in ("line_max_pct_w", "gap_new_line_s", "hold_after_s", "min_line_s"):
+        if not _num(c.get(k)):
+            errs.append(f"tuning.captions.{k} must be a number")
+    for k in ("safe_y_pct_916", "words_per_line"):
+        if not (_pair(c.get(k)) and c[k][0] <= c[k][1]):
+            errs.append(f"tuning.captions.{k} must be [low, high]")
+    if not all(_hex(c.get("colors", {}).get(k)) for k in ("text", "current", "outline")):
+        errs.append("tuning.captions.colors needs #RRGGBB text, current, outline")
+    return errs
+
+
+def _check_render(r: Any) -> list[str]:
+    if not isinstance(r, dict):
+        return ["tuning.render is missing"]
+    errs: list[str] = []
+    br = r.get("bitrate_mbps")
+    if not (isinstance(br, dict) and br and all(k.isdigit() and _pair(v) for k, v in br.items())):
+        errs.append("tuning.render.bitrate_mbps must map a short side (e.g. \"1080\") to [≤30 fps, >30 fps] Mbps")
+    for k in ("maxrate_x", "bufsize_x", "gop_s"):
+        if not (_num(r.get(k)) and r[k] > 0):
+            errs.append(f"tuning.render.{k} must be a number > 0")
+    enc = r.get("encoders")
+    if not (isinstance(enc, list) and enc and all(isinstance(e, str) for e in enc)):
+        errs.append("tuning.render.encoders must be a non-empty list of encoder names")
+    v = r.get("vertical", {})
+    if not (isinstance(v, dict) and all(_num(v.get(k)) for k in ("w", "h", "c_fg_h", "c_blur_h", "c_blur_radius",
+                                                                    "c_darken")) and isinstance(v.get("sharpen"), str)):
+        errs.append("tuning.render.vertical needs numbers w, h, c_fg_h, c_blur_h, c_blur_radius, c_darken + sharpen")
+    a = r.get("audio", {})
+    keys = ("target_lufs", "aim_lu", "pass_lu", "tp_max_db", "limit", "attack_ms", "release_ms", "oversample",
+            "slope_first", "max_passes", "game_db", "aac_kbps")
+    if not (isinstance(a, dict) and all(_num(a.get(k)) for k in keys) and _pair(a.get("slope_range"))):
+        errs.append("tuning.render.audio needs numbers " + ", ".join(keys) + " + slope_range [low, high]")
+    return errs

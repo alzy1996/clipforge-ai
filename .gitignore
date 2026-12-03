@@ -37,6 +37,11 @@
 /app/src-tauri/binaries/
 /models/
 
+# --- Caption fonts (tools/fetch_fonts.py, pinned by SHA-256, SIL OFL; bundled by the installer) ---
+/engine/assets/fonts/
+*.ttf
+*.otf
+
 # --- Secrets (never in git) ---
 .env
 .env.*

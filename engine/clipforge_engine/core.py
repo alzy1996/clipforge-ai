@@ -44,7 +44,6 @@ class Core:
         self._stop = threading.Event()
         self._current: tuple[str, CancelToken] | None = None
         self._worker: threading.Thread | None = None
-        self._options: dict[str, dict[str, Any]] = {}
         self._recover_interrupted()
 
     # --- lifecycle ----------------------------------------------------------
@@ -141,11 +140,20 @@ class Core:
         job_id = new_id("j_")
         self.store.run(
             "INSERT INTO jobs (id, vod_id, mode, formats_json, caption_lang, profile_id, profile_version, tier, "
-            "engine_version, status, created_at) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?)",
+            "engine_version, status, created_at, options_json) VALUES (?,?,?,?,?,?,?,?,?, 'queued', ?, ?)",
             (job_id, vod_id, mode, json.dumps(formats), caption_lang, prof.id, prof.version,
-             hardware.tier_for(hardware.nvidia_gpus()), __version__, utc_now()))
-        self._options[job_id] = dict(options or {})
+             hardware.tier_for(hardware.nvidia_gpus()), __version__, utc_now(),
+             json.dumps({k: v for k, v in (options or {}).items() if v is not None})))
         return job_id
+
+    def update_job_options(self, job_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        """Merge option changes into a stored job (None values are ignored). Returns the new options."""
+        job = self.store.one("SELECT options_json FROM jobs WHERE id=?", (job_id,))
+        if not job:
+            raise EngineError("NOT_FOUND", {"what": "job", "id": job_id})
+        opts = {**json.loads(job["options_json"] or "{}"), **{k: v for k, v in changes.items() if v is not None}}
+        self.store.run("UPDATE jobs SET options_json=? WHERE id=?", (json.dumps(opts), job_id))
+        return opts
 
     def job_ctx(self, job_id: str, token: CancelToken, emit: Emit | None = None) -> jobs.JobCtx:
         job = self.store.one("SELECT * FROM jobs WHERE id=?", (job_id,))
@@ -156,7 +164,7 @@ class Core:
             raise EngineError("VOD_MISSING", {"path": vod["path"]})
         return jobs.JobCtx(store=self.store, paths=self.paths, job=job, vod=vod,
                            profile=self.profiles.get(job["profile_id"]), token=token,
-                           emit=emit or self.emit, options=self._options.get(job_id, {}))
+                           emit=emit or self.emit, options=json.loads(job["options_json"] or "{}"))
 
     def run_job(self, job_id: str, token: CancelToken | None = None, emit: Emit | None = None,
                 only: tuple[str, ...] | None = None) -> dict[str, Any]:

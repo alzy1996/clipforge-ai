@@ -2,9 +2,9 @@ name: engine-tests
 
 on:
   push:
-    paths: ["engine/**", "tools/yamnet_to_onnx.py", ".github/workflows/engine-tests.yml"]
+    paths: ["engine/**", "tools/yamnet_to_onnx.py", "tools/fetch_fonts.py", ".github/workflows/engine-tests.yml"]
   pull_request:
-    paths: ["engine/**", "tools/yamnet_to_onnx.py", ".github/workflows/engine-tests.yml"]
+    paths: ["engine/**", "tools/yamnet_to_onnx.py", "tools/fetch_fonts.py", ".github/workflows/engine-tests.yml"]
 
 permissions:
   contents: read
@@ -36,6 +36,15 @@ jobs:
       - name: Build YAMNet ONNX from Google's weights (SHA-256 pinned, checked vs numpy)
         if: steps.yamnet.outputs.cache-hit != 'true'
         run: python ../tools/yamnet_to_onnx.py --out "${{ runner.temp }}/yamnet"
+      - name: Caption fonts cache
+        id: fonts
+        uses: actions/cache@v4
+        with:
+          path: engine/assets/fonts
+          key: fonts-${{ hashFiles('tools/fetch_fonts.py') }}
+      - name: Fetch caption fonts (OFL, SHA-256 pinned) so the libass / Arabic tests run
+        if: steps.fonts.outputs.cache-hit != 'true'
+        run: python ../tools/fetch_fonts.py
       - name: Unit tests
         env:
           CLIPFORGE_YAMNET_DIR: ${{ runner.temp }}/yamnet

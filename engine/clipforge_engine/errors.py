@@ -17,6 +17,7 @@ ERROR_KEYS: dict[str, str] = {
     "DISK_LOW": "err.disk_low",
     "DRIVER_OLD": "err.driver_old",
     "MODEL_MISSING": "err.model_missing",
+    "MODEL_DOWNLOAD": "err.model_download",
     "ENGINE_RESTARTED": "err.engine_restarted",
     # protocol + engine
     "BAD_JSON": "err.protocol",

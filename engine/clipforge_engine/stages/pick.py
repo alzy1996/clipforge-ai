@@ -518,7 +518,8 @@ def _store(ctx, chosen: list[dict[str, Any]], weights: dict[str, dict[str, float
                                        tun["director"]["keep_gain"], tun["director"]["drop_factor"], tun["mark_floor"])
             anchors = [a for a in w["anchors"] if clip["t0"] - 1e-6 <= a["t"] <= clip["t1"] + 1e-6] or w["anchors"]
             sig = {"signals": clip["signals"], "anchors": anchors, "weights": weights,
-                   "inactive": w["inactive"], "window": [w["t0"], w["t1"]]}
+                   "inactive": w["inactive"], "window": [w["t0"], w["t1"]],
+                   "pick_span": [clip["t0"], clip["t1"]]}  # SNAP always starts from here (re-runs stay the same)
             vals = (w["rank"], w["kind"], clip["anchor_s"], clip["t0"], clip["t1"], w["s_funny"], w["s_skill"],
                     w["s_pre"], round(s_final, 4), json.dumps(json_safe(sig), ensure_ascii=False), now)
             best = max(user, key=lambda o: iou(o["in_s"], o["out_s"], clip["t0"], clip["t1"]), default=None)

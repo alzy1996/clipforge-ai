@@ -10,13 +10,16 @@ TABLES = {"schema_version", "settings", "vods", "jobs", "stage_runs", "events", 
           "words", "marks", "layouts", "exports", "labels", "models"}
 
 
+LATEST = len(db.list_migrations())
+
+
 def tables(conn):
     return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
 
 def test_fresh_db_gets_full_schema(tmp_path):
     s = db.Store(tmp_path / "clipforge.db")
-    assert s.version == 1
+    assert s.version == LATEST
     assert TABLES <= tables(s._conn)
     assert s.one("PRAGMA journal_mode")["journal_mode"] == "wal"
     assert s.one("PRAGMA foreign_keys")["foreign_keys"] == 1
@@ -27,7 +30,7 @@ def test_migrate_is_idempotent(tmp_path):
     p = tmp_path / "clipforge.db"
     db.Store(p).close()
     s = db.Store(p)
-    assert s.version == 1
+    assert s.version == LATEST
     assert s.one("SELECT COUNT(*) AS n FROM schema_version")["n"] == 1
     s.close()
 
