@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -54,3 +55,12 @@ def hd2_like_vod(media_dir: Path) -> Path:
                "-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-keyint_min", "30", "-sc_threshold", "0",
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", str(out))
     return out
+
+
+@pytest.fixture(scope="session")
+def yamnet_dir() -> Path:
+    """Converted YAMNet (tools/yamnet_to_onnx.py). Tests that need it skip when it is missing."""
+    d = os.environ.get("CLIPFORGE_YAMNET_DIR")
+    if not d or not (Path(d) / "manifest.json").exists():
+        pytest.skip("YAMNet not available: build it with tools/yamnet_to_onnx.py and set CLIPFORGE_YAMNET_DIR")
+    return Path(d)

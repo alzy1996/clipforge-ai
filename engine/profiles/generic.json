@@ -31,9 +31,10 @@
                "action": [6, 6], "kill": [4, 4], "mark": [25, 5]}
   },
   "tuning": {
-    "analysis_lufs": -23,
+    "analysis_lufs": -35, "analysis_gain_max_db": 30,
     "tracks":   {"samples": 3, "sample_s": 60, "silent_lufs": -60, "dup_corr": 0.95, "dup_lufs_lu": 0.5,
-                 "dup_max_lag_s": 0.25, "mic_speech_min": 0.5, "mic_game_max": 0.2, "quiet_lufs": -30},
+                 "dup_max_lag_s": 0.25, "mic_speech_min": 0.5, "mic_game_max": 0.2, "quiet_lufs": -30,
+                 "speech_patch_min": 0.5, "game_patch_min": 0.3},
     "signals":  {"base_audio_s": 150, "base_loud_s": 60, "loud_db": [3, 12], "contrast_db": [4, 12],
                  "contrast_before_s": [-6, -1], "contrast_after_s": [0, 3], "top_k": 3,
                  "silent_lufs": -70, "motion_block_s": 10},

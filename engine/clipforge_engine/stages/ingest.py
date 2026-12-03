@@ -29,11 +29,12 @@ HDR_TRANSFERS = ("smpte2084", "arib-std-b67")
 #: Track-role knobs. INGEST runs before the game is known, so these live in the generic
 #: profile (`tuning.tracks`); these defaults only apply if that block is missing.
 TRACK_DEFAULTS = {"samples": 3, "sample_s": 60, "silent_lufs": -60, "dup_corr": 0.95, "dup_lufs_lu": 0.5,
-                  "dup_max_lag_s": 0.25, "mic_speech_min": 0.5, "mic_game_max": 0.2, "quiet_lufs": -30}
+                  "dup_max_lag_s": 0.25, "mic_speech_min": 0.5, "mic_game_max": 0.2, "quiet_lufs": -30,
+                  "speech_patch_min": 0.5, "game_patch_min": 0.3}
 
-#: Optional speech classifier for the mic check: (samples list of float32 16 kHz) → (speech share,
-#: game-sound share). Wired to YAMNet by the HEAR step; None = mic detection unavailable.
-SpeechFn = Callable[[list[np.ndarray]], tuple[float, float]]
+#: Optional speech classifier for the mic check: (16 kHz float32 samples, their integrated LUFS) →
+#: (speech share, game-sound share). Wired to YAMNet by the HEAR step; None = mic detection unavailable.
+SpeechFn = Callable[[list[np.ndarray], list[float]], tuple[float, float]]
 
 
 # --- fingerprint + recording check ------------------------------------------------------
@@ -272,7 +273,7 @@ def track_roles(path: str, summary: dict[str, Any], knobs: dict[str, Any], token
         st = {"index": tr["index"], "codec": tr["codec"], "channels": tr["channels"], "rate": tr["rate"],
               "lufs": round(power_mean_lufs(lufs, -70.0), 1), "lufs_samples": lufs, "corr": {}}
         if speech_fn is not None and st["lufs"] >= knobs["silent_lufs"]:
-            st["speech_share"], st["game_share"] = (round(x, 3) for x in speech_fn(pcm16))
+            st["speech_share"], st["game_share"] = (round(x, 3) for x in speech_fn(pcm16, lufs))
         stats.append(st)
     max_lag = int(knobs["dup_max_lag_s"] * 8000)
     for a in stats:

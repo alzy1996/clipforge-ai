@@ -2,9 +2,9 @@ name: engine-tests
 
 on:
   push:
-    paths: ["engine/**", ".github/workflows/engine-tests.yml"]
+    paths: ["engine/**", "tools/yamnet_to_onnx.py", ".github/workflows/engine-tests.yml"]
   pull_request:
-    paths: ["engine/**", ".github/workflows/engine-tests.yml"]
+    paths: ["engine/**", "tools/yamnet_to_onnx.py", ".github/workflows/engine-tests.yml"]
 
 permissions:
   contents: read
@@ -26,6 +26,17 @@ jobs:
       - name: ffmpeg (synthetic test media is made on the fly)
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Install engine
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,tools]"
+      - name: YAMNet model cache
+        id: yamnet
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/yamnet
+          key: yamnet-${{ hashFiles('tools/yamnet_to_onnx.py', 'engine/clipforge_engine/yamnet.py') }}
+      - name: Build YAMNet ONNX from Google's weights (SHA-256 pinned, checked vs numpy)
+        if: steps.yamnet.outputs.cache-hit != 'true'
+        run: python ../tools/yamnet_to_onnx.py --out "${{ runner.temp }}/yamnet"
       - name: Unit tests
+        env:
+          CLIPFORGE_YAMNET_DIR: ${{ runner.temp }}/yamnet
         run: python -m pytest -q

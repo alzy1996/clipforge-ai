@@ -11,7 +11,13 @@ a child process and talks JSON lines over stdin/stdout (`docs/02` §7). Phase 2 
    .venv\Scripts\activate          (Windows)   ·   . .venv/bin/activate   (Linux)
    pip install -e ".[dev]"
    ```
-3. Run the tests: `python -m pytest -q`
+3. YAMNet (sound events, needed by HEAR), once:
+   ```
+   pip install -e ".[tools]"
+   python ../tools/yamnet_to_onnx.py --out "<data-dir>/models/yamnet"
+   ```
+   Downloads Google's weights (SHA-256 pinned), converts them to ONNX and checks the result.
+4. Run the tests: `python -m pytest -q` (set `CLIPFORGE_YAMNET_DIR` to the folder above to include the model tests).
 
 ## Command line (Phase 2)
 | Command | What it does |

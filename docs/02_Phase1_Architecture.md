@@ -135,7 +135,7 @@ How the PRD's 6 agents map to these stages (nothing is lost):
 - **Track choice:**
   - If there is a mic track: decode the mic for laugh/scream/contrast, and the game track for explosion/gunfire. Game sounds can't fake a laugh.
   - Otherwise: decode the mix (VOD #1).
-- **Analysis level:** YAMNet scores change with input level. So the 16 kHz feed gets one fixed gain that puts the track at about **−23 LUFS** (from INGEST's sample loudness; profile `tuning.analysis_lufs`). Without it, VOD #1 (−34.4 LUFS) would under-score. The effect is verified in P2. Loudness signals (M, loud, contrast) use the un-gained track; they are relative dB anyway.
+- **Analysis level:** YAMNet scores change with input level. So the 16 kHz feed gets one fixed gain that puts the track at about **−35 LUFS** (from INGEST's sample loudness; profile `tuning.analysis_lufs`, gain capped at ±`analysis_gain_max_db` = 30 dB). Measured in P2 (§20): laughs over game audio score best with the mix at −45…−35 LUFS and 20–25 % lower at −23 (false laughs double), laughs alone are flat from −40 to −23, explosions need ≥ −40. VOD #1 (−35.6 LUFS sampled) gets +0.6 dB. Loudness signals (M, loud, contrast) use the un-gained track; they are relative dB anyway.
 - **One ffmpeg decode per track** feeds two outputs:
   - 16 kHz mono float32 PCM → **YAMNet** (ONNX).
     - Frames are 0.96 s with a 0.48 s hop, 521 class scores per frame.
@@ -151,7 +151,7 @@ How the PRD's 6 agents map to these stages (nothing is lost):
   | gunfire | Gunshot, gunfire · Machine gun · Fusillade · Artillery fire · Cap gun |
   | speech | Speech · Conversation · Narration, monologue |
 
-- **VAD** runs only on candidate windows, via the Silero VAD that ships inside faster-whisper (verify in P2). It is not run on the whole VOD.
+- **VAD** runs only on candidate windows, via the Silero VAD that ships inside faster-whisper (verified in P2: faster-whisper 1.2.1 bundles `silero_vad_v6.onnx`). It is not run on the whole VOD.
 - **Output `hear.npz`:**
   - Arrays: hop times, group scores (float16), loudness times, M (float32).
   - Size: < 1 MB per 3 h.
@@ -687,7 +687,7 @@ The clip above is an **illustration of the format** (Bot Drop seen at 10:28 = 62
                "action": [6, 6], "kill": [4, 4], "mark": [25, 5]}
   },
   "tuning": {
-    "analysis_lufs": -23,
+    "analysis_lufs": -35, "analysis_gain_max_db": 30,
     "signals":  {"base_audio_s": 150, "base_loud_s": 60, "loud_db": [3, 12], "contrast_db": [4, 12],
                  "contrast_before_s": [-6, -1], "contrast_after_s": [0, 3]},
     "inactive": {"black_luma": 0.07, "black_std": 0.03, "frozen_motion": 0.5, "frozen_s": 3},
@@ -846,7 +846,7 @@ Videos\ClipForge\Helldivers 2\HELLDIVERS 2_04-12-2024_8-56-29-913\
 | VFR recording | Detected in INGEST; times from timestamps; export CFR at the rounded average fps |
 | Silent / duplicate tracks (VOD #1: 1 silent + 2 identical) | Auto-ignored / de-duplicated → mix mode |
 | No mic track | Mix mode + Home tip "Put your mic on its own track" |
-| Very quiet audio (VOD #1: −34.4 LUFS) | Analysis: YAMNet input is gained to ~−23 LUFS (YAMNet depends on level — verify in P2); loudness signals are relative to local baselines. Export: the measured gain + limiter method lifts it to −14 LUFS (§12); the noise floor rises — reported in QC. |
+| Very quiet audio (VOD #1: −34.4 LUFS) | Analysis: YAMNet input is gained to ~−35 LUFS (level effect measured in P2, §20); loudness signals are relative to local baselines. Export: the measured gain + limiter method lifts it to −14 LUFS (§12); the noise floor rises — reported in QC. |
 | Game running → VRAM taken | Free-VRAM check → `paused` + "Close your game" / "Use CPU instead" |
 | Out of memory in a GPU stage | Retry once on the smaller tier or CPU; logged |
 | GPU stage much slower than usual (driver spilled VRAM into system RAM) | Stage speed is logged; below its floor → warning "Close other apps that use the graphics card" |
@@ -925,10 +925,11 @@ clipforge-ai/
 │  │  ├─ captions_ass.py             .ass writer (EN + AR)
 │  │  ├─ marks.py                    marks.jsonl import + start-time matching
 │  │  ├─ models.py                   download + SHA-256 + resume
+│  │  ├─ yamnet.py                   YAMNet front end (numpy) + ONNX session
+│  │  ├─ cli.py                      P2: clipforge run "<vod>" --mode both
 │  │  ├─ workers/whisper_worker.py
 │  │  └─ stages/ ingest · hear · see · pick · words · director · snap · preview · render
 │  ├─ profiles/ generic.json · helldivers2.json
-│  ├─ cli.py                         P2: clipforge run "<vod>" --mode both
 │  └─ tests/ unit/ · fixtures/       synthetic media made by ffmpeg — no real VODs in git
 ├─ app/                              Tauri v2 + React 18 + TS + Vite + Tailwind (P4 →)
 │  ├─ src/
@@ -945,6 +946,7 @@ clipforge-ai/
 ├─ tools/
 │  ├─ fetch_sidecars.ps1             FFmpeg LGPL + llama.cpp Vulkan, pinned versions + SHA-256
 │  ├─ build_engine.ps1               Nuitka --standalone
+│  ├─ yamnet_to_onnx.py              Google yamnet.h5 → yamnet.onnx (SHA-256 pinned, checked vs numpy)
 │  └─ scoreboard/                    KEEP / DELETE review page (P2)
 └─ .github/workflows/
    ├─ engine-tests.yml               Linux unit tests on every push/PR
@@ -1045,3 +1047,10 @@ How it was measured:
 | 2026-12-03 | v1: free VRAM from DXGI `QueryVideoMemoryInfo` | That is per-process. Free VRAM now comes from system-wide counters (§6). |
 | 2026-12-03 | v1: `edl.json` example skill = 0.58 | The §5 math gives 0.61 (§9). |
 | 2026-12-03 | v1: "no out-of-memory crash", "anti-cheat safe", "level doesn't matter", "exactly 1 fps", "CFR" | Reworded to what is designed or measured; the rest is marked verify. |
+| 2026-12-03 | §4.2 / §10: YAMNet analysis level −23 LUFS ("VOD #1 would under-score without it") | **−35 LUFS.** Measured in P2 with our YAMNet ONNX on 40 ESC-50 laugh clips + 10 fireworks clips (CC BY-NC, test data only, not shipped) and 40 × 5-s VOD #1 game windows. Laugh over game audio, mean peak laugh score by mix level: −45: 0.241 · −35: 0.236 · −23: 0.180 · −20: 0.157 (laugh = game level); false laughs on game-only audio max 0.15 at −35 vs 0.33 at −23. Laugh alone: −50: 0.382 · −40: 0.483 · −30: 0.490 · −23: 0.475 · −16: 0.432. Explosion (fireworks) alone: −50: 0.43 · −40: 0.82 · −30: 0.95. On VOD #1 itself, +12.6 dB (to −23) lowered laugh / explosion / gunfire mean scores ×0.58 / ×0.59 / ×0.70; speech ×0.97. |
+| 2026-12-03 | §4.1: duplicate = waveform correlation > 0.95 | Correlation is now the peak within ±0.25 s lag (`tuning.tracks.dup_max_lag_s`). VOD #1 track 3 = track 1 shifted 21.0 ms earlier: 0.9958 at that lag, 0.12–0.19 at lag 0. VOD #1 audio is dual-mono (L/R correlation 1.0). |
+| 2026-12-03 | §4.1: VFR / keyframe check over the whole file | Sampled: first 120 s + 9 × 20-s windows (`-read_intervals`). The full packet scan took 55.5 s on a cold disk for VOD #1; sampled 1.1 s. A full scan of VOD #1 confirmed CFR (66,990 packets) and 2,233 keyframes, gap max = median = 1.0 s. INGEST total 5.1 s (2 s of it is the still-recording check). |
+| 2026-12-03 | §4.1: mic = "high Speech share, few game sounds" | Exact: share of 0.48-s hops with Speech ≥ `speech_patch_min` (0.5) must be ≥ `mic_speech_min` (0.5), and explosion/gunfire ≥ `game_patch_min` (0.3) ≤ `mic_game_max` (0.2). Samples get the same analysis gain as HEAR. |
+| 2026-12-03 | §10: profile keys | Added: `audio_groups`, `tuning.tracks`, `tuning.analysis_gain_max_db`, `signals.top_k` / `silent_lufs` / `motion_block_s`, `ocr.event_merge_s`. |
+| 2026-12-03 | §15 tree: `engine/cli.py` | Lives inside the package (`clipforge_engine/cli.py`) so the `clipforge` entry point and the Nuitka build find it. |
+| 2026-12-03 | Verify items (P2) | Resolved: all 22 YAMNet class names match the official class map (521 classes) · Silero VAD ships in faster-whisper 1.2.1 · RapidOCR 1.4.4 models ship inside the wheel (no download) · YAMNet ONNX is converted by `tools/yamnet_to_onnx.py` from Google's `yamnet.h5` (SHA-256 pinned): max diff vs an independent numpy reference 6.97e-07, Silence → Silence 1.0, flite speech → Speech 0.993, 1,707 patches/s on CPU (VOD #1 in ≈ 2.7 s). |

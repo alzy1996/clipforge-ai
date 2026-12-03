@@ -155,7 +155,7 @@ def validate(p: dict[str, Any]) -> list[str]:
 
     t = p.get("tuning", {})
     need = {
-        "": ("analysis_lufs", "mark_floor"),
+        "": ("analysis_lufs", "analysis_gain_max_db", "mark_floor"),
         "signals": ("base_audio_s", "base_loud_s"),
         "inactive": ("black_luma", "black_std", "frozen_motion", "frozen_s"),
         "ocr": ("change_min", "stable_max", "max_calls_per_3h"),
