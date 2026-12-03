@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-03 · **Phase:** 1 **APPROVED** (Sam, 2026-12-03) · Phase 2 "Clip Brain v0" **BUILT** (all 9 steps) → waiting for Sam's KEEP / DELETE + VOD #2 + APPROVED · **AI credits spent:** 0
+**Updated:** 2026-12-03 · **Phase:** 1 **APPROVED** (Sam, 2026-12-03) · Phase 2 "Clip Brain v0" **BUILT** (all 9 steps) · Sam's verdict on VOD #1: **10 / 10 KEEP** → waiting for VOD #2 + APPROVED + MERGE · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -10,8 +10,8 @@
 | PRD review v1 | DONE (`docs/01`) |
 | Phase 1 — architecture + UI spec (text only) | **APPROVED** 2026-12-03 (`docs/02`, `docs/03`) |
 | Phase 1 — clickable UI preview | LIVE (private artifact, link in §2) |
-| Phase 2 — Clip Brain v0 (command line) | **BUILT** — all 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC. Waiting for Sam's marks in the scoreboard + VOD #2. |
-| Phases 3–5 | NOT STARTED (P3 starts only after Sam's APPROVED for P2) |
+| Phase 2 — Clip Brain v0 (command line) | **BUILT** — all 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC, **Sam: 10 / 10 KEEP** (pass mark ≥ 6 / 10). Waiting for VOD #2 + APPROVED. |
+| Phases 3–5 | NOT STARTED: P3 vision · P4 Windows desktop app · P5 installer + selling (`docs/01` §9). P3 starts only after Sam's APPROVED for P2. |
 
 ## 2. Links
 - **Repo (private):** https://github.com/alzy1996/clipforge-ai
@@ -20,6 +20,7 @@
 - **UI preview (private artifact):** https://claude.ai/artifact/E6fRjVgtHQiVNxhPEHjK86
 - **VOD #1 scoreboard (private artifact, KEEP / DELETE):** https://claude.ai/artifact/L2572qFCDdSCGGHeKCDwhw
   - Marks save in its database: collection `labels`, documents `c01`…`c10` = `{rank, clip_id, verdict: keep|delete, reasons[], at}`.
+  - Sam's 10 marks (all KEEP, 2026-12-03) are saved there, so they outlive this session's scratch data.
   - Read them with the ArtifactData tool (`list`, collection `labels`). Only the owner / editors can write (rule on `labels`: read view, write admin).
 - **Claude session:** https://claude.ai/code/session_01KKPjSWGRDGPX7mcUN7JZnj
 
@@ -86,10 +87,10 @@
   - VOD #1 has no mic; Whisper heard teammates in game chat only.
   - The gate removed 33 segments (20 unsure, 9 repeated, 4 hallucinations). The 8 kept words fall outside the final spans.
 - **Arabic bugs found and fixed:** letters drawn as boxes (`subtitles` filter) and the highlighted word on the wrong side (`Encoding` 1). Both are now in the Arabic gate and the tests.
-- **My frame check (not Sam's verdict):**
-  - Strong: #4, #5, #9, #2.
-  - Weak: #6, #8, #10 (mostly running through fog) and #3 (dark, little motion).
-  - The P3 vision check is meant to drop running-only clips.
+- **Sam's verdict (2026-12-03): 10 / 10 KEEP** (funny 5 / 5, skill 5 / 5, DELETE 0). Pass mark ≥ 6 / 10 met on VOD #1.
+- **My frame check was wrong on 4:**
+  - I called #4, #5, #9, #2 strong, and #6, #8, #10 (mostly running through fog) and #3 (dark, little motion) weak. Sam kept all 10.
+  - So "running only = weak" is not a drop rule. DIRECTOR (P3) must agree with Sam's labels before it drops anything; VOD #1's 10 KEEP clips are its first test set (`docs/02` §20).
 - **Tests:** 241 engine unit tests pass. CI runs them on engine changes (fonts are fetched and cached in CI).
 
 ## 6. Method that worked
@@ -108,7 +109,7 @@
 
 ## 7. Open issues
 1. **PR #1 merge:** waiting for Sam's one-word **MERGE**. Nothing is merged without it.
-2. **Sam's KEEP / DELETE on VOD #1:** in the scoreboard, or as one pasted line. These labels start the P3 weight tuning (precision@10).
+2. **No DELETE examples yet:** VOD #1 is all KEEP, so the P3 weight tuning (precision@10) has nothing to push down. It needs VOD #2's marks.
 3. **VOD #2 with Sam's voice on its own mic track** is needed. Funny detection, captions and the Arabic caption test can't be judged on VOD #1.
    - VOD #1's mic track (track 2) was silent, so Sam checks the recorder's separate-mic-track setting first.
 4. **720p sources look soft in 9:16** (×2.67). Layout C keeps more detail; the UI warns before export.
@@ -120,14 +121,14 @@
 10. **Verify list** still open in `docs/02`: hotkey swallow · NVIDIA redistribution terms · Qwen3-VL VRAM · AMD/Intel free-VRAM counter · llama-server `--device` flags · `zscale` / `libplacebo` in the LGPL build.
 
 ## 8. Next steps
-1. **Sam:** open the scoreboard, press KEEP or DELETE on all 10, then say done (or paste the line).
+1. ~~**Sam:** mark the 10 VOD #1 clips~~ **DONE** 2026-12-03: all 10 KEEP (on the page + pasted in chat; also stored in the job with `clipforge label`).
 2. **Sam:** send **VOD #2**: 20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed. The VOD #1 WeTransfer link expires **2026-12-06**.
 3. **Sam:** reply **APPROVED** (Phase 2) and **MERGE** (PR #1) when happy.
 4. **Claude, on VOD #2:**
    - Run the full job and build scoreboard #2.
    - Measure funny precision against the pass mark (≥ 6/10 KEEP).
    - Run the first real caption test (EN / AR).
-5. **Phase 3** (after APPROVED): DIRECTOR (vision check), weight tuning from Sam's labels, the MARK IT engine.
+5. **Phase 3** (after APPROVED): kill feed + gamer tag + game ID + DIRECTOR (vision check; first test: it keeps all 10 VOD #1 clips) + MARK IT reader + weight tuning from Sam's labels. Pass mark: ≥ 7 / 10 KEEP (skill + funny) and ≤ 15 min per 3-h VOD on an 8 GB GPU (`docs/01` §9).
 
 ## 9. Re-attach in a new session
 - **VOD #1:** the WeTransfer link from the chat (expires 2026-12-06), or send the file again.

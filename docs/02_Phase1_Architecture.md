@@ -25,7 +25,7 @@
   - 40 exports (2 formats × layouts A and C) all pass QC: −14.0 to −13.6 LUFS, true peak −1.9 to −1.7 dBTP, exact frame counts.
   - Captions: 0 of 10 clips got burned captions. VOD #1 has only teammates in game chat, and the WORDS gate (§4.5) drops what Whisper is unsure of.
   - Arabic captions: two bugs found and fixed before any real use (letters drawn as boxes; highlighted word on the wrong side). Both are now checked before every Arabic burn-in (§12, §20).
-  - Sam's KEEP / DELETE marks go into the private scoreboard page (§19).
+  - **Sam's verdict: 10 / 10 KEEP** (funny 5 / 5, skill 5 / 5), above the ≥ 6 / 10 pass mark. VOD #1 has no voice on it, so VOD #2 is still the real funny + caption test (§19).
 
 ---
 
@@ -1093,7 +1093,8 @@ clipforge-ai/
 | P2 RENDER (`libx264`, no GPU here) | layout A: 20 files in 263.9 s · layout C: 20 files in 241.9 s · 2–3 loudness passes per clip · 16:9 at 5 Mbps, 9:16 at 8 Mbps → 6.0–60.8 MB per file | NVENC does this on Sam's PC |
 | P2 export QC (40 files) | **40 / 40 pass:** −14.0 to −13.6 LUFS · true peak −1.9 to −1.7 dBTP · frame counts exact | §12 method holds on all 10 clips |
 | P2 full job | ≈ 8 min of compute for 37:13 of video (477 s with layout A: INGEST 5.1 + HEAR 35.8 + SEE 72.1 + PICK 0.1 + WORDS 96.7 + SNAP 0.1 + PREVIEW 3.4 + RENDER 263.9) | 4-core cloud CPU; Sam's PC will be faster |
-| P2 frame check of the final clips (6 frames each, my reading) | Strong moments: #4 bot drop + explosion + "AREA SECURED" · #5 the "ELIMINATED" death screen · #9 the diver tumbles to the ground · #2 a fight under the shield. Weak: #6, #8, #10 are mostly running through fog; #3 is dark with little motion (0.03) | the vision check (DIRECTOR, P3) is meant to drop running-only clips |
+| P2 frame check of the final clips (6 frames each, my reading) | Strong moments: #4 bot drop + explosion + "AREA SECURED" · #5 the "ELIMINATED" death screen · #9 the diver tumbles to the ground · #2 a fight under the shield. Weak: #6, #8, #10 are mostly running through fog; #3 is dark with little motion (0.03) | **Sam kept all 4 I called weak** (next row, §20): my reading is not a drop rule for DIRECTOR |
+| P2 Sam's verdict (scoreboard, 2026-12-03) | **KEEP 10 / 10** · funny 5 / 5 · skill 5 / 5 · DELETE 0 · no reasons ticked · the same line pasted in chat | pass mark (≥ 6 / 10 funny) met on VOD #1 · no DELETE examples yet, so nothing to tune the weights down with |
 
 How it was measured:
 - `ffprobe` (format, streams, chapters) and keyframe timestamps over the first 120 s.
@@ -1102,12 +1103,13 @@ How it was measured:
 - A 20-s keyframe-scan frame count, with and without passthrough.
 - 2 export passes per clip, each measured with `ebur128=peak=true` on the encoded AAC.
 - P2: the engine's own stage timings (SQLite `stage_runs`, run logs) and QC (`exports.qc_json`: `ebur128=peak=true` + frame count on every encoded file); a 6-frame contact sheet of every final 16:9 clip.
+- Sam's verdict: the scoreboard's `labels` collection (10 documents, read back as data) and `clipforge label` into the job's `labels` table (5 funny KEEP + 5 skill KEEP).
 
 ---
 
 ## 19. Phase 2 plan — "Clip Brain v0" (command line, no UI)
 
-**Status (2026-12-03): all 9 steps built.** Waiting for Sam's KEEP / DELETE on VOD #1, VOD #2, and APPROVED.
+**Status (2026-12-03): all 9 steps built. Sam's verdict on VOD #1: 10 / 10 KEEP.** Waiting for VOD #2 and APPROVED.
 
 | # | Build step | State |
 |---|---|---|
@@ -1124,11 +1126,11 @@ How it was measured:
 - **Tests:** 241 engine unit tests pass here. CI (`engine-tests`) runs them on every push or PR that touches the engine.
 - **Scoreboard:** https://claude.ai/artifact/L2572qFCDdSCGGHeKCDwhw (private; VOD media lives only there, never in git).
 
-**Pass mark:** ≥ 6/10 KEEP (funny). VOD #1 gives the skill/events baseline; the funny score needs VOD #2.
+**Pass mark:** ≥ 6/10 KEEP (funny). **VOD #1: 10 / 10 KEEP** (funny 5 / 5, skill 5 / 5) → met. VOD #1 has no voice on it, so VOD #2 (Sam's mic) is still the real funny + caption test.
 
 **What Sam does for P2**
 - Network cards: `huggingface.co` + `us.aws.cdn.hf.co` approved (Whisper weights). `storage.googleapis.com` (YAMNet) needed no card.
-- Open the scoreboard, watch the 10 clips, press KEEP or DELETE on each (marks save by themselves), or paste the line it builds, e.g. `KEEP 1 2 4 7 · DELETE 3 5 6 8 9 10`.
+- Scoreboard: **done** 2026-12-03. All 10 marked KEEP on the page, and the same line pasted in chat.
 - Send **VOD #2**:
   - 20–60 min **with your voice** (mic) on its **own track**. VOD #1's mic track was silent, so check the recorder's mic-track setting first.
   - Some laughs or funny chaos.
@@ -1179,3 +1181,4 @@ How it was measured:
 | 2026-12-03 | §12: 9:16 layout A crop | A clip with `crop_x` = 0 started the crop at x = 2 (the even-number helper has a floor of 2). Fixed, with a test. VOD #1 outputs were not affected (HD2 uses `crop_x` 0.5). |
 | 2026-12-03 | §12: encoder order ends at `h264_mf` | `libx264` added last, for dev / CI only (the shipped LGPL build has none). This cloud box has no GPU, so every P2 render here used `libx264`. |
 | 2026-12-03 | §12: bundled caption fonts (source not stated) | Static instances from `fonts.gstatic.com` (libass can't reliably pick a weight inside a variable font), fetched by `tools/fetch_fonts.py`, size + SHA-256 pinned, OFL files included. Line width is measured with HarfBuzz (`uharfbuzz` 0.57.0). |
+| 2026-12-03 | §18 frame check: "#3, #6, #8, #10 are weak; the vision check (DIRECTOR, P3) is meant to drop running-only clips" | **Sam kept all 10, those 4 included.** "Running only = weak" was my reading, not Sam's taste. DIRECTOR's `keep: false` must agree with Sam's labels before it can drop anything: VOD #1's 10 KEEP clips are its first test set, and it must not drop any of them. |
