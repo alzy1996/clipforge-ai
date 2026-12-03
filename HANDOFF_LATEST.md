@@ -15,7 +15,8 @@
 
 ## 2. Links
 - **Repo (private):** https://github.com/alzy1996/clipforge-ai
-- **Work branch:** `claude/sweet-babbage-wxpqth` (draft PR into `main`)
+- **Work branch:** `claude/sweet-babbage-wxpqth`
+- **Draft PR #1 (Phase 1):** https://github.com/alzy1996/clipforge-ai/pull/1
 - **Claude session:** https://claude.ai/code/session_01KKPjSWGRDGPX7mcUN7JZnj
 
 ## 3. Locked decisions (Sam, Step 0)
@@ -111,7 +112,7 @@
    - Full-file keyframe gaps + CFR timestamps on VOD #1.
 
 ## 7. Next steps
-1. Sam reviews the draft PR → **APPROVED**, or **MODIFY** + the item to change.
+1. Sam reviews draft PR #1 → **APPROVED**, or **MODIFY** + the item to change.
 2. On APPROVED → Phase 2 (`docs/02` §19):
    - First: engine skeleton + measure the Helldivers 2 HUD ROIs on full-res frames of VOD #1.
 
