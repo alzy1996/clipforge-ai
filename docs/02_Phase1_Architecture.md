@@ -171,11 +171,13 @@ How the PRD's 6 agents map to these stages (nothing is lost):
   - black: mean luma < 0.07 and std < 0.03, on a 0–1 scale.
   - frozen: motion < 0.5 for ≥ 3 s.
   - menu/lobby detection: P3, using the VLM on samples.
-- **HUD OCR**, per profile ROI:
-  - Change score vs the previous keyframe.
-  - When the change is ≥ τ (start: mean |diff| ≥ 12/255) AND the ROI is stable on the next keyframe (mean |diff| < 4/255) → OCR once with **RapidOCR** (CPU). Both values live in profile `tuning.ocr` and are tuned in P2.
-  - The text is matched against the profile's event regexes → `events`.
-  - Budget: ≤ 2,000 OCR calls per 3 h VOD (measured in P2).
+- **HUD OCR**, per profile ROI (P2, measured — the change + stable gate missed most cues, §20):
+  - ROI crops are scaled to a **720p reference** inside ffmpeg (`ocr.ref_height`), so every threshold holds at any resolution.
+  - **Text present** = share of pixels with an edge ≥ `ocr.edge_min` (60, max of |∂x|, |∂y|) is ≥ the ROI's `ocr.text_on` (HD2: banner 0.06 · comms 0.015 · pickup 0.03 · world 0.008).
+  - **OCR with RapidOCR** (CPU, grey, no angle classifier, detection side 160) when text appears, then every `ocr.refresh_s` (5 s) while it stays.
+  - The text is matched against the profile's event regexes (+ optional `exclude`) → `events`; hits of one event within `ocr.event_merge_s` (10 s) merge.
+  - Budget: ≤ 3,000 OCR calls per 3 h VOD (`ocr.max_calls_per_3h`). VOD #1: 586 calls (budget 621), SEE 72 s for 37 min.
+  - The OCR is off for a VOD that isn't 16:9 (ROIs are measured on 16:9).
 - **P3 kill feed:** kill-feed ROI → OCR → fuzzy match of the player's in-game name (typed once; similarity ≥ 0.8) → only **YOUR** kills count (fix B7).
 
 ### 4.4 PICK (CPU)
@@ -195,8 +197,14 @@ How the PRD's 6 agents map to these stages (nothing is lost):
    | **mark (MARK IT)** | **25** | **5** |
 
 3. **Merge** windows that overlap or have a gap < 3 s. Max length 60 s: a longer merge is split around its two highest anchors. Min length 6 s: shorter windows are widened evenly.
+   - **Settle (P2):** widened neighbours that overlap merge when the result is ≤ 60 s, else they meet halfway through the overlap. No two windows share a second (VOD #1 before: 56 of 130 neighbours overlapped).
 4. **Drop** windows with > 50 % inactive time. Marks are never dropped.
 5. **Score** with §5 → keep the top **N = clamp(⌈8 × hours⌉, 10, 20)** + ALL marks.
+   - **Mode "both" (P2):** half the slots (`pick.both_funny_share` = 0.5, rounded up) go to windows with **funny evidence** — a laugh / scream / contrast anchor or a funny HUD event — ranked by S_funny. The rest go to all other windows, ranked by S_skill. A short funny list gives its slots to skill.
+   - **Funny clip = the funny part (P2):** a funny clip exports the union of its funny anchors' own spans (laugh 10 s / 5 s, death 15 s / 5 s), ≥ 6 s, inside the window — not the whole window (VOD #1: one laugh had merged into a 59-s fight).
+   - **Rank order:** marks, then funny 1, skill 1, funny 2, skill 2 … A clip's kind and S_pre are its slot's.
+   - `pick_<job>.json` keeps EVERY window with both scores and its funny view, for the weight search.
+   - A re-run keeps what the user set: a user-touched clip is updated in place when a new clip matches it (IoU ≥ 0.5), else kept unranked. Engine-only clips are replaced.
 6. **Diversity:** max 3 clips per 5-min block (knob; marks exempt).
 
 ### 4.5 WORDS (GPU on NVIDIA, else CPU)
@@ -270,13 +278,17 @@ AUDIO GROUP SIGNAL
 
 LOUDNESS SPIKE
   B(t)      = median of M over [t − 60 s, t + 60 s]  (frames below −70 LUFS ignored)
-  loud(W)   = clip( (max over W of (M(t) − B(t)) − 3) / 12 , 0, 1 )      +3 dB → 0 · +15 dB → 1
+  loud(t)   = clip( (M(t) − B(t) − 3) / 12 , 0, 1 )       ← anchors only: +3 dB → 0 · +15 dB → 1
+  x(W)      = max over W of (M(t) − B(t))
+  loud(W)   = 0 if x(W) < +3 dB, else percentile rank of x(W) among the same max of every
+              ACTIVE 10-s block of this VOD                ← P2: the +3/12 scale saturated (§20)
 
-CONTRAST (calm → outburst), at anchor t_a
+CONTRAST (calm → outburst of YOUR voice), at anchor t_a — MIC TRACK ONLY (P2, §20)
   before    = mean M over [t_a − 6 s, t_a − 1 s]
   after     = max  M over [t_a, t_a + 3 s]
   contrast  = clip( (after − before − 4) / 12 , 0, 1 )                   +4 dB → 0 · +16 dB → 1
-  (mic track if present, else the mix)
+  anchor    = the loudest moment of the after-span (the outburst itself, not up to 3 s before it)
+  no mic track → contrast cannot fire (re-scaled away)
 
 ACTION (fight intensity, game track or mix)
   action(W) = mean of the 3 highest max(s_explosion(t), s_gunfire(t)) inside W
@@ -298,8 +310,10 @@ SCORES
   Signals that CANNOT fire for this profile (no events with weight > 0, no kill feed, no audio)
   are removed and the remaining weights are re-scaled to sum 1.0.
 
-  S_pre = max(S_funny, S_skill) ;  kind = the larger one
-  MARK IT window: S_pre = max(S_pre, mark_floor = 0.9) ; kind = "mark"
+  S_pre = max(S_funny, S_skill) ;  kind = the larger one      (a window's own kind)
+  Mode "both": the two scores are not on one scale, so the slots are split (§4.4 step 5);
+               a chosen clip's kind / S_pre = the slot it fills (funny: S_funny of its funny part).
+  MARK IT window: S_pre = max(S_pre, mark_floor = 0.9) ; kind = "mark" ; ranked first
 
 DIRECTOR (P3)
   keep = true   →  S_final = S_pre × (0.4 + 0.6 × vlm_score)
@@ -682,16 +696,19 @@ The clip above is an **illustration of the format** (Bot Drop seen at 10:28 = 62
     "thresholds": {"audio": 0.35, "action": 0.35, "contrast": 0.30, "loud": 0.40},
     "nms_s": 5, "max_inactive": 0.5,
     "top_n_per_hour": 8, "top_n_min": 10, "top_n_max": 20,
-    "merge_gap_s": 3, "min_len_s": 6, "max_len_s": 60, "max_per_5min": 3,
+    "merge_gap_s": 3, "min_len_s": 6, "max_len_s": 60, "max_per_5min": 3, "both_funny_share": 0.5,
     "window": {"laugh": [10, 5], "scream": [10, 5], "contrast": [8, 6], "loud": [6, 6],
                "action": [6, 6], "kill": [4, 4], "mark": [25, 5]}
   },
   "tuning": {
     "analysis_lufs": -35, "analysis_gain_max_db": 30,
-    "signals":  {"base_audio_s": 150, "base_loud_s": 60, "loud_db": [3, 12], "contrast_db": [4, 12],
-                 "contrast_before_s": [-6, -1], "contrast_after_s": [0, 3]},
+    "signals":  {"base_audio_s": 150, "base_loud_s": 60, "base_step_s": 5, "loud_db": [3, 12],
+                 "contrast_db": [4, 12], "contrast_before_s": [-6, -1], "contrast_after_s": [0, 3],
+                 "top_k": 3, "silent_lufs": -70, "motion_block_s": 10},
     "inactive": {"black_luma": 0.07, "black_std": 0.03, "frozen_motion": 0.5, "frozen_s": 3},
-    "ocr":      {"change_min": 12, "stable_max": 4, "max_calls_per_3h": 2000},
+    "see":      {"keyframe_max_gap_s": 2},
+    "ocr":      {"edge_min": 60, "text_on_default": 0.015, "text_on": {}, "refresh_s": 5, "ref_height": 720,
+                 "max_calls_per_3h": 3000, "event_merge_s": 10, "det_min_side": 160},
     "snap":     {"in_search_s": [-2, 1], "silence_min_s": 0.3, "out_after_word_s": 0.4,
                  "laugh_end": 0.2, "laugh_end_hold_s": 1, "laugh_max_extend_s": 6, "out_search_s": 2},
     "words":    {"speech_skip": 0.05, "pad_s": [3, 8]},
@@ -703,67 +720,88 @@ The clip above is an **illustration of the format** (Bot Drop seen at 10:28 = 62
 }
 ```
 
-**helldivers2.json — v0 DRAFT.** Nothing in it is verified for clip value yet. ROIs are measured on full-res frames in P2.
+**helldivers2.json — v1 (P2, measured on VOD #1).** Every event below was seen on VOD #1 and read back by the OCR (`verified`). Weights are start values; Sam's KEEP / DELETE tunes them. Candidates stay at weight 0 (logged, not scored).
 ```json
 {
   "schema": "clipforge.profile/1",
   "id": "helldivers2",
   "extends": "generic",
-  "version": 0,
+  "version": 1,
   "title": "Helldivers 2",
   "status": "draft",
   "camera": "third_person",
   "match": {"filename": ["(?i)hell\\s*divers\\s*(2|ii)"]},
-  "rois": {"banner_top": null, "comms_bottom": null, "pickup_right": null,
-           "menu_left": null, "world_center": null},
+  "rois": {"banner_top":   [0.355, 0.066, 0.290, 0.036],
+           "comms_bottom": [0.200, 0.945, 0.600, 0.050],
+           "pickup_right": [0.780, 0.400, 0.215, 0.090],
+           "world_center": [0.300, 0.300, 0.400, 0.350],
+           "menu_left":    [0.020, 0.060, 0.160, 0.360],
+           "squad_left":   [0.020, 0.730, 0.180, 0.100]},
   "events": [
     {"id": "bot_drop",    "roi": "banner_top",   "pattern": "(?i)bot\\s*drop\\s*detected",
-     "score": "skill", "weight": 0.6, "window": [2, 20], "verified": false},
-    {"id": "mc_warning",  "roi": "comms_bottom", "pattern": "(?i)mission\\s*control.*warning",
-     "score": "skill", "weight": 0.3, "window": [4, 12], "verified": false},
-    {"id": "mission_end", "roi": "comms_bottom", "pattern": "(?i)democracy\\s*officer",
-     "score": "skill", "weight": 0.5, "window": [40, 5], "verified": false},
-    {"id": "rare_sample", "roi": "pickup_right", "pattern": "(?i)rare\\s*sample",
-     "score": "skill", "weight": 0.1, "window": [6, 4], "verified": false},
-    {"id": "respawn_drop",   "roi": "world_center", "pattern": "(?i)reinforce",
-     "score": "funny", "weight": 0.0, "window": [45, 5], "verified": false,
-     "note": "In-world REINFORCE beacon + drop-pod camera (VOD #1 17:26) = likely the player respawning after a death. The window looks back at the death."},
-    {"id": "reinforce_call", "roi": "menu_left",    "pattern": "(?i)reinforce",
-     "score": "funny", "weight": 0.0, "window": [30, 5], "verified": false,
-     "note": "Only when the REINFORCE row is highlighted and its code is being entered (VOD #1 15:07) = likely calling a teammate back. Plain list text does not count."},
-    {"id": "dropped_item",   "roi": "pickup_right", "pattern": "(?i)dropped\\s+.+-\\s*1",
-     "score": "funny", "weight": 0.0, "window": [30, 5], "verified": false,
-     "note": "DROPPED BREAKER -1 seen with the respawn at 17:26 - maybe a death side effect."}
+     "score": "skill", "weight": 0.6, "window": [2, 20], "verified": true,
+     "note": "VOD #1: 11 drops in 37 min; the banner stays about 30 s."},
+    {"id": "mission_end", "roi": "comms_bottom",
+     "pattern": "(?i)extract\\s*with\\s*hono(u)?r|done\\s*your\\s*duty|carved\\s*another\\s*foothold",
+     "score": "skill", "weight": 0.5, "window": [40, 5], "verified": true,
+     "note": "Democracy Officer end-of-mission lines only: the same speaker also talks at mission start (VOD #1 0:08)."},
+    {"id": "rare_sample", "roi": "pickup_right", "pattern": "(?i)rare\\s*sample", "exclude": "(?i)dropped",
+     "score": "skill", "weight": 0.1, "window": [6, 4], "verified": true,
+     "note": "ACQUIRED RARE SAMPLE. A DROPPED sample is a death side effect, not a pickup."},
+    {"id": "player_down", "roi": "world_center", "pattern": "(?i)eliminated|killed\\s*by",
+     "score": "funny", "weight": 0.6, "window": [15, 5], "verified": true,
+     "note": "YOUR death screen: ELIMINATED + 'Killed by <cause>' + ITEMS DROPPED, 1 s after the death, on screen about 5 s (VOD #1 17:08)."},
+    {"id": "teammate_down", "roi": "world_center", "pattern": "(?i)reinforce\\W*dead\\W*teammates",
+     "score": "funny", "weight": 0.3, "window": [15, 5], "verified": true,
+     "note": "Shown when a teammate dies, on screen about 1 s (VOD #1: 6 times)."},
+    {"id": "shuttle_landing", "roi": "banner_top", "pattern": "(?i)shuttle\\s*landing",
+     "score": "skill", "weight": 0.0, "window": [30, 10], "verified": true,
+     "note": "Candidate: the extraction shuttle arriving (possible climax). Seen on VOD #1."},
+    {"id": "respawn_drop", "roi": "world_center", "pattern": "(?i)reinforce", "exclude": "(?i)dead|teammate|request",
+     "score": "funny", "weight": 0.0, "window": [45, 5], "verified": true,
+     "note": "Candidate: the in-world REINFORCE beacon (+ distance) when a dead player is called back (VOD #1 17:26)."},
+    {"id": "dropped_item", "roi": "pickup_right", "pattern": "(?i)\\bdropped\\b",
+     "score": "funny", "weight": 0.0, "window": [15, 5], "verified": true,
+     "note": "Candidate: '<player> DROPPED <item>', a side effect of any squad member's death."}
   ],
   "rejected": [
-    {"text": "REINFORCE", "context": "plain stratagem-menu list text",
-     "why": "Always listed while the menu is open (VOD #1 15:07) - on its own it is not a death signal."}
+    {"text": "Mission Control warning: you are in range of enemy artillery / you are leaving the mission area",
+     "roi": "comms_bottom",
+     "why": "Ambient zone warnings: 30 times in VOD #1 (37 min), not tied to a play. Was mc_warning (skill 0.3)."},
+    {"text": "Democracy Officer start-of-mission lines", "roi": "comms_bottom",
+     "why": "Mission start, not the end (VOD #1 0:08). mission_end now matches the end-of-mission lines only."},
+    {"text": "Tremors Detected", "roi": "banner_top", "why": "Planet hazard banner, not a play."},
+    {"text": "REINFORCE ... Activating", "roi": "menu_left",
+     "why": "Calling a teammate back, 10-30 s after the death the world_center cues already mark. Plain REINFORCE list text is there whenever the stratagem menu is open."},
+    {"text": "<player> REINFORCE AVAILABLE", "roi": "squad_left",
+     "why": "Marks every dead squad member, but the squad list always shows text, so the text-presence trigger cannot see it appear. P3: a per-row check."}
   ],
   "kill_feed": null,
   "weights": {
     "skill": {"kills": 0.00, "event": 0.35, "action": 0.25, "loud": 0.20, "motion": 0.20}
   },
+  "tuning": {
+    "ocr": {"text_on": {"banner_top": 0.06, "comms_bottom": 0.015, "pickup_right": 0.03, "world_center": 0.008}}
+  },
   "vertical": {"crop_x": 0.5, "caption_y": {"916_A": 0.25}}
 }
 ```
-- **Found on VOD #1** (16-frame contact sheet + frame checks at 15:07 and 17:26; positions approximate, measured in P2):
+- **Measured on VOD #1** (truth pass: every keyframe of every ROI OCR'd, 13,398 calls; then the text trigger, 586 calls):
 
-  | Time | Text | Screen position |
+  | Cue | Seen on VOD #1 | Found by SEE (text trigger) |
   |---|---|---|
-  | 10:28 | "Bot Drop Detected" | red banner, top centre |
-  | 15:07 | "Mission Control: Warning…" | bottom centre |
-  | 15:07 | stratagem menu, "REINFORCE" row with its code being entered | top left |
-  | 17:26 | "Mission Control: Objective-Critical Stratagem available" | bottom centre |
-  | 17:26 | "DROPPED BREAKER −1" | right |
-  | 17:26 | in-world "REINFORCE" beacon + drop-pod chase camera | in the world (moves with the beacon) |
-  | 24:25 | "ACQUIRED XP +20" | right |
-  | 33:43 | "ACQUIRED RARE SAMPLE +1" | right |
-  | 36:03 | "Democracy Officer: …" | mission end screen |
+  | bot_drop "Bot Drop Detected" (banner stays ≈ 30 s) | 11 | 11 |
+  | mission_end (Democracy Officer end lines) | 2 | 2 |
+  | rare_sample "ACQUIRED RARE SAMPLE" | 20 | 17 (15 events after the 10-s merge) |
+  | player_down: YOUR death screen "ELIMINATED / Killed by … / ITEMS DROPPED" (1 s after the death, ≈ 5 s) | 1 (17:08) | 1 |
+  | teammate_down "REINFORCE DEAD TEAMMATES" (≈ 1 s) | 6 | 3 |
+  | shuttle_landing (candidate) | 1 | 1 |
+  | respawn_drop: in-world REINFORCE beacon (candidate) | 3 | 1 |
+  | dropped_item "<player> DROPPED <item>" (candidate, death side effect) | 8 | 8 (7 events) |
 
-- **P2 research on footage:**
-  - Verify the **death → respawn** cues (`respawn_drop`, `reinforce_call`, `dropped_item`) and look for a **team-kill** cue (likely funny in HD2).
-  - Extraction start.
-  - The 9:16 `crop_x` and caption height for the over-the-shoulder camera. The diver sits in the lower middle, so captions start in the upper band (`caption_y.916_A` = 0.25).
+- **Death semantics (VOD #1):** your own death → the ELIMINATED screen 1 s later; "Press [key] to request reinforcement" 5 s after it; the squad list shows "<player> REINFORCE AVAILABLE" while dead; a respawn = the REINFORCE beacon + distance. A teammate's death → "REINFORCE DEAD TEAMMATES".
+- **Rejected on footage:** see `rejected` above (zone warnings 30× in 37 min, start-of-mission lines, Tremors Detected, menu REINFORCE, squad-list REINFORCE AVAILABLE → P3 per-row check).
+- **Still open (P3):** a team-kill cue; extraction start; the per-row squad check; the 9:16 `crop_x` and caption height for the over-the-shoulder camera (the diver sits lower middle, so captions start in the upper band, `caption_y.916_A` = 0.25).
 
 ---
 
@@ -997,6 +1035,8 @@ clipforge-ai/
 | HUD texts | see §10 | profile v0 events |
 | REINFORCE frames | 15:07: menu row highlighted, code being entered · 17:26: in-world beacon + drop-pod camera + "DROPPED BREAKER −1" | candidate death cues at weight 0 (§10, §20) |
 | Export loudness test (clips at 10:26 and 9:56) | gain + 4× oversampled limiter at −2.0 dBFS, AAC-encoded, then measured: pass 2 → **−14.5 / −14.1 LUFS** · true peak **−1.6 / −1.8 dBTP** · LRA 7.6 / 9.1 LU | the §12 method; both pass QC (−14 ± 1, TP ≤ −1) |
+| P2 pipeline on VOD #1 (cloud CPU, no GPU) | INGEST 5.1 s · HEAR 35.8 s · SEE 72.1 s (2,233 keyframes, 586 OCR calls) · PICK 0.14 s → 1 m 48 s for 37 min | §4; Sam's PC will be faster (GPU decode) |
+| Audio tracks (INGEST) | track 1 = mix · track 2 = silent → no mic · track 3 = duplicate of track 1 (21 ms early) | funny on VOD #1 relies on laughs + death cues; contrast needs a mic track (§5) |
 
 How it was measured:
 - `ffprobe` (format, streams, chapters) and keyframe timestamps over the first 120 s.
@@ -1054,3 +1094,13 @@ How it was measured:
 | 2026-12-03 | §10: profile keys | Added: `audio_groups`, `tuning.tracks`, `tuning.analysis_gain_max_db`, `signals.top_k` / `silent_lufs` / `motion_block_s`, `ocr.event_merge_s`. |
 | 2026-12-03 | §15 tree: `engine/cli.py` | Lives inside the package (`clipforge_engine/cli.py`) so the `clipforge` entry point and the Nuitka build find it. |
 | 2026-12-03 | Verify items (P2) | Resolved: all 22 YAMNet class names match the official class map (521 classes) · Silero VAD ships in faster-whisper 1.2.1 · RapidOCR 1.4.4 models ship inside the wheel (no download) · YAMNet ONNX is converted by `tools/yamnet_to_onnx.py` from Google's `yamnet.h5` (SHA-256 pinned): max diff vs an independent numpy reference 6.97e-07, Silence → Silence 1.0, flite speech → Speech 0.993, 1,707 patches/s on CPU (VOD #1 in ≈ 2.7 s). |
+| 2026-12-03 | §4.3: OCR when the ROI changes ≥ 12/255 and is stable (< 4/255) on the next keyframe | **Missed most cues on VOD #1** (truth = every keyframe OCR'd): bot_drop 11/11, mission_end 1/2, rare_sample 2/22, player_down 0/1, teammate_down 0/6 in 303 calls — HUD text fades in over a moving world, so "stable" rarely holds. Replaced by the **text-presence trigger** (§4.3): 11/11 · 2/2 · 17/20 · 1/1 · 3/6 + all candidates, 586 calls (budget 621). |
+| 2026-12-03 | §4.3: ROIs cropped at full resolution | Scaled to a 720p reference inside ffmpeg (`ocr.ref_height`), so edge thresholds and OCR sizes hold at 1080p / 1440p / 4K. Test: the same HUD text at 720p and 1080p gives the same event. |
+| 2026-12-03 | §4.3: OCR budget ≤ 2,000 per 3 h | **3,000** (`ocr.max_calls_per_3h`): ≈ 51 ms per call on CPU (685 s / 13,398 calls in the truth pass); VOD #1 used 586 of 621. RapidOCR runs grey, without the angle classifier, detection side 160 (HUD text is horizontal). |
+| 2026-12-03 | §10 HD2 v0: mc_warning (skill 0.3), mission_end = "Democracy Officer", reinforce_call | **v1:** mc_warning rejected (zone warnings, 30× in 37 min, not tied to a play); mission_end matches the end-of-mission lines only (the same speaker opens the mission, 0:08); reinforce_call rejected (10–30 s after the death the world_center cues already mark). Death cues verified: player_down (funny 0.6), teammate_down (funny 0.3). |
+| 2026-12-03 | §5: loud(W) = clip((max (M − B) − 3) / 12) | **Saturated** on VOD #1: max (M − B) over a window p50 = 16.8 dB, 81 % of windows ≥ +15 dB → 1.0 (10-s blocks: 44 %). Now the window's max is **ranked among the active 10-s blocks** (0 under +3 dB): p50 0.76, p90 0.96, none at 1.0. The +3/12 scale stays for anchors. |
+| 2026-12-03 | §5: contrast on the mic, else the mix | **Mic track only.** On the VOD #1 mix (no mic: track 2 was silent) contrast fired 193 anchors in 37 min (one per 12 s, on game sounds) and was 1.0 in 78 % of windows. Without a mic it is re-scaled away. Its anchor now sits on the outburst (the loudest moment of the after-span), not up to 3 s before it. |
+| 2026-12-03 | §5: S_pre = max(S_funny, S_skill) picks the clips in mode "both" | On VOD #1 that gave **10 skill / 0 funny**: S_skill p90 0.53 vs S_funny p90 0.35 — the scales don't compare. Mode "both" now splits the slots (§4.4 step 5): funny evidence → ranked by S_funny; the rest → by S_skill; interleaved. VOD #1: 5 funny + 5 skill. |
+| 2026-12-03 | §4.4: merge → split → widen | Widening re-created overlaps: 56 of 130 neighbour windows shared seconds (the same moment could be picked twice). A settle step now merges (≤ 60 s) or cuts halfway. VOD #1: 70 windows, 0 overlaps. |
+| 2026-12-03 | §4.4: a clip = its whole window | A funny clip is its funny part (the funny anchors' own spans): VOD #1's top laugh went from a 59.4-s window to a 15.0-s clip. Skill clips keep the window. |
+| 2026-12-03 | §5 ACTION on HD2 | Measured, not changed yet: on the VOD #1 mix YAMNet explosion p99 = 0.052, gunfire p99 = 0.012, so with a_g = 0.10 action is 0 in 94 % of windows. Tuned in P3 with Sam's KEEP / DELETE labels (or a game track). |

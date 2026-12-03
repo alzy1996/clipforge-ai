@@ -152,13 +152,17 @@ def validate(p: dict[str, Any]) -> list[str]:
             errs.append(f"pick.window.{k} must be [pre_s, post_s]")
     if _num(pick.get("min_len_s")) and _num(pick.get("max_len_s")) and pick["min_len_s"] >= pick["max_len_s"]:
         errs.append("pick.min_len_s must be < pick.max_len_s")
+    if not (_num(pick.get("both_funny_share")) and 0 <= pick["both_funny_share"] <= 1):
+        errs.append("pick.both_funny_share must be a number 0–1")
 
     t = p.get("tuning", {})
     need = {
         "": ("analysis_lufs", "analysis_gain_max_db", "mark_floor"),
-        "signals": ("base_audio_s", "base_loud_s"),
+        "signals": ("base_audio_s", "base_loud_s", "base_step_s", "top_k", "silent_lufs", "motion_block_s"),
         "inactive": ("black_luma", "black_std", "frozen_motion", "frozen_s"),
-        "ocr": ("change_min", "stable_max", "max_calls_per_3h"),
+        "see": ("keyframe_max_gap_s",),
+        "ocr": ("edge_min", "text_on_default", "refresh_s", "ref_height", "max_calls_per_3h", "event_merge_s",
+                "det_min_side"),
         "snap": ("silence_min_s", "out_after_word_s", "laugh_end", "laugh_end_hold_s",
                  "laugh_max_extend_s", "out_search_s"),
         "words": ("speech_skip",),
@@ -169,6 +173,11 @@ def validate(p: dict[str, Any]) -> list[str]:
         for k in keys:
             if not _num(blk.get(k) if isinstance(blk, dict) else None):
                 errs.append(f"tuning.{sec + '.' if sec else ''}{k} must be a number")
+    text_on = t.get("ocr", {}).get("text_on", {}) if isinstance(t.get("ocr"), dict) else None
+    if not isinstance(text_on, dict) or not all(_num(v) and 0 < v < 1 for v in text_on.values()):
+        errs.append("tuning.ocr.text_on must map ROI names to shares between 0 and 1")
+    elif any(k not in rois for k in text_on):
+        errs.append(f"tuning.ocr.text_on: unknown ROIs {sorted(k for k in text_on if k not in rois)}")
     for sec, k in (("signals", "loud_db"), ("signals", "contrast_db"), ("snap", "in_search_s"),
                    ("words", "pad_s")):
         v = t.get(sec, {}).get(k)
