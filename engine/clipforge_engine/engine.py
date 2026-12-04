@@ -2,7 +2,7 @@
 
 - `hello` must come first; no child process starts before it (Job Object rule, docs/02 §3).
 - Commands run on short-lived threads so a `job.cancel` is never stuck behind a slow `vod.add`.
-- While a job runs, `engine.heartbeat` goes out every 5 s (the app restarts a silent engine).
+- `engine.heartbeat` goes out every 5 s, idle too (the app restarts an engine that is silent for 60 s).
 """
 
 from __future__ import annotations
@@ -11,18 +11,14 @@ import threading
 from typing import Any, Callable
 
 from . import log, protocol
-from .core import Core
+from .core import APP_JOB_OPTIONS, Core
 from .errors import EngineError
 
 _log = log.get("engine")
 HEARTBEAT_S = 5.0
 
-#: Commands from docs/02 §7 that land in later phases.
-LATER = {
-    "models.status": "P2-6", "models.download": "P2-6", "models.cancel": "P2-6",
-    "vod.remove": "P4", "clip.update": "P4", "clip.preview": "P4", "layout.set": "P4",
-    "export.start": "P4", "export.cancel": "P4", "marks.import": "P3", "logs.export": "P4",
-}
+#: Commands from docs/02 §7 that land in later phases (not in the "App first" v0.1, docs/04).
+LATER = {"clip.update": "P4", "layout.set": "P4", "marks.import": "P3"}
 
 
 def _arg(args: dict[str, Any], name: str, typ: type | tuple[type, ...], required: bool = True, default: Any = None) -> Any:
@@ -52,17 +48,29 @@ class Engine:
             "settings.set": lambda a: core.settings_set(_arg(a, "key", str), a.get("value")),
             "vod.add": lambda a: core.add_vod(_arg(a, "path", str)),
             "vod.list": lambda a: {"vods": core.list_vods()},
+            "vod.remove": lambda a: core.remove_vod(_arg(a, "vod_id", str),
+                                                    _arg(a, "delete_cache", bool, False, False)),
+            # Jobs from the app stop before RENDER and make preview proxies (docs/02 §7.1).
             "job.start": lambda a: core.start_job(
                 vod_id=_arg(a, "vod_id", str), mode=_arg(a, "mode", str, False, "both"),
                 formats=_arg(a, "formats", list, False, ["16x9", "9x16"]),
                 game_id=_arg(a, "game_id", str, False), mic_track=_arg(a, "mic_track", int, False),
-                caption_lang=_arg(a, "caption_lang", str, False, "auto")),
+                caption_lang=_arg(a, "caption_lang", str, False, "auto"), options=dict(APP_JOB_OPTIONS)),
             "job.cancel": lambda a: core.cancel_job(_arg(a, "job_id", str)),
             "job.resume": lambda a: core.resume_job(_arg(a, "job_id", str)),
             "job.status": lambda a: core.job_status(_arg(a, "job_id", str)),
+            "job.list": lambda a: {"jobs": core.list_jobs(_arg(a, "limit", int, False, 20))},
             "clips.list": lambda a: {"clips": core.list_clips(_arg(a, "job_id", str))},
+            "clip.preview": lambda a: core.clip_preview(_arg(a, "clip_id", str)),
             "labels.set": lambda a: core.set_label(_arg(a, "clip_id", str), _arg(a, "verdict", str),
                                                    _arg(a, "note", str, False)),
+            "export.start": lambda a: core.start_export(_arg(a, "clip_ids", list), _arg(a, "formats", list),
+                                                        _arg(a, "layout", str), _arg(a, "out_dir", str)),
+            "export.cancel": lambda a: core.cancel_export(_arg(a, "batch_id", str)),
+            "models.status": lambda a: core.models_status(),
+            "models.download": lambda a: core.models_download(_arg(a, "name", str)),
+            "models.cancel": lambda a: core.models_cancel(_arg(a, "name", str)),
+            "logs.export": lambda a: core.logs_export(),
         }
 
     # --- loop ---------------------------------------------------------------
@@ -120,6 +128,7 @@ class Engine:
 
     def _heartbeat(self) -> None:
         while not self.stopping.wait(HEARTBEAT_S):
-            busy = self.core.busy
-            if busy:
-                self.writer.send(protocol.event("engine.heartbeat", busy))
+            try:
+                self.writer.send(protocol.event("engine.heartbeat", self.core.heartbeat()))
+            except Exception:  # noqa: BLE001 — a closed pipe ends the loop below on stdin EOF anyway
+                _log.debug("heartbeat not sent", exc_info=True)

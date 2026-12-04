@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -73,13 +74,39 @@ def disk_free_mb(path: Path) -> int:
     return int(shutil.disk_usage(p).free // (1024 * 1024))
 
 
-def summary(data_root: Path) -> dict[str, Any]:
+#: Free disk that must stay after a download / proxies / an export (docs/02 §13 DISK_LOW).
+DISK_RESERVE_MB = 1024
+
+
+def check_disk(path: Path, need_mb: int) -> None:
+    """DISK_LOW when `path`'s drive has less than need + reserve free."""
+    from .errors import EngineError
+    free = disk_free_mb(path)
+    if free < need_mb + DISK_RESERVE_MB:
+        raise EngineError("DISK_LOW", {"need_gb": round((need_mb + DISK_RESERVE_MB) / 1024, 1),
+                                       "free_gb": round(free / 1024, 1), "path": str(path)})
+
+
+#: Lowest NVIDIA driver for CUDA 12.x minor-version compatibility (Windows 527.41, Linux 525.60.13).
+CUDA12_MIN_DRIVER = {"win32": (527, 41), "linux": (525, 60)}
+
+
+def driver_ok(driver: str, platform: str) -> bool:
+    try:
+        parts = tuple(int(x) for x in driver.split(".")[:2])
+    except ValueError:
+        return False
+    return parts >= CUDA12_MIN_DRIVER.get(platform, CUDA12_MIN_DRIVER["linux"])
+
+
+def summary(data_root: Path, encoder: str | None = None) -> dict[str, Any]:
     gpus = nvidia_gpus()
     return {
         "gpus": [{k: g[k] for k in ("name", "vendor", "vram_mb", "driver")} for g in gpus],
         "tier": tier_for(gpus),
-        "cuda_ok": bool(gpus),        # refined in P2 step 6 (CTranslate2 CUDA check)
+        "cuda_ok": bool(gpus) and all(driver_ok(g.get("driver", ""), sys.platform) for g in gpus),
+        "driver_min": ".".join(str(x) for x in CUDA12_MIN_DRIVER.get(sys.platform, CUDA12_MIN_DRIVER["linux"])),
         "vulkan_ok": None,            # P3 (llama.cpp --list-devices)
-        "encoders": [],               # filled by media.probe_encoders() in RENDER
+        "encoders": [encoder] if encoder else [],   # the H.264 encoder RENDER will use (encoders.choose)
         "disk_free_mb": disk_free_mb(data_root),
     }

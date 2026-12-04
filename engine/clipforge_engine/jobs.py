@@ -30,6 +30,13 @@ STAGE_WEIGHT = {"ingest": 1, "hear": 15, "see": 30, "pick": 1, "words": 25, "sna
 Emit = Callable[[str, dict[str, Any]], None]
 
 
+def plan_for(options: dict[str, Any]) -> tuple[str, ...]:
+    """The stages a job runs. Jobs started by the app stop before RENDER (`stop_before`): Sam keeps or
+    deletes clips in Review first, and `export.start` renders the kept ones (docs/02 §7.1)."""
+    stop = options.get("stop_before")
+    return STAGE_ORDER[:STAGE_ORDER.index(stop)] if stop in STAGE_ORDER else STAGE_ORDER
+
+
 @dataclass
 class JobCtx:
     store: Store
@@ -41,6 +48,7 @@ class JobCtx:
     emit: Emit
     options: dict[str, Any] = field(default_factory=dict)
     stage: str = ""
+    plan: tuple[str, ...] = STAGE_ORDER
     _t0: float = field(default_factory=time.monotonic)
     _last_emit: float = 0.0
     _last_pct: float = -1.0
@@ -76,8 +84,9 @@ class JobCtx:
         stage_pct = max(0.0, min(100.0, stage_pct))
         if not force and now - self._last_emit < 0.5 and stage_pct < 100:
             return
-        done_w = sum(STAGE_WEIGHT[s] for s in STAGE_ORDER[:STAGE_ORDER.index(self.stage)])
-        overall = (done_w + STAGE_WEIGHT[self.stage] * stage_pct / 100) / sum(STAGE_WEIGHT.values()) * 100
+        plan = self.plan if self.stage in self.plan else STAGE_ORDER
+        done_w = sum(STAGE_WEIGHT[s] for s in plan[:plan.index(self.stage)])
+        overall = (done_w + STAGE_WEIGHT[self.stage] * stage_pct / 100) / sum(STAGE_WEIGHT[s] for s in plan) * 100
         elapsed = now - self._t0
         eta = int(elapsed * (100 - overall) / overall) if overall > 1 else None
         self._last_emit, self._last_pct = now, stage_pct
@@ -102,8 +111,9 @@ def run(ctx: JobCtx, stages: dict[str, StageFn] | None = None, only: tuple[str, 
     store.run("UPDATE vods SET status='processing', updated_at=? WHERE id=?", (utc_now(), ctx.vod["id"]))
     dirty = False
     current = None
+    ctx.plan = plan_for(ctx.options)
     try:
-        for name in STAGE_ORDER:
+        for name in ctx.plan:
             if only and name not in only:
                 continue
             current = name

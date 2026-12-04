@@ -40,7 +40,7 @@
 
 | Screen | In v0.1 | Notes |
 |---|---|---|
-| **S0 Setup** | Hardware check: GPU, VRAM, driver, free disk. One-time downloads with progress, resume and SHA-256 check. | Whisper model 1,622 MB · NVIDIA GPUs also download cuBLAS 553 MB + cuDNN 698 MB (NVIDIA's official packages). Total about 2.9 GB, once. |
+| **S0 Setup** | Hardware check: GPU, VRAM, driver, free disk. One-time downloads with progress, resume and SHA-256 check. | Whisper model 1,622 MB · NVIDIA GPUs also download NVIDIA's official cuBLAS package, 553 MB (only 2 DLLs are kept; no cuDNN needed, measured). Total about 2.2 GB, once. |
 | **S1 Home** | Drop a VOD or browse · recent jobs | |
 | **S2 Job sheet** | Mode (skill / funny / both), formats, caption language, 9:16 layout (A / C) with the "720p looks soft" warning, output folder | Uses the profile defaults; what Sam sets stays. |
 | **S3 Processing** | Stage list + % + time left + cancel · resume after a crash | "Close your game" pause when VRAM is short (`GPU_BUSY`) |
@@ -96,7 +96,7 @@ Every screen gets **loading / error / empty** states. Every screen and state is 
 |---|---|---|
 | 1 | **No Windows PC or GPU on this cloud computer** | Windows CI runs the tests + a CPU smoke run. The GPU path (CUDA Whisper, NVENC) is first tested on Sam's PC. Best: Sam connects his PC to this chat with Remote Control (Claude desktop app), so I can test there myself. |
 | 2 | **Unsigned installer** → Windows SmartScreen warning | Sam clicks "More info → Run anyway". A signing certificate (paid) or the Microsoft Store (MSIX) is decided before selling (P5). |
-| 3 | **First launch downloads about 2.9 GB** | Once, resumable, every file SHA-256 checked. cuBLAS / cuDNN come from NVIDIA's official packages and are not bundled. NVIDIA's redistribution terms stay on the verify list for P5. |
+| 3 | **First launch downloads about 2.2 GB** | Once, resumable, every file SHA-256 checked. cuBLAS comes from NVIDIA's official package and is not bundled (cuDNN is not needed: measured on the CTranslate2 4.9.0 Windows build, 2026-12-04). GPU Whisper with this pack is confirmed on Sam's RTX 3070 in step 7. NVIDIA's redistribution terms stay on the verify list for P5. |
 | 4 | **GitHub Actions minutes** (private repo; Windows minutes count extra) | Free monthly minutes. Windows builds run only on demand, not on every push. I report the minutes each build uses. |
 | 5 | **Engine shipped as embedded Python, not Nuitka** | Fine for Sam's own testing. Code protection (Nuitka) before selling (P5). |
 | 6 | **The app's web view can't play MKV / HEVC / multi-track VODs** | 540p MP4 preview proxies (`docs/02` §4.8). |

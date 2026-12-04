@@ -11,7 +11,7 @@
 | Phase 1 — architecture + UI spec (text only) | **APPROVED** 2026-12-03 (`docs/02`, `docs/03`) |
 | Phase 1 — clickable UI preview | LIVE (private artifact, link in §2) |
 | Phase 2 — Clip Brain v0 (command line) | **APPROVED** 2026-12-04. All 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC, **Sam: 10 / 10 KEEP** (pass mark ≥ 6 / 10). PR #1 merged. |
-| **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04 · **BUILDING:** step 1 (app shell) + step 2 (engine commands, contract in `docs/02` §7.1) |
+| **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04 · step 2 **DONE** (engine commands + dev bridge, all unit-tested; VOD #1 run end to end through the app protocol) · **BUILDING:** step 1 (app shell), then step 3 (screens on the real engine) |
 | Phases 3–5 | NOT STARTED. New order (Sam, 2026-12-04): App first → P3 vision → the rest of P4 + P5 (`docs/01` §9). |
 
 ## 2. Links
@@ -106,6 +106,7 @@
   - `tools/scoreboard/prep_board.py` (read-only on the job) makes the preview copies, posters and `scoreboard.html`.
   - Publish privately in ≤ 64 MB parts with the `db` + `user` capabilities; details are in the script's header.
   - `vod1_extra.json` holds the VOD #1 measured extras and page words.
+- **Browser UI on the real engine (dev only):** `engine/.venv/bin/python tools/dev_bridge.py --data-dir <data> --media-root <vod folder> --media-root <export folder> --pick-video <vod> --pick-folder <export folder>`. It runs the engine and serves `ws://127.0.0.1:8792/engine` + `/media` (Range) for the app's dev transport. Only the vite origins (`localhost:5173` / `:4173`) and Host `127.0.0.1` / `localhost` are let in.
 - **Earlier methods** (keyframe scan with passthrough, loudness test, YAMNet level check at −35 LUFS, OCR text-presence trigger): `docs/02` §18–§20.
 
 ## 7. Open issues
@@ -123,7 +124,7 @@
 11. **App first risks** (`docs/04` §5):
     - No Windows PC or GPU here.
     - The installer is unsigned (SmartScreen warning).
-    - First launch downloads about 2.9 GB, measured: Whisper 1,622 MB + cuBLAS 553 MB + cuDNN 698 MB.
+    - First launch downloads about 2.2 GB, measured: Whisper 1,622 MB + cuBLAS 553 MB (2 DLLs kept). cuDNN is not needed: the CTranslate2 4.9.0 Windows build never loads it.
     - GitHub Actions minutes.
     - The engine ships as embedded Python (Nuitka comes in P5).
 
@@ -131,7 +132,7 @@
 1. ~~**Sam:** mark the 10 VOD #1 clips~~ **DONE** 2026-12-03: all 10 KEEP (on the page + pasted in chat; also stored in the job with `clipforge label`).
 2. **Sam:** send **VOD #2**: 20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed. The VOD #1 WeTransfer link expires **2026-12-06**.
 3. ~~**Sam:** APPROVED the App first plan~~ **DONE** 2026-12-04. (~~APPROVED Phase 2~~ done 2026-12-04 · ~~MERGE PR #1~~ done 2026-12-03.)
-4. **Claude (in progress):** App first steps 1–7 (`docs/04` §3). Step 1 app shell + step 2 engine commands (contract: `docs/02` §7.1, real VOD #1 replies: `app/src/engine/fixtures/vod1_samples.json`). Then screenshots EN + AR, the Windows installer, owner review, and Sam's test on his RTX 3070.
+4. **Claude (in progress):** App first steps 1–7 (`docs/04` §3). Step 2 done (contract: `docs/02` §7.1, real VOD #1 replies: `app/src/engine/fixtures/vod1_samples.json`). Step 1 app shell in progress. Then screens on the real engine with screenshots EN + AR, the Windows installer, owner review, and Sam's test on his RTX 3070.
 5. **Claude, on VOD #2:**
    - Run the full job and build scoreboard #2.
    - Measure funny precision against the pass mark (≥ 6/10 KEEP).

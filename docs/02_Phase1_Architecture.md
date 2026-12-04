@@ -91,7 +91,7 @@ How the PRD's 6 agents map to these stages (nothing is lost):
 | The app itself is NOT in the job | So a video player the user opens from ClipForge is not killed when ClipForge closes. |
 | stdout = protocol only | At start the engine keeps a private copy of fd 1 for the protocol and points fd 1 at stderr. Any stray `print` from a library goes to the log, never into the protocol. |
 | Logs | Engine → `logs\engine-YYYYMMDD.log` (7 days). Rust core captures engine stderr (Python tracebacks) into `logs\app-YYYYMMDD.log`. |
-| Hung engine | While busy the engine sends `engine.heartbeat` every 5 s. No heartbeat for 60 s → Rust core calls `TerminateJobObject` (the engine and all its children die together), creates a NEW Job Object, starts the engine again, and the job resumes (§13). |
+| Hung engine | The engine sends `engine.heartbeat` every 5 s, idle too (§7.1). No line from the engine for 60 s → Rust core calls `TerminateJobObject` (the engine and all its children die together), creates a NEW Job Object, starts the engine again, and the job resumes (§13). 3 restarts within 60 s → the core stops trying and the app shows a Restart button. |
 | llama-server | Started only in DIRECTOR. `-m <model.gguf> --mmproj <mmproj.gguf> -ngl 99 --device <dGPU> --host 127.0.0.1 --port <free port> --api-key <random 32 bytes> -c 4096 --parallel 1`. `--device` names the discrete GPU from `--list-devices`, so an integrated GPU is never used (flag names checked against the pinned build in P3). Poll `/health` (timeout 120 s). `finally`: terminate → wait 5 s → kill. |
 | Whisper | `clipforge-engine.exe --worker whisper <task.json>` child process. Loads the model once, does all windows, writes JSON, exits → CUDA memory returned. |
 | ffmpeg / ffprobe | One subprocess per operation, args as a list (never a shell string), `-nostdin -hide_banner`, progress read from ffmpeg's own pipe. Unique exe names (review fix B3). |
@@ -445,7 +445,7 @@ The four lines are, in order: a command from the app, a success reply, an error 
 | cmd | args → data |
 |---|---|
 | `hello` | `{app_version}` → `{engine_version, protocol, pid}` |
-| `system.hardware` | → `{gpus[{name,vendor,vram_mb,driver}], tier, vulkan_ok, cuda_ok, encoders[], disk_free_mb}` |
+| `system.hardware` | → `{gpus[{name,vendor,vram_mb,driver}], tier, vulkan_ok, cuda_ok, driver_min, encoders[], disk_free_mb}` (`cuda_ok` includes the driver check; `driver_min` is the CUDA 12 minimum for this OS: 527.41 on Windows) |
 | `models.status` · `models.download` · `models.cancel` | → model list · progress via events (exact shapes: §7.1) |
 | `vod.add` | `{path}` → `{vod_id, probe, game{id,source,confidence}, tracks[{index,role,lufs}], warnings[keys]}` |
 | `vod.list` · `vod.remove` | `{vod_id, delete_cache}` |
@@ -463,10 +463,10 @@ The four lines are, in order: a command from the app, a success reply, an error 
 | `shutdown` | → engine stops children, closes DB, exits |
 
 **Events:**
-- `job.progress`, `job.stage_done {stage, duration_s}`, `job.candidates {count}`, `job.paused {key, params{need_gb, free_gb}}`, `job.done`, `job.failed`
+- `job.progress`, `job.stage_done {stage, duration_s}`, `job.candidates {count}`, `job.paused` (shape: §7.1), `job.done`, `job.failed`
 - `export.progress`, `export.file`, `export.done`, `export.failed` (shapes: §7.1)
 - `models.progress`, `models.done`, `models.failed` (§7.1)
-- `engine.heartbeat`
+- `engine.heartbeat` (every 5 s, idle too; shape: §7.1)
 
 **Rules:**
 - The engine **never sends UI text**, only `key` + `params`. EN/AR text lives in `app/src/content/strings.json`.
@@ -482,21 +482,28 @@ The app uses these exact shapes. Real samples from VOD #1 are in `app/src/engine
 
 | cmd | args → data |
 |---|---|
-| `models.status` | → `{models[{name, kind: "model"\|"gpu_lib", size_bytes, done_bytes, state: "missing"\|"partial"\|"downloading"\|"ready"\|"broken", needed}], ready}`. `whisper` is needed on every PC. `cuda` (NVIDIA cuBLAS + cuDNN) is needed only on Windows with an NVIDIA GPU. `ready` = every needed one is ready. |
+| `models.status` | → `{models[{name, kind: "model"\|"gpu_lib", size_bytes, done_bytes, state: "missing"\|"partial"\|"downloading"\|"ready"\|"broken", needed}], ready}`. `whisper` is needed on every PC. `cuda` is needed only on Windows with an NVIDIA GPU: NVIDIA cuBLAS only, 2 DLLs (`cublas64_12.dll` + `cublasLt64_12.dll`) unpacked from one 553 MB download. No cuDNN: the CTranslate2 4.9.0 Windows build loads only `nvcuda.dll` + `cublas64_12.dll` (measured 2026-12-04). Without the pack, Windows runs Whisper on the CPU. `ready` = every needed one is ready. |
 | `models.download` | `{name}` → `{name, state: "downloading"}`. Events: `models.progress {name, done_bytes, total_bytes, pct}`, then `models.done {name}` or `models.failed {name, code, key, params}`. Resumes a partial download. |
-| `models.cancel` | `{name}` → `{name, state}` (the partial file is kept for resume) |
+| `models.cancel` | `{name}` → `{name, state: "cancelling"}` while it downloads, else its current state. The partial file is kept for resume; the download then ends with `models.failed {code: "CANCELLED"}`. |
 | `vod.remove` | `{vod_id, delete_cache?: false}` → `{vod_id, removed: true}`. Refused with `BUSY` while a job of that VOD is queued or running. |
 | `clips.list` | each clip row also carries `thumb_path`, `proxy_path` (absolute, or `null` if not made) and `proxy_t0_s` (the VOD time where the proxy starts) |
 | `clip.preview` | `{clip_id}` → `{clip_id, proxy_path, proxy_t0_s, proxy_duration_s, thumb_path, wave_path}`. Re-makes the proxy if it is missing. Proxy: H.264 + AAC MP4, 540 px high, `[in − 10 s, out + 10 s]`. |
 | `export.start` | `{clip_ids, formats, layout: "A"\|"C", out_dir}` → `{batch_id, queue_position}`. Same encode + QC as RENDER (§12). Files are never overwritten (`_v2`, `_v3`). |
-| `export.cancel` | `{batch_id}` → `{batch_id, status: "cancelled"\|"cancelling"}` |
+| `export.cancel` | `{batch_id}` → `{batch_id, status: "cancelled"\|"cancelling"}`. A batch still in the queue is `cancelled` at once and also sends `export.failed {code: "CANCELLED"}`; a running one stops after the current file is cleaned up (no `.part` file left). |
+| `job.list` | `{limit?: 20}` → `{jobs[{job_id, vod_id, vod_name, vod_path, status, stage, mode, formats, created_at, finished_at, error_code, clips, kept, deleted}]}`, newest first (Home) |
+| `settings.get` | `{key}` → `{key, value, is_default}`. An unset key the app uses returns its default with `is_default: true` (e.g. `export.out_dir` = `<Videos>\ClipForge`). |
 | `logs.export` | → `{zip_path}` (a zip of the log folder in `<data>\exports\`; the user decides where to send it) |
 
 **Export events:**
 - `export.progress {batch_id, clip_id, format, files_done, files_total, overall_pct}`
-- `export.file {batch_id, clip_id, format, path, lufs, true_peak_db, qc_pass, captions: "burned"\|"srt"\|"none"}`, one per finished file
+- `export.file {batch_id, clip_id, format, path, lufs, true_peak_db, qc_pass, captions: "burned"\|"srt"\|"none"}`, one per file. A file that failed has `path: null` and `error {code, key, params}`; the batch goes on with the next file.
 - `export.done {batch_id, out_dir, files_ok, files_failed}`, once per batch
 - `export.failed {batch_id, code, key, params}`, when the batch stops
+
+**Job + engine events:**
+- `job.paused {job_id, stage, key: "err.gpu_busy", params{need_gb, free_gb}}`: before Whisper loads on an NVIDIA GPU, the engine checks free video memory (needs 2.5 GB + 0.5 GB headroom, to be confirmed on Sam's PC). Too little → this event every 5 s while it waits (a game is probably open). The next `job.progress` means it goes on; the app clears the message then.
+- `engine.heartbeat {job_id?, batch_id?, stage?, downloads[]}`: every 5 s, idle too. Shows what the heavy lane is doing and which models are downloading.
+- Before a job or an export starts, the engine checks free disk space (estimate + 1 GB reserve) → `DISK_LOW {need_gb, free_gb, path}`.
 
 **Settings keys the app uses:** `ui.lang` (`"en"` / `"ar"`) · `export.out_dir` · `job.mode` · `job.formats` · `job.caption_lang` · `job.layout` · `setup.done`.
 
@@ -1014,7 +1021,7 @@ Videos\ClipForge\Helldivers 2\HELLDIVERS 2_04-12-2024_8-56-29-913\
   | Fonts | OFL |
   | Icons (Lucide) | ISC |
 
-- **NVIDIA speed pack** (cuBLAS + cuDNN): redistribution terms are checked before it ships. If they block it, the fallback is whisper.cpp Vulkan (§4.5).
+- **NVIDIA speed pack** (cuBLAS only, no cuDNN: §7.1): the app downloads NVIDIA's own wheel from PyPI on the user's PC and unpacks 2 DLLs; nothing from NVIDIA is inside the installer. Redistribution terms are still checked before release. If they block it, the fallback is whisper.cpp Vulkan (§4.5).
 
 ---
 
@@ -1217,3 +1224,6 @@ How it was measured:
 | 2026-12-04 | §7: `export.done {path, lufs, true_peak_db}`; `export.start` takes `caption_style` | A batch makes many files, so each finished file now sends `export.file` (path + QC) and the batch ends with one `export.done` (§7.1). `caption_style` waits for the full Review screen (rest of P4); v0.1 keeps the job's caption settings. |
 | 2026-12-04 | §3 / §4.9: every job ends with RENDER | **Jobs started by the app stop after PREVIEW.** Sam keeps or deletes clips in Review first; RENDER runs through `export.start` on the kept clips only. The command line still renders at the end (§7.1). |
 | 2026-12-04 | §4.8 (row above, 2026-12-03): the 540p proxy waits for P4 | **App first** brings the Review screen now, so PREVIEW makes the proxy for app jobs (540 px high, `[in − 10 s, out + 10 s]`, same encoder chain as RENDER). |
+| 2026-12-04 | §7.1 / §14: the `cuda` pack = cuBLAS + cuDNN, first-launch setup about 2.9 GB | **cuBLAS only.** Measured on the CTranslate2 4.9.0 Windows wheel: `ctranslate2.dll` loads only `nvcuda.dll` + `cublas64_12.dll` (cudart is static) and has 0 cuDNN references; `cublas64_12.dll` needs only `cublasLt64_12.dll`. Setup ≈ 2.2 GB (Whisper 1.62 GB + 553 MB). GPU Whisper with this pack is checked on Sam's RTX 3070 (App first step 7). |
+| 2026-12-04 | §3: `engine.heartbeat` only while busy | **Every 5 s, idle too,** with the current job / batch and downloads. The app can then tell a hung engine from an idle one; the core restarts it after 60 s with no line. |
+| 2026-12-04 | §7: `job.paused {key, params}` | Full shape `{job_id, stage, key, params{need_gb, free_gb}}`, sent every 5 s while Whisper waits for video memory; the next `job.progress` clears it (§7.1). |

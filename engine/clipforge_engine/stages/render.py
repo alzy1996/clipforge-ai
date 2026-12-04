@@ -16,14 +16,15 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .. import captions_ass as CAP
 from .. import encoders, log, media
-from ..errors import EngineError
+from ..errors import Cancelled, EngineError
 from ..util import atomic_write_json, fmt_mmss, new_id, utc_now
 from . import common, hear
 
@@ -177,7 +178,7 @@ def encode_video(ctx, t_in: float, n_frames: int, rate: float, graph: str, enc_a
     if plan is not None:
         args += ["-map", "[a]", "-c:a", "aac", "-b:a", f"{a['aac_kbps']}k", "-ac", "2"]
     args += [*enc_args, "-fps_mode", "cfr", "-r", f"{rate:.6g}", "-frames:v", str(n_frames), "-t", f"{dur:.6f}",
-             "-movflags", "+faststart", str(dst)]
+             "-movflags", "+faststart", "-f", "mp4", str(dst)]
     r = ctx.token.run(args, timeout=3600, cwd=work)
     if r.returncode != 0:
         raise EngineError("FFMPEG_FAILED", {"step": "render_video"}, detail=r.stderr.decode("utf-8", "replace")[-800:])
@@ -200,18 +201,23 @@ def qc(path: Path, token, expect_s: float, rate: float, a: dict[str, Any]) -> di
     return res
 
 
-# --- stage ----------------------------------------------------------------------------------------
-def run(ctx) -> str:
-    name = f"render_{ctx.job_id}.json"
+# --- stage + export batches ----------------------------------------------------------------------
+OnFile = Callable[[dict[str, Any], str, dict[str, Any]], None]
+
+
+def render_rows(ctx, rows: list[dict[str, Any]], formats: list[str], layout: str, folder: Path,
+                on_start: Callable[[dict[str, Any], str], None] | None = None,
+                on_file: OnFile | None = None) -> dict[str, Any]:
+    """Render `rows` × `formats` into `folder` (the RENDER stage and `export.start` share this).
+
+    Each file is encoded to a `.part` name and renamed when done, so a cancel or a crash never leaves
+    a half file under a real name. `on_file(row, fmt, result)` gets every finished or failed file:
+    result = {path, qc, captions, error}. Cancel raises Cancelled after cleaning up."""
     rcfg = ctx.profile.tuning["render"]
     ccfg = ctx.profile.tuning["captions"]
     a = rcfg["audio"]
-    formats = json.loads(ctx.job["formats_json"])
-    layout = ctx.options.get("layout") or "A"
-    rows = common.ranked_clips(ctx)
     rate = common.fps(ctx)
     w, h = int(ctx.vod["width"] or 1920), int(ctx.vod["height"] or 1080)
-    folder = out_dir(ctx)
     folder.mkdir(parents=True, exist_ok=True)
     work = ctx.tmp
     CAP.copy_fonts(ctx.paths.fonts_dir, work / "fonts")
@@ -220,8 +226,6 @@ def run(ctx) -> str:
     vert = ctx.profile.get("vertical", {})
     ar_check: dict[str, Any] | None = None
     summary: dict[str, Any] = {"encoder": enc, "layout": layout, "folder": str(folder), "clips": []}
-    total = max(1, len(rows) * len(formats))
-    done = 0
     for r in rows:
         t_in, t_out = common.final_span(r)
         n_frames = max(1, round((t_out - t_in) * rate))
@@ -239,11 +243,14 @@ def run(ctx) -> str:
                                              ctx.token)
                 summary["arabic_check"] = ar_check
             burn = bool(ar_check.get("ok"))
+        captions = "burned" if burn else ("srt" if words else "none")
         stem = f"{game_slug(ctx.profile)}_{KIND_WORD.get(r['kind'], 'Clip')}_{r['rank']:02d}_{fmt_mmss(t_in)}"
         clip_sum: dict[str, Any] = {"clip_id": r["id"], "rank": r["rank"], "kind": r["kind"], "in": t_in, "out": t_out,
                                     "frames": n_frames, "audio": audio, "lang": lang, "words": len(words),
-                                    "captions": "burned" if burn else ("srt" if words else "none"), "exports": []}
+                                    "captions": captions, "exports": []}
         for fmt in formats:
+            if on_start:
+                on_start(r, fmt)
             chain, ow, oh = video_chain(fmt, layout, w, h, float(vert.get("crop_x", 0.5)), rcfg["vertical"])
             key = "169" if fmt == "16x9" else f"916_{layout}"
             graph = chain
@@ -261,6 +268,7 @@ def run(ctx) -> str:
             if plan is not None:
                 graph += ";" + loud_graph(plan, audio["gain"], a)
             dst = unique_path(folder, f"{stem}_{fmt}")
+            part = dst.with_name(dst.stem + ".part")
             eid = new_id("e_")
             ctx.store.run("INSERT INTO exports (id, clip_id, format, layout, path, encoder, status, created_at) "
                           "VALUES (?,?,?,?,?,?, 'running', ?)",
@@ -268,13 +276,22 @@ def run(ctx) -> str:
             bps = encoders.bitrate_bps(ow, oh, rate, rcfg["bitrate_mbps"])
             try:
                 encode_video(ctx, t_in, n_frames, rate, graph, encoders.video_args(enc, bps, rate, rcfg), plan,
-                             audio["gain"], a, dst, work)
+                             audio["gain"], a, part, work)
+                os.replace(part, dst)
             except EngineError as e:
                 ctx.store.run("UPDATE exports SET status='failed', error_code=?, finished_at=? WHERE id=?",
                               (e.code, utc_now(), eid))
                 _log.error("export %s %s failed: %s", r["id"], fmt, e.detail[-300:])
                 clip_sum["exports"].append({"format": fmt, "status": "failed", "error": e.code})
+                if on_file:
+                    on_file(r, fmt, {"path": None, "qc": None, "captions": captions, "error": e.to_dict()})
                 continue
+            except Cancelled:
+                ctx.store.run("UPDATE exports SET status='cancelled', finished_at=? WHERE id=?", (utc_now(), eid))
+                raise
+            finally:
+                if part.exists():
+                    part.unlink()
             q = qc(dst, ctx.token, dur, rate, a)
             if words and not burn:
                 dst.with_suffix(".srt").write_text(CAP.build_srt(lines), encoding="utf-8")
@@ -286,14 +303,34 @@ def run(ctx) -> str:
                 _log.warning("QC FAILED %s: %s", dst.name, q)
             clip_sum["exports"].append({"format": fmt, "path": str(dst), "bitrate": bps, "size": dst.stat().st_size,
                                         "lines": len(lines), "qc": q})
-            done += 1
-            ctx.progress(100.0 * done / total)
+            if on_file:
+                on_file(r, fmt, {"path": str(dst), "qc": q, "captions": captions, "error": None})
         clip_sum["seconds"] = round(time.monotonic() - t0, 1)
         if any(x.get("qc") for x in clip_sum["exports"]):
             ctx.store.run("UPDATE clips SET status=CASE WHEN status='candidate' THEN 'exported' ELSE status END, "
                           "updated_at=? WHERE id=?", (utc_now(), r["id"]))
         summary["clips"].append(clip_sum)
+    return summary
+
+
+def run(ctx) -> str:
+    name = f"render_{ctx.job_id}.json"
+    formats = json.loads(ctx.job["formats_json"])
+    layout = ctx.options.get("layout") or "A"
+    rows = common.ranked_clips(ctx)
+    folder = out_dir(ctx)
+    total = max(1, len(rows) * len(formats))
+    done = 0
+
+    def on_file(_r: dict[str, Any], _fmt: str, res: dict[str, Any]) -> None:
+        nonlocal done
+        if res["error"] is None:
+            done += 1
+            ctx.progress(100.0 * done / total)
+
+    summary = render_rows(ctx, rows, formats, layout, folder, on_file=on_file)
     atomic_write_json(ctx.cache / name, summary)
     fails = sum(1 for c in summary["clips"] for x in c["exports"] if not x.get("qc", {}).get("pass"))
-    _log.info("RENDER: %d clips × %s with %s → %s (%d QC fails)", len(rows), formats, enc, folder, fails)
+    _log.info("RENDER: %d clips × %s with %s → %s (%d QC fails)", len(rows), formats, summary["encoder"], folder,
+              fails)
     return name

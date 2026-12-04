@@ -38,6 +38,11 @@ class CancelToken:
         self._ev.set()
         self.terminate_children()
 
+    def sleep(self, seconds: float) -> None:
+        """Wait up to `seconds`; raises Cancelled at once when the token is cancelled."""
+        self._ev.wait(seconds)
+        self.check()
+
     def popen(self, args: Sequence[str], **kw) -> subprocess.Popen:
         self.check()
         kw.setdefault("stdin", subprocess.DEVNULL)
