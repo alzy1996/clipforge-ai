@@ -30,7 +30,7 @@ export function WhyPanel({ clip, headingId = "why-h" }: { clip: ClipRow | null; 
         <p className="flex items-center gap-2">
           <Icon as={KIND_ICON[clip.kind]} size={16} className={KIND_CLASS[clip.kind]} />
           <span className="font-semibold">{t(`review.kind.${clip.kind}`)}</span>
-          {clip.rank !== null ? <span className="num text-text-2">{t("review.rank", { n: clip.rank })}</span> : null}
+          {clip.rank !== null ? <span className="num ltr text-text-2">{t("review.rank", { n: clip.rank })}</span> : null}
           <span className="ms-auto font-semibold">{t("review.score", { n: score(clip) })}</span>
         </p>
       </div>

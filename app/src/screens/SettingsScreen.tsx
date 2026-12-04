@@ -134,7 +134,9 @@ function Output() {
           </Banner>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <p className="panel-2 path min-h-11 min-w-0 flex-1 px-3 py-2.5 text-[13px]">{q.data?.value ?? ""}</p>
+            <p className="panel-2 min-h-11 min-w-0 flex-1 px-3 py-2.5 text-[13px]">
+              <span className="path">{q.data?.value ?? ""}</span>
+            </p>
             {q.data?.isDefault ? <span className="chip">{t("sheet.defaultTag")}</span> : null}
             <Button icon={FolderOpen} busy={busy} onClick={() => void change()}>
               {t("action.change")}

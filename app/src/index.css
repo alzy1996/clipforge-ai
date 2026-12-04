@@ -844,12 +844,22 @@
   /* --- export ----------------------------------------------------- */
   .erow {
     display: grid;
-    grid-template-columns: 96px minmax(0, 1fr) minmax(260px, auto);
+    /* The file-status column has one width in every row, so the format chips line up. */
+    grid-template-columns: 96px minmax(0, 1fr) minmax(0, 360px);
     gap: 12px;
     align-items: center;
     padding: 8px;
     border-radius: 12px;
     background: var(--panel);
+  }
+  /* The export footer sticks to the bottom of the window; rows scroll under a short fade. */
+  .export-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin: -12px 0 -16px;
+    padding: 12px 0 16px;
+    background: linear-gradient(to bottom, transparent, var(--bg) 12px);
   }
 
   /* --- setup + settings --------------------------------------------- */

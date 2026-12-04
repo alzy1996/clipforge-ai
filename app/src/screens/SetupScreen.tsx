@@ -2,7 +2,7 @@
  * S0 Setup, first launch (docs/03 S0, docs/04 §2): 1 check your PC → 2 download the AI models →
  * 3 ready. Finishing sets `setup.done` and opens Home. MARK IT and the licence step are not in v0.1.
  */
-import { Check, CircleCheck, CircleMinus, CircleX, Download, RotateCcw, TriangleExclamationPoint } from "lucide-react";
+import { Check, CircleCheck, CircleMinus, CircleX, RotateCcw, TriangleExclamationPoint } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ModelList, allReady, useModelViews } from "../components/ModelList";
 import { Banner, Button, CodeLine, Icon, SkeletonRows, cx } from "../components/ui";
@@ -154,7 +154,7 @@ export function SetupScreen() {
               </Button>
               <span className="flex-1" />
               <span className={cx("flex items-center gap-2", ready ? "text-ok" : "text-text-2")} aria-live="polite">
-                {ready ? <Icon as={CircleCheck} size={18} /> : !models.loading && !models.error ? <Icon as={Download} size={18} /> : null}
+                {ready ? <Icon as={CircleCheck} size={18} /> : null}
                 {models.data ? (ready ? t("setup.modelsReady") : t("setup.needModels")) : null}
               </span>
               <Button variant="primary" disabled={!ready} onClick={() => setStep(3)}>

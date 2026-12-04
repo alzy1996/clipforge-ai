@@ -231,7 +231,7 @@ function SheetForm({ reply, onClose }: { reply: VodAddReply; onClose: () => void
             {soft ? (
               <p className="flex items-start gap-2 text-text-2">
                 <Icon as={TriangleExclamationPoint} size={18} className="mt-0.5 text-warn" />
-                {t("warn.soft916", { height: reply.probe.height })}
+                {t("warn.soft916", { res: `${reply.probe.height}p` })}
               </p>
             ) : null}
           </Section>
@@ -255,7 +255,9 @@ function SheetForm({ reply, onClose }: { reply: VodAddReply; onClose: () => void
 
         <Section id="sh-out" title={t("sheet.outDir")}>
           <div className="flex items-center gap-3">
-            <p className="path min-w-0 flex-1 text-[13px]">{outV?.path ?? "…"}</p>
+            <p className="min-w-0 flex-1 text-[13px]">
+              <span className="path">{outV?.path ?? "…"}</span>
+            </p>
             {outV?.isDefault ? <span className="chip">{t("sheet.defaultTag")}</span> : null}
             <Button icon={FolderOpen} onClick={() => void changeFolder()}>
               {t("action.change")}

@@ -81,10 +81,13 @@ export function ReviewScreen() {
   const player = useRef<PlayerHandle>(null);
 
   const clips = useMemo(() => q.data?.clips ?? [], [q.data]);
+  // setData is stable; depending on `q` itself (a new object every render) would re-run the
+  // unmount cleanup below on every render and commit a delete before its Undo window ends.
+  const { setData } = q;
   const setStatus = useCallback(
     (id: string, status: ClipStatus) =>
-      q.setData((d) => (d ? { ...d, clips: d.clips.map((c) => (c.id === id ? { ...c, status } : c)) } : d)),
-    [q],
+      setData((d) => (d ? { ...d, clips: d.clips.map((c) => (c.id === id ? { ...c, status } : c)) } : d)),
+    [setData],
   );
 
   const visible = useMemo(
@@ -205,9 +208,12 @@ export function ReviewScreen() {
     [visible, selected],
   );
 
-  // Dev deep link: ?screen=review&state=undo deletes the selected clip (the Undo toast shows).
+  // Dev deep link: ?screen=review&state=undo deletes the selected clip once (the Undo toast shows).
+  const devDeleted = useRef(false);
   useEffect(() => {
-    if (dev === "undo" && sel && sel.status !== "deleted" && !pending.current) del(sel);
+    if (dev !== "undo" || devDeleted.current || !sel || sel.status === "deleted") return;
+    devDeleted.current = true;
+    del(sel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dev, sel?.id]);
 
@@ -395,7 +401,7 @@ export function ReviewScreen() {
                 <Icon as={KIND_ICON[sel.kind]} size={18} className={KIND_CLASS[sel.kind]} />
                 <h2 className="t-section">
                   {t(`review.kind.${sel.kind}`)}{" "}
-                  {sel.rank !== null ? <span className="num text-text-2">{t("review.rank", { n: sel.rank })}</span> : null}
+                  {sel.rank !== null ? <span className="num ltr text-text-2">{t("review.rank", { n: sel.rank })}</span> : null}
                 </h2>
                 <span className="num text-text-2">
                   {t("review.at", { t: fmtClock(clipIn(sel)) })} – {t("review.length", { t: fmtLength(clipLength(sel)) })}

@@ -20,7 +20,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Banner, Bar, Bdi, Button, CodeLine, Icon, SkeletonRows, Spinner, cx } from "../components/ui";
 import { devOnce } from "../dev/deepLink";
 import { APP_STAGES, type JobStatus, type JobStatusReply, type VodRow } from "../engine/types";
-import { baseName, etaMsg, fmtClock, fmtPct } from "../i18n/format";
+import { baseName, etaMsg, fmtPct, fmtStageTime } from "../i18n/format";
 import { codeMsg, errMsg, hasKey } from "../i18n/i18n";
 import { useT } from "../i18n/useT";
 import { call, cancelJob, exportLogs, openVod, resumeJob } from "../state/actions";
@@ -168,7 +168,10 @@ export function ProcessingScreen() {
   const titleKey =
     paused ? "proc.title.paused" : `proc.title.${status === "paused" ? "paused" : status}`;
   const vodName = d.vod ? baseName(d.vod.path) : "";
-  const showBar = status === "running" || status === "paused" || status === "done";
+  // Real numbers only (docs/03 §7): no bar until the engine has sent an overall percentage.
+  const showBar = (status === "running" || status === "paused" || status === "done") && overall !== null;
+  // While paused for memory the banner below says what to do; the header does not repeat it.
+  const etaLine = status === "running" && !paused ? tx(etaMsg(live?.etaS)) : null;
 
   return (
     <Page>
@@ -185,15 +188,17 @@ export function ProcessingScreen() {
             ) : null}
           </p>
         </div>
-        {showBar ? (
+        {showBar && overall !== null ? (
           <div className="grid gap-2">
-            <Bar pct={overall ?? 0} label={t("proc.title.running")} />
+            <Bar pct={overall} label={t("proc.title.running")} />
             <p className="flex flex-wrap items-baseline gap-x-3 text-text-2">
-              {overall !== null ? <span className="num text-[16px] font-semibold text-text ltr">{fmtPct(overall)}</span> : null}
-              {status === "running" ? <span>{paused ? t("proc.waitHint") : tx(etaMsg(live?.etaS))}</span> : null}
+              <span className="num text-[16px] font-semibold text-text ltr">{fmtPct(overall)}</span>
+              {etaLine ? <span>{etaLine}</span> : null}
               {status === "done" && clipsFound !== null ? <span>{t("proc.done", { n: clipsFound })}</span> : null}
             </p>
           </div>
+        ) : etaLine ? (
+          <p className="text-text-2">{etaLine}</p>
         ) : status === "queued" ? (
           <p className="flex items-center gap-2 text-text-2">
             <Icon as={CircleDashed} size={18} />
@@ -299,7 +304,7 @@ export function ProcessingScreen() {
                 )}
               >
                 {st.state === "done" && st.dur !== null ? (
-                  <span className="ltr">{fmtClock(st.dur)}</span>
+                  <span className="ltr">{fmtStageTime(st.dur)}</span>
                 ) : st.state === "running" ? (
                   paused ? (
                     t("status.paused")

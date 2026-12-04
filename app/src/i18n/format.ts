@@ -22,6 +22,11 @@ export function fmtClock(sec: number): string {
   return h > 0 ? `${h}:${pad2(m)}:${pad2(r)}` : `${m}:${pad2(r)}`;
 }
 
+/** How long a finished stage took: m:ss, or "<0:01" for a sub-second stage (not a bare "0:00"). */
+export function fmtStageTime(sec: number): string {
+  return sec < 1 ? "<0:01" : fmtClock(sec);
+}
+
 /** Seconds → "m:ss.cc" (player timecode, tabular). */
 export function fmtTimecode(sec: number): string {
   const cs = Math.max(0, Math.round(sec * 100));

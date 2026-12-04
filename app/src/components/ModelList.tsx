@@ -162,7 +162,7 @@ function ModelItem({ v }: { v: ModelView }) {
       </span>
     );
   } else if (v.state === "missing") {
-    status = <span className="text-text-2">{t("models.state.missing", { size: size(v.row.size_bytes) })}</span>;
+    status = <span className="text-text-2">{t("models.state.missing")}</span>;
     action = (
       <Button icon={Download} onClick={() => void downloadModel(v)}>
         {t("action.download")}
@@ -238,10 +238,11 @@ function ModelItem({ v }: { v: ModelView }) {
         <Icon as={ICONS[v.row.name] ?? Box} size={20} />
       </span>
       <span className="grid min-w-0 gap-0.5">
-        <span className="font-semibold">{t(nameKey(v.row.name, "name"))}</span>
-        <span className="t-meta text-text-2">
-          {t(nameKey(v.row.name, "desc"))} – <span className="num">{size(v.row.size_bytes)}</span>
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-semibold">{t(nameKey(v.row.name, "name"))}</span>
+          <span className="t-meta num whitespace-nowrap text-text-3">{size(v.row.size_bytes)}</span>
         </span>
+        <span className="t-meta text-text-2">{t(nameKey(v.row.name, "desc"))}</span>
       </span>
       <span className="min-w-0">{status}</span>
       <span className="flex min-w-[112px] justify-end">{action}</span>

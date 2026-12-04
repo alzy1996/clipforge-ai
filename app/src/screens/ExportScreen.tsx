@@ -101,7 +101,13 @@ export function ExportScreen() {
   const pending = useMemo(() => {
     if (!d) return [] as { clipId: string; format: Format }[];
     const out: { clipId: string; format: Format }[] = [];
-    for (const c of d.clips) for (const f of formatsV) if (s?.rows[rowKey(c.id, f)]?.state !== "saved") out.push({ clipId: c.id, format: f });
+    // Left to do: files not saved yet, and saved files that failed the sound check (counted as failed).
+    for (const c of d.clips) {
+      for (const f of formatsV) {
+        const r = s?.rows[rowKey(c.id, f)];
+        if (!(r?.state === "saved" && r.file?.qc_pass !== false)) out.push({ clipId: c.id, format: f });
+      }
+    }
     return out;
   }, [d, formatsV, s?.rows]);
 
@@ -218,7 +224,10 @@ export function ExportScreen() {
         <div className="grid gap-1">
           <p className="t-meta font-semibold text-text-2">{t("export.folder")}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <p className="path min-w-0 flex-1 text-[13px]">{outV}</p>
+            {/* The path reads left to right but sits at the reading start (right in Arabic). */}
+            <p className="min-w-0 flex-1 text-[13px]">
+              <span className="path">{outV}</span>
+            </p>
             <Button icon={FolderOpen} disabled={running} onClick={() => void changeFolder()}>
               {t("action.change")}
             </Button>
@@ -275,7 +284,7 @@ export function ExportScreen() {
         {soft ? (
           <p className="flex items-center gap-2 text-text-2">
             <Icon as={TriangleExclamationPoint} size={18} className="text-warn" />
-            {t("warn.soft916", { height: d.vod?.height ?? 0 })}
+            {t("warn.soft916", { res: `${d.vod?.height ?? 0}p` })}
           </p>
         ) : null}
       </section>
@@ -310,6 +319,8 @@ export function ExportScreen() {
         ))}
       </ul>
 
+      {/* Sticky: the progress and the main action stay in view however long the list is. */}
+      <div className="export-foot">
       <footer className="panel flex flex-wrap items-center gap-3 py-3" aria-live="polite">
         {running ? (
           <>
@@ -346,7 +357,8 @@ export function ExportScreen() {
               {savedOk ? (
                 <p className="flex items-center gap-2 font-semibold">
                   <Icon as={CircleCheck} size={18} className="text-ok" />
-                  {t("export.done", { ok: savedOk })}
+                  {/* After a cancel or an engine stop the batch is not "done": just say what was saved. */}
+                  {s?.cancelled || s?.stopped ? t("export.saved", { ok: savedOk }) : t("export.done", { ok: savedOk })}
                 </p>
               ) : null}
               {failedCount ? (
@@ -382,6 +394,7 @@ export function ExportScreen() {
           </>
         )}
       </footer>
+      </div>
     </Page>
   );
 }
@@ -409,7 +422,7 @@ function ExportClipRow({
         <p className="flex items-center gap-1.5">
           <Icon as={KIND_ICON[clip.kind]} size={14} className={KIND_CLASS[clip.kind]} />
           <span className="font-semibold">{t(`review.kind.${clip.kind}`)}</span>
-          {clip.rank !== null ? <span className="num text-text-2">{t("review.rank", { n: clip.rank })}</span> : null}
+          {clip.rank !== null ? <span className="num ltr text-text-2">{t("review.rank", { n: clip.rank })}</span> : null}
         </p>
         <p className="t-meta num text-text-2">
           {t("review.at", { t: fmtClock(clipIn(clip)) })} – {t("review.length", { t: fmtLength(clipLength(clip)) })}
@@ -445,7 +458,7 @@ function FileStatus({ format, row, busy, onRetry }: { format: Format; row: Expor
           <Icon as={qcOk ? CircleCheck : TriangleExclamationPoint} size={16} />
           {qcOk ? t("export.file.saved") : t("export.file.qcFail")}
           {!qcOk ? (
-            <Button className="ms-1 h-7 px-2 text-[13px]" icon={RotateCcw} disabled={busy} onClick={onRetry}>
+            <Button className="ms-1 h-8 px-2.5 text-[13px]" icon={RotateCcw} disabled={busy} onClick={onRetry}>
               {t("action.retry")}
             </Button>
           ) : null}
@@ -464,7 +477,7 @@ function FileStatus({ format, row, busy, onRetry }: { format: Format; row: Expor
         <span className="flex items-center gap-1.5 font-semibold text-error-text">
           <Icon as={CircleX} size={16} />
           {t("export.file.failed")}
-          <Button className="ms-1 h-7 px-2 text-[13px]" icon={RotateCcw} disabled={busy} onClick={onRetry}>
+          <Button className="ms-1 h-8 px-2.5 text-[13px]" icon={RotateCcw} disabled={busy} onClick={onRetry}>
             {t("action.retry")}
           </Button>
         </span>

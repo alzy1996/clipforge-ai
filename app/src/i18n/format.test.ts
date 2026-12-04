@@ -8,6 +8,7 @@ import {
   fmtPct,
   fmtScore,
   fmtSigned1,
+  fmtStageTime,
   fmtTimecode,
   middleEllipsis,
   mibToGbMsg,
@@ -28,6 +29,12 @@ describe("time formatters", () => {
     expect(fmtTimecode(0)).toBe("0:00.00");
     expect(fmtTimecode(61.5)).toBe("1:01.50");
     expect(fmtTimecode(14.25)).toBe("0:14.25");
+  });
+
+  it("fmtStageTime: a sub-second stage is <0:01, never 0:00", () => {
+    expect(fmtStageTime(0.075)).toBe("<0:01");
+    expect(fmtStageTime(0)).toBe("<0:01");
+    expect(fmtStageTime(35.785)).toBe("0:35");
   });
 
   it("fmtLength rounds to whole seconds", () => {

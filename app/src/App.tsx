@@ -47,7 +47,10 @@ async function boot(): Promise<void> {
   if (dev?.screen) {
     const t = engine().transport;
     const scenario = t.kind === "mock" ? (t as MockTransport).scenario : null;
-    jobId = dev.job ?? scenario?.focusJob ?? null;
+    // A job is open only on the job screens (or when ?job= names one); Home, Setup and Settings
+    // start with none, as after a fresh launch.
+    const jobScreen = dev.screen === "processing" || dev.screen === "review" || dev.screen === "export";
+    jobId = dev.job ?? (jobScreen ? (scenario?.focusJob ?? null) : null);
     if (dev.screen === "sheet") {
       screen = "home";
       const vodPath = scenario?.vods[0]?.path ?? MOCK_NEW_VOD_PATH;
