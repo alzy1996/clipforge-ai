@@ -79,6 +79,7 @@ def run_batch(core: "Core", batch: dict[str, Any], token: CancelToken) -> None:
             state["ok" if passed else "failed"] += 1
             ev: dict[str, Any] = {"batch_id": bid, "clip_id": r["id"], "format": fmt, "path": res["path"],
                                   "lufs": q.get("lufs"), "true_peak_db": q.get("true_peak_db"), "qc_pass": passed,
+                                  "target_lufs": q.get("target_lufs"), "tp_max_db": q.get("tp_max_db"),
                                   "captions": res["captions"]}
             if res["error"] is not None:
                 ev["error"] = res["error"]

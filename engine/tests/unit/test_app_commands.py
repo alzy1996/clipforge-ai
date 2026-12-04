@@ -485,6 +485,8 @@ def test_clip_preview_proxy_then_export_batch(ev_core, hd2_like_vod, tmp_path):
     files = ev.of("export.file")
     assert [f["format"] for f in files] == ["16x9", "9x16"]
     assert all(f["qc_pass"] and Path(f["path"]).exists() and f["captions"] == "none" for f in files)
+    # the sound check's own targets travel with each file, so the app never keeps a copy (generic profile)
+    assert {(f["target_lufs"], f["tp_max_db"]) for f in files} == {(-14, -1.0)}
     prog = ev.of("export.progress")
     assert [(p["files_done"], p["files_total"]) for p in prog] == [(0, 2), (1, 2)]
     assert not list(out.glob("*.part"))

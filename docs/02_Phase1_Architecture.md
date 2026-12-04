@@ -498,7 +498,7 @@ The app uses these exact shapes. Real samples from VOD #1 are in `app/src/engine
 
 **Export events:**
 - `export.progress {batch_id, clip_id, format, files_done, files_total, overall_pct}`: as each file starts (a clip's first file starts with its loudness passes, so its row shows a progress bar from the first second, not "queued")
-- `export.file {batch_id, clip_id, format, path, lufs, true_peak_db, qc_pass, captions: "burned"\|"srt"\|"none"}`, one per file. A file that failed has `path: null` and `error {code, key, params}`; the batch goes on with the next file.
+- `export.file {batch_id, clip_id, format, path, lufs, true_peak_db, qc_pass, target_lufs, tp_max_db, captions: "burned"\|"srt"\|"none"}`, one per file. `target_lufs` and `tp_max_db` are the sound check's own targets from the game profile (the app shows them under a failed check, never its own copy); `null` when the file failed before the check. A file that failed has `path: null` and `error {code, key, params}`; the batch goes on with the next file.
 - `export.done {batch_id, out_dir, files_ok, files_failed}`, once per batch
 - `export.failed {batch_id, code, key, params}`, when the batch stops
 
