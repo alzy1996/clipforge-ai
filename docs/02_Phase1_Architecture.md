@@ -446,16 +446,16 @@ The four lines are, in order: a command from the app, a success reply, an error 
 |---|---|
 | `hello` | `{app_version}` → `{engine_version, protocol, pid}` |
 | `system.hardware` | → `{gpus[{name,vendor,vram_mb,driver}], tier, vulkan_ok, cuda_ok, encoders[], disk_free_mb}` |
-| `models.status` · `models.download` · `models.cancel` | → model list · progress via events |
+| `models.status` · `models.download` · `models.cancel` | → model list · progress via events (exact shapes: §7.1) |
 | `vod.add` | `{path}` → `{vod_id, probe, game{id,source,confidence}, tracks[{index,role,lufs}], warnings[keys]}` |
 | `vod.list` · `vod.remove` | `{vod_id, delete_cache}` |
 | `job.start` | `{vod_id, mode, formats, game_id?, mic_track?, caption_lang}` → `{job_id}` |
 | `job.cancel` · `job.resume` · `job.status` | `{job_id}` |
 | `clips.list` | `{job_id, filter?}` → `[clip]` |
 | `clip.update` | `{clip_id, user_in_s?, user_out_s?, keep?, title?, captions_on?, words[{i, text?, hidden?}]?}` → `{clip}` |
-| `clip.preview` | `{clip_id}` → `{proxy_path}` (re-made in the light lane if a trim left the ±10 s range) |
+| `clip.preview` | `{clip_id}` → `{proxy_path}` (re-made in the light lane if a trim left the ±10 s range; v0.1 shape: §7.1) |
 | `layout.set` | `{vod_id, crop_x?, facecam?}` |
-| `export.start` · `export.cancel` | `{clip_ids, formats, layout, caption_style, out_dir}` → `{batch_id}` |
+| `export.start` · `export.cancel` | `{clip_ids, formats, layout, caption_style, out_dir}` → `{batch_id}` (v0.1 has no `caption_style`: §7.1) |
 | `settings.get` · `settings.set` | `{key, value}` |
 | `marks.import` | → `{imported, matched}` |
 | `labels.set` | `{clip_id, verdict: "KEEP"/"DELETE"}` (scoreboard + tuning) |
@@ -464,8 +464,8 @@ The four lines are, in order: a command from the app, a success reply, an error 
 
 **Events:**
 - `job.progress`, `job.stage_done {stage, duration_s}`, `job.candidates {count}`, `job.paused {key, params{need_gb, free_gb}}`, `job.done`, `job.failed`
-- `export.progress`, `export.done {path, lufs, true_peak_db}`, `export.failed`
-- `models.progress`
+- `export.progress`, `export.file`, `export.done`, `export.failed` (shapes: §7.1)
+- `models.progress`, `models.done`, `models.failed` (§7.1)
 - `engine.heartbeat`
 
 **Rules:**
@@ -473,6 +473,37 @@ The four lines are, in order: a command from the app, a success reply, an error 
 - Times are VOD seconds (float). The UI formats them.
 - Paths are absolute UTF-8 strings.
 - Protocol mismatch → "Please reinstall" screen.
+
+### 7.1 Added for "App first" v0.1 (2026-12-04, `docs/04`)
+
+The app uses these exact shapes. Real samples from VOD #1 are in `app/src/engine/fixtures/vod1_samples.json`; paths there are rewritten Windows-style examples.
+
+**Jobs started over the protocol stop after PREVIEW.** The clips then wait for Review, and RENDER runs only through `export.start`. The command line (`clipforge run`) still renders at the end. For these jobs PREVIEW also makes a 540p proxy per clip (see below).
+
+| cmd | args → data |
+|---|---|
+| `models.status` | → `{models[{name, kind: "model"\|"gpu_lib", size_bytes, done_bytes, state: "missing"\|"partial"\|"downloading"\|"ready"\|"broken", needed}], ready}`. `whisper` is needed on every PC. `cuda` (NVIDIA cuBLAS + cuDNN) is needed only on Windows with an NVIDIA GPU. `ready` = every needed one is ready. |
+| `models.download` | `{name}` → `{name, state: "downloading"}`. Events: `models.progress {name, done_bytes, total_bytes, pct}`, then `models.done {name}` or `models.failed {name, code, key, params}`. Resumes a partial download. |
+| `models.cancel` | `{name}` → `{name, state}` (the partial file is kept for resume) |
+| `vod.remove` | `{vod_id, delete_cache?: false}` → `{vod_id, removed: true}`. Refused with `BUSY` while a job of that VOD is queued or running. |
+| `clips.list` | each clip row also carries `thumb_path`, `proxy_path` (absolute, or `null` if not made) and `proxy_t0_s` (the VOD time where the proxy starts) |
+| `clip.preview` | `{clip_id}` → `{clip_id, proxy_path, proxy_t0_s, proxy_duration_s, thumb_path, wave_path}`. Re-makes the proxy if it is missing. Proxy: H.264 + AAC MP4, 540 px high, `[in − 10 s, out + 10 s]`. |
+| `export.start` | `{clip_ids, formats, layout: "A"\|"C", out_dir}` → `{batch_id, queue_position}`. Same encode + QC as RENDER (§12). Files are never overwritten (`_v2`, `_v3`). |
+| `export.cancel` | `{batch_id}` → `{batch_id, status: "cancelled"\|"cancelling"}` |
+| `logs.export` | → `{zip_path}` (a zip of the log folder in `<data>\exports\`; the user decides where to send it) |
+
+**Export events:**
+- `export.progress {batch_id, clip_id, format, files_done, files_total, overall_pct}`
+- `export.file {batch_id, clip_id, format, path, lufs, true_peak_db, qc_pass, captions: "burned"\|"srt"\|"none"}`, one per finished file
+- `export.done {batch_id, out_dir, files_ok, files_failed}`, once per batch
+- `export.failed {batch_id, code, key, params}`, when the batch stops
+
+**Settings keys the app uses:** `ui.lang` (`"en"` / `"ar"`) · `export.out_dir` · `job.mode` · `job.formats` · `job.caption_lang` · `job.layout` · `setup.done`.
+
+**Media in the UI:**
+- The app shows thumbnails and proxies through `bridge.mediaUrl(path)`.
+- Real app: Tauri's asset protocol, limited to the data folder and the export folder.
+- Dev only: the local bridge on the cloud computer serves them.
 
 **Error codes → message keys** (examples; full list built with the engine):
 
@@ -1183,3 +1214,6 @@ How it was measured:
 | 2026-12-03 | §12: bundled caption fonts (source not stated) | Static instances from `fonts.gstatic.com` (libass can't reliably pick a weight inside a variable font), fetched by `tools/fetch_fonts.py`, size + SHA-256 pinned, OFL files included. Line width is measured with HarfBuzz (`uharfbuzz` 0.57.0). |
 | 2026-12-03 | §18 frame check: "#3, #6, #8, #10 are weak; the vision check (DIRECTOR, P3) is meant to drop running-only clips" | **Sam kept all 10, those 4 included.** "Running only = weak" was my reading, not Sam's taste. DIRECTOR's `keep: false` must agree with Sam's labels before it can drop anything: VOD #1's 10 KEEP clips are its first test set, and it must not drop any of them. |
 | 2026-12-04 | §15: `tools/build_engine.ps1` = Nuitka `--standalone`; `windows-build.yml` in P5 | **App first** (Sam, `docs/04`): `windows-build.yml` comes now. `build_engine.ps1` first packs an embedded Python 3.12 + the engine; Nuitka (code protection) stays in P5. New dev-only `tools/dev_bridge.py` lets the browser UI talk to the engine on the cloud computer for screenshots. |
+| 2026-12-04 | §7: `export.done {path, lufs, true_peak_db}`; `export.start` takes `caption_style` | A batch makes many files, so each finished file now sends `export.file` (path + QC) and the batch ends with one `export.done` (§7.1). `caption_style` waits for the full Review screen (rest of P4); v0.1 keeps the job's caption settings. |
+| 2026-12-04 | §3 / §4.9: every job ends with RENDER | **Jobs started by the app stop after PREVIEW.** Sam keeps or deletes clips in Review first; RENDER runs through `export.start` on the kept clips only. The command line still renders at the end (§7.1). |
+| 2026-12-04 | §4.8 (row above, 2026-12-03): the 540p proxy waits for P4 | **App first** brings the Review screen now, so PREVIEW makes the proxy for app jobs (540 px high, `[in − 10 s, out + 10 s]`, same encoder chain as RENDER). |

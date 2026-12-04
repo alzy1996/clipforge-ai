@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-04 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · Next: **"App first"** v0.1 Windows app, plan in `docs/04` → waiting for Sam's APPROVED · **AI credits spent:** 0
+**Updated:** 2026-12-04 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → building the v0.1 Windows app (`docs/04`, steps 1–2 in progress) · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -11,7 +11,7 @@
 | Phase 1 — architecture + UI spec (text only) | **APPROVED** 2026-12-03 (`docs/02`, `docs/03`) |
 | Phase 1 — clickable UI preview | LIVE (private artifact, link in §2) |
 | Phase 2 — Clip Brain v0 (command line) | **APPROVED** 2026-12-04. All 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC, **Sam: 10 / 10 KEEP** (pass mark ≥ 6 / 10). PR #1 merged. |
-| **App first** — v0.1 Windows app + installer (`docs/04`) | **PLAN** written, waiting for Sam's APPROVED |
+| **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04 · **BUILDING:** step 1 (app shell) + step 2 (engine commands, contract in `docs/02` §7.1) |
 | Phases 3–5 | NOT STARTED. New order (Sam, 2026-12-04): App first → P3 vision → the rest of P4 + P5 (`docs/01` §9). |
 
 ## 2. Links
@@ -130,8 +130,8 @@
 ## 8. Next steps
 1. ~~**Sam:** mark the 10 VOD #1 clips~~ **DONE** 2026-12-03: all 10 KEEP (on the page + pasted in chat; also stored in the job with `clipforge label`).
 2. **Sam:** send **VOD #2**: 20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed. The VOD #1 WeTransfer link expires **2026-12-06**.
-3. **Sam:** reply **APPROVED** for the App first plan (`docs/04`). (~~APPROVED Phase 2~~ done 2026-12-04 · ~~MERGE PR #1~~ done 2026-12-03.)
-4. **Claude, after that APPROVED:** App first steps 1–7 (`docs/04` §3). Screenshots EN + AR, then the Windows installer, owner review, and Sam's test on his RTX 3070.
+3. ~~**Sam:** APPROVED the App first plan~~ **DONE** 2026-12-04. (~~APPROVED Phase 2~~ done 2026-12-04 · ~~MERGE PR #1~~ done 2026-12-03.)
+4. **Claude (in progress):** App first steps 1–7 (`docs/04` §3). Step 1 app shell + step 2 engine commands (contract: `docs/02` §7.1, real VOD #1 replies: `app/src/engine/fixtures/vod1_samples.json`). Then screenshots EN + AR, the Windows installer, owner review, and Sam's test on his RTX 3070.
 5. **Claude, on VOD #2:**
    - Run the full job and build scoreboard #2.
    - Measure funny precision against the pass mark (≥ 6/10 KEEP).

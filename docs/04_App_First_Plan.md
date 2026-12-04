@@ -1,6 +1,6 @@
 # ClipForge — "App first" plan (v0.1 Windows app)
 
-**Status:** PLAN (text only) · waiting for Sam's **APPROVED** · 2026-12-04
+**Status:** **APPROVED by Sam (2026-12-04)** · build in progress (step 1–2)
 **Reads with:** `docs/02` (architecture: §7 protocol, §15 file tree, §16 tests) · `docs/03` (UI spec: screens S0–S6, tokens, EN/AR rules)
 
 ---
@@ -115,7 +115,7 @@ Every screen gets **loading / error / empty** states. Every screen and state is 
 
 ## 7. What Sam does
 
-1. **Now:** reply **APPROVED**, or name what to change.
+1. ~~Reply **APPROVED**~~ (done, 2026-12-04).
 2. **At step 7:**
    - Download the installer from the private GitHub release (logged in to GitHub).
    - Install it and follow the Setup screen.
