@@ -449,8 +449,8 @@ The four lines are, in order: a command from the app, a success reply, an error 
 | `hello` | `{app_version}` → `{engine_version, protocol, pid}` |
 | `system.hardware` | → `{gpus[{name,vendor,vram_mb,driver}], tier, vulkan_ok, cuda_ok, driver_min, encoders[], disk_free_mb}` (`cuda_ok` includes the driver check; `driver_min` is the CUDA 12 minimum for this OS: 527.41 on Windows) |
 | `models.status` · `models.download` · `models.cancel` | → model list · progress via events (exact shapes: §7.1) |
-| `vod.add` | `{path}` → `{vod_id, probe, game{id,source,confidence}, tracks[{index,role,lufs}], warnings[keys]}` |
-| `vod.list` · `vod.remove` | `{vod_id, delete_cache}` |
+| `vod.add` | `{path}` → `{vod_id, probe, game{id,source,confidence}, tracks[{index,role,lufs}], warnings[keys], existing, thumb_path}`. `thumb_path`: the recording's picture, a 320×180 JPEG taken about 10 % in (the most typical of 30 frames), absolute path, or `null` when ffmpeg could not make one (never an error). A recording added before pictures existed gets one the next time it is added. |
+| `vod.list` · `vod.remove` | `vod.list` rows carry `thumb_path` too (`null` when the picture is missing) · `vod.remove {vod_id, delete_cache}` |
 | `job.start` | `{vod_id, mode, formats, game_id?, mic_track?, caption_lang}` → `{job_id, queue_position}` |
 | `job.cancel` · `job.resume` · `job.status` | `{job_id}` |
 | `clips.list` | `{job_id, filter?}` → `[clip]` |
@@ -685,7 +685,7 @@ CREATE TABLE models (
 ├─ clipforge.db (+ -wal, -shm)
 ├─ models\<name>\…                  ~4–5 GB at T1 · ~8 GB at T2 (approx — exact sizes + SHA-256 in the manifest)
 ├─ cache\<fingerprint>\
-│  ├─ probe.json · hear.npz · see.npz · ocr.jsonl · director.json
+│  ├─ probe.json · poster.jpg · hear.npz · see.npz · ocr.jsonl · director.json
 │  ├─ words\<clip>.json
 │  ├─ proxies\<clip>.mp4 · <clip>.jpg · <clip>.wave.json      ~3–6 MB per clip
 │  └─ tmp\                         emptied after every stage

@@ -146,6 +146,8 @@ class Core:
         rows = self.store.all("SELECT * FROM vods ORDER BY created_at DESC")
         for r in rows:
             r["tracks"] = json.loads(r.pop("tracks_json"))
+            poster = self.paths.poster_for(r["fingerprint"])
+            r["thumb_path"] = str(poster) if poster.exists() else None
         return rows
 
     def get_vod(self, vod_id: str) -> dict[str, Any]:

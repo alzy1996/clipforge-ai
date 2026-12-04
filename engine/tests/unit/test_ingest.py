@@ -1,12 +1,16 @@
 """INGEST on synthetic media shaped like VOD #1 (1 programme track + 1 silent + 1 duplicate)."""
 
+import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from clipforge_engine import media
 from clipforge_engine.errors import EngineError
+from clipforge_engine.procs import CancelToken
 from clipforge_engine.stages import ingest
 from tests.conftest import ffmpeg, needs_ffmpeg
 
@@ -88,6 +92,46 @@ def test_not_a_video_is_unreadable(core, tmp_path):
     with pytest.raises(EngineError) as e:
         core.add_vod(str(f), recording_check_s=0)
     assert e.value.code == "VOD_UNREADABLE"
+
+
+def image_size(path: Path) -> tuple[str, int, int]:
+    s = media.ffprobe_json(str(path), CancelToken())["streams"][0]
+    return s["codec_name"], s["width"], s["height"]
+
+
+def test_add_vod_makes_the_recordings_picture_and_lists_it(core, hd2_like_vod):
+    res = core.add_vod(str(hd2_like_vod), recording_check_s=0)
+    poster = core.paths.poster_for(core.get_vod(res["vod_id"])["fingerprint"])
+    assert res["thumb_path"] == str(poster) and image_size(poster) == ("mjpeg", *ingest.POSTER)
+    assert not list(poster.parent.glob("*.part.jpg"))
+    assert [v["thumb_path"] for v in core.list_vods()] == [str(poster)]
+    # a recording added before pictures existed gets one the next time it is added
+    poster.unlink()
+    assert [v["thumb_path"] for v in core.list_vods()] == [None]
+    again = core.add_vod(str(hd2_like_vod), recording_check_s=0)
+    assert again["existing"] and again["thumb_path"] == str(poster) and poster.is_file()
+
+
+def test_the_picture_fills_its_frame_whatever_the_shape_and_length(tmp_path):
+    src = tmp_path / "short 4x3.mp4"  # 15 frames: fewer than the POSTER_FRAMES it compares
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x480:rate=30:duration=0.5", "-c:v", "libx264",
+           "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(src))
+    assert ingest.make_poster(src, 0.5, tmp_path / "p" / "poster.jpg", CancelToken())
+    assert image_size(tmp_path / "p" / "poster.jpg") == ("mjpeg", *ingest.POSTER)
+
+
+def test_no_picture_is_not_an_error(core, hd2_like_vod, tmp_path, monkeypatch):
+    pics = tmp_path / "pics"
+    pics.mkdir()
+    junk = pics / "junk.mp4"
+    junk.write_text("hello")
+    assert not ingest.make_poster(junk, None, pics / "poster.jpg", CancelToken())
+    assert sorted(p.name for p in pics.iterdir()) == ["junk.mp4"]  # no picture, no half-written file
+    res = core.add_vod(str(hd2_like_vod), recording_check_s=0)
+    Path(res["thumb_path"]).unlink()
+    monkeypatch.setattr(ingest.media, "ffmpeg_base", lambda: [sys.executable, "-c", "raise SystemExit(1)"])
+    again = core.add_vod(str(hd2_like_vod), recording_check_s=0)  # probe cached: only the picture runs
+    assert again["vod_id"] == res["vod_id"] and again["thumb_path"] is None
 
 
 def test_vfr_and_keyframe_gap_detection(tmp_path, core):
