@@ -2,7 +2,7 @@
  * Global top bar, 56 px: product name · nav (Home / Scan / Review / Export) · Export (n) on Review ·
  * EN/AR toggle · Settings. Review and Export need a finished scan.
  */
-import { Clapperboard, House, ScanSearch, Settings, Upload } from "lucide-react";
+import { Clapperboard, Film, House, ScanSearch, Settings, Upload } from "lucide-react";
 import { setLang } from "../state/actions";
 import { useApp, type Screen } from "../state/store";
 import { useT } from "../i18n/useT";
@@ -13,6 +13,7 @@ const NAV: { screen: Screen; key: string; icon: typeof House; needsDone?: boolea
   { screen: "home", key: "nav.home", icon: House },
   { screen: "processing", key: "nav.scan", icon: ScanSearch },
   { screen: "review", key: "nav.review", icon: Clapperboard, needsDone: true },
+  { screen: "editor", key: "nav.editor", icon: Film, needsDone: true },
   { screen: "export", key: "nav.export", icon: Upload, needsDone: true },
 ];
 

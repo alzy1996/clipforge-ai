@@ -15,13 +15,14 @@ import { HomeScreen } from "./screens/HomeScreen";
 import { JobSheet } from "./screens/JobSheet";
 import { ProcessingScreen } from "./screens/ProcessingScreen";
 import { ReinstallScreen } from "./screens/ReinstallScreen";
+import { EditorScreen } from "./editor/EditorScreen";
 import { ReviewScreen } from "./screens/ReviewScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { SetupScreen } from "./screens/SetupScreen";
 import { getSetting, openVod, setLang, setSetting } from "./state/actions";
 import { useApp, type Screen, type SettingsSection } from "./state/store";
 
-const SCREENS = new Set<Screen>(["setup", "home", "processing", "review", "export", "settings"]);
+const SCREENS = new Set<Screen>(["setup", "home", "processing", "review", "editor", "export", "settings"]);
 
 async function boot(): Promise<void> {
   const dev = devParams();
@@ -49,7 +50,7 @@ async function boot(): Promise<void> {
     const scenario = t.kind === "mock" ? (t as MockTransport).scenario : null;
     // A job is open only on the job screens (or when ?job= names one); Home, Setup and Settings
     // start with none, as after a fresh launch.
-    const jobScreen = dev.screen === "processing" || dev.screen === "review" || dev.screen === "export";
+    const jobScreen = dev.screen === "processing" || dev.screen === "review" || dev.screen === "editor" || dev.screen === "export";
     jobId = dev.job ?? (jobScreen ? (scenario?.focusJob ?? null) : null);
     if (dev.screen === "sheet") {
       screen = "home";
@@ -108,6 +109,18 @@ export function App() {
   else if (screen === "export") body = <ExportScreen />;
   else if (screen === "settings") body = <SettingsScreen />;
   else body = <HomeScreen />;
+
+  // The editor has its own top bar (Sam's reference layout), so it fills the window.
+  if (booted && screen === "editor") {
+    return (
+      <>
+        <EditorScreen />
+        {sheet ? <JobSheet /> : null}
+        <ConfirmHost />
+        <ToastHost />
+      </>
+    );
+  }
 
   return (
     <>

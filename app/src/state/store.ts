@@ -7,7 +7,7 @@ import type { EngineState } from "../engine/client";
 import type { ExportFileEvent, Format, HelloReply, JobStatus, VodAddReply, WireError } from "../engine/types";
 import type { Lang, Msg } from "../i18n/format";
 
-export type Screen = "boot" | "setup" | "home" | "processing" | "review" | "export" | "settings" | "reinstall";
+export type Screen = "boot" | "setup" | "home" | "processing" | "review" | "editor" | "export" | "settings" | "reinstall";
 export type SettingsSection = "output" | "models" | "about";
 
 export interface EngineView {
