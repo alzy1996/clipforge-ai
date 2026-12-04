@@ -29,7 +29,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import log, media, models
+from .. import hardware, log, media, models
 from ..util import atomic_write_json, utc_now
 from . import common, hear
 
@@ -43,7 +43,7 @@ class Whisper:
 
     def __init__(self, paths) -> None:
         self.model = models.load_whisper(paths)
-        self.device, self.compute, self.beam = models.whisper_device()
+        self.device, self.compute, self.beam = models.whisper_device(paths)
 
     def detect(self, audio: np.ndarray) -> dict[str, float]:
         try:
@@ -64,7 +64,35 @@ class Whisper:
                 "compute_type": self.compute, "beam": self.beam}
 
 
+def vram_gate(ctx, need_mb: int, poll_s: float = 5.0, gpus_fn=None) -> None:
+    """GPU_BUSY pause (docs/02 §6): while the GPU has less free VRAM than Whisper needs (+ headroom),
+    send `job.paused` every poll (a game is probably still running) and wait; cancel stays live.
+    When room appears the job goes on and the next `job.progress` clears the pause in the app."""
+    gpus_fn = gpus_fn or hardware.nvidia_gpus
+    paused = False
+    while True:
+        gpus = gpus_fn()
+        if not gpus:
+            return  # nothing to measure → let the load decide
+        gpu = max(gpus, key=lambda g: g.get("vram_mb", 0))
+        if hardware.gpu_has_room(gpu, need_mb):
+            if paused:
+                _log.info("job %s: VRAM free again (%d MB), going on", ctx.job_id, gpu.get("free_mb", 0))
+                ctx.progress(0, force=True)
+            return
+        if not paused:
+            _log.warning("job %s paused: %d MB free VRAM, Whisper needs %d + %d MB", ctx.job_id,
+                         gpu.get("free_mb", 0), need_mb, hardware.VRAM_HEADROOM_MB)
+        paused = True
+        ctx.emit("job.paused", {"job_id": ctx.job_id, "stage": ctx.stage, "key": "err.gpu_busy",
+                                "params": {"need_gb": round((need_mb + hardware.VRAM_HEADROOM_MB) / 1024, 1),
+                                           "free_gb": round(gpu.get("free_mb", 0) / 1024, 1)}})
+        ctx.token.sleep(poll_s)
+
+
 def make_transcriber(ctx):
+    if not models.whisper_loaded(ctx.paths) and models.whisper_device(ctx.paths)[0] == "cuda":
+        vram_gate(ctx, models.WHISPER_VRAM_MB)
     return Whisper(ctx.paths)
 
 

@@ -1,0 +1,186 @@
+name: windows-build
+
+# The Windows installer for a test on a real PC (docs/04 step 5, docs/02 §15).
+# Windows minutes are billed 2x, so a push builds only when its head commit message contains
+# [win-build]. "Run workflow" works too, once this file is on the default branch.
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # the private pre-release at the end
+
+jobs:
+  assets:
+    name: YAMNet + caption fonts (Linux)
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[win-build]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: YAMNet model cache (same key as engine-tests)
+        id: yamnet
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/yamnet
+          key: yamnet-${{ hashFiles('tools/yamnet_to_onnx.py', 'engine/clipforge_engine/yamnet.py') }}
+      - name: Build YAMNet ONNX from Google's weights (its speech check needs ffmpeg with flite, so Linux)
+        if: steps.yamnet.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          pip install -e "engine[tools]"
+          python tools/yamnet_to_onnx.py --out "$RUNNER_TEMP/yamnet"
+      - name: Caption fonts cache (same key as engine-tests)
+        id: fonts
+        uses: actions/cache@v4
+        with:
+          path: engine/assets/fonts
+          key: fonts-${{ hashFiles('tools/fetch_fonts.py') }}
+      - name: Fetch caption fonts (OFL, SHA-256 pinned)
+        if: steps.fonts.outputs.cache-hit != 'true'
+        run: python tools/fetch_fonts.py
+      - name: Collect
+        run: |
+          mkdir -p "$RUNNER_TEMP/assets"
+          cp -r "$RUNNER_TEMP/yamnet" "$RUNNER_TEMP/assets/yamnet"
+          cp -r engine/assets/fonts "$RUNNER_TEMP/assets/fonts"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets
+          path: ${{ runner.temp }}/assets
+          retention-days: 1
+          if-no-files-found: error
+
+  windows:
+    name: Bundle, smoke, engine tests, installer (Windows)
+    needs: assets
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[win-build]')
+    runs-on: windows-2025
+    timeout-minutes: 75
+    # Job level, so a push without [win-build] (skipped) never cancels a running build.
+    concurrency:
+      group: windows-build-${{ github.ref }}
+      cancel-in-progress: true
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUNDLE: app/src-tauri/engine-dist
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: ${{ runner.temp }}/assets
+      - name: Download cache (pinned CPython and ffmpeg archives)
+        uses: actions/cache@v4
+        with:
+          path: .wincache
+          key: wincache-${{ hashFiles('tools/win/build_bundle.py') }}
+      - name: Wheel cache
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\pip\Cache
+          key: pip-win-${{ hashFiles('engine/requirements-win.lock', 'tools/win/requirements-test.lock') }}
+
+      - name: Build the engine bundle (portable CPython 3.12, locked wheels, LGPL ffmpeg, YAMNet, fonts)
+        run: python tools/win/build_bundle.py --out "$BUNDLE" --yamnet "$RUNNER_TEMP/assets/yamnet" --fonts "$RUNNER_TEMP/assets/fonts"
+      - name: Smoke test the bundle the way the app starts it (launch.json)
+        run: |
+          mkdir -p "$(cygpath -u "$RUNNER_TEMP")/out"
+          python tools/win/smoke_bundle.py --bundle "$BUNDLE" --report "$RUNNER_TEMP/out/smoke.json"
+
+      # From here on every step runs after a failed one too (!cancelled), so one paid Windows run shows
+      # every problem. The job still fails, and the pre-release at the end needs all of them to pass.
+      - name: Test tools (GPL ffmpeg makes the synthetic test media; pytest from the hashed lock)
+        if: ${{ !cancelled() }}
+        run: |
+          python tools/win/build_bundle.py --test-ffmpeg "$RUNNER_TEMP/testffmpeg"
+          python -m pip install --no-deps --require-hashes --only-binary :all: --target "$RUNNER_TEMP/testdeps" -r tools/win/requirements-test.lock
+      - name: Engine unit tests on the bundled Python and wheels
+        if: ${{ !cancelled() }}
+        working-directory: engine
+        env:
+          PYTHONPATH: ${{ runner.temp }}\testdeps
+          CLIPFORGE_YAMNET_DIR: ${{ runner.temp }}\assets\yamnet
+          CLIPFORGE_FONTS: ${{ runner.temp }}\assets\fonts
+        run: |
+          export PATH="$(cygpath -u "$RUNNER_TEMP")/testffmpeg:$PATH"
+          ../app/src-tauri/engine-dist/python/python.exe -X utf8 -m pytest -q
+
+      - name: Rust toolchain (app/src-tauri/rust-toolchain.toml)
+        if: ${{ !cancelled() }}
+        working-directory: app/src-tauri
+        run: |
+          ch=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$ch" --profile minimal --target x86_64-pc-windows-msvc
+          rustc --version
+      - name: Cargo cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/src-tauri/target
+            !app/src-tauri/target/release/engine
+            !app/src-tauri/target/release/bundle
+            !app/src-tauri/target/release/nsis
+          key: cargo-win-${{ hashFiles('app/src-tauri/Cargo.lock', 'app/src-tauri/rust-toolchain.toml') }}
+          restore-keys: cargo-win-
+      - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
+        with:
+          node-version: "22.23.5"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: npm ci
+        if: ${{ !cancelled() }}
+        working-directory: app
+        run: npm ci
+      - name: Build the installer (tauri build, NSIS, unsigned; Cargo.lock as committed)
+        if: ${{ !cancelled() }}
+        working-directory: app
+        run: npx tauri build --ci -- --locked
+
+      - name: Collect
+        if: ${{ !cancelled() }}
+        run: |
+          out="$(cygpath -u "$RUNNER_TEMP")/out"
+          cp app/src-tauri/target/release/bundle/nsis/*-setup.exe "$out/"
+          cp "$BUNDLE/BUNDLE.json" "$out/BUNDLE.json"
+          cd "$out" && sha256sum *-setup.exe BUNDLE.json smoke.json > SHA256SUMS.txt && cat SHA256SUMS.txt
+          ls -l "$out"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: clipforge-windows-${{ github.run_number }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+          if-no-files-found: error
+      - name: Private pre-release (the repository is private, so the release is too)
+        if: ${{ success() }} # only when every check above passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          tag="v0.1.0-test.${{ github.run_number }}"
+          {
+            echo "Test build of \`${GITHUB_SHA::7}\` from \`${GITHUB_REF_NAME}\`. Not signed: Windows SmartScreen says"
+            echo "\"Windows protected your PC\" - choose More info, then Run anyway."
+            echo
+            echo '```'
+            cat "$T/out/SHA256SUMS.txt"
+            echo '```'
+          } > "$T/notes.md"
+          gh release create "$tag" --prerelease --target "$GITHUB_SHA" \
+            --title "ClipForge 0.1.0 test ${{ github.run_number }}" --notes-file "$T/notes.md" \
+            "$T"/out/*

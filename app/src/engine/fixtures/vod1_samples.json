@@ -1,0 +1,1177 @@
+{
+ "_note": "Real engine replies from VOD #1 (2026-12-04), paths rewritten to Windows-style examples. 'hardware_sam_pc' is ILLUSTRATIVE (Sam's RTX 3070 class), not measured. thumb_path / proxy_path / proxy_t0_s follow docs/02 §7.1.",
+ "hello": {
+  "engine_version": "0.1.0",
+  "protocol": 1,
+  "pid": 543
+ },
+ "hardware_cloud": {
+  "gpus": [],
+  "tier": "T0",
+  "cuda_ok": false,
+  "vulkan_ok": null,
+  "encoders": [],
+  "disk_free_mb": 53226
+ },
+ "hardware_sam_pc": {
+  "gpus": [
+   {
+    "name": "NVIDIA GeForce RTX 3070",
+    "vendor": "nvidia",
+    "vram_mb": 8192,
+    "driver": "566.36"
+   }
+  ],
+  "tier": "T1",
+  "cuda_ok": true,
+  "vulkan_ok": null,
+  "encoders": [],
+  "disk_free_mb": 412000
+ },
+ "vods": [
+  {
+   "id": "v_d9c4f024caf8",
+   "fingerprint": "sha256:d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d",
+   "path": "C:\\Users\\Player\\Videos\\HELLDIVERS 2_04-12-2024_8-56-29-913.mp4",
+   "size_bytes": 1767621114,
+   "mtime_utc": "2026-12-03T11:31:31Z",
+   "duration_s": 2233.0,
+   "width": 1280,
+   "height": 720,
+   "fps_num": 30,
+   "fps_den": 1,
+   "is_vfr": 0,
+   "vcodec": "h264",
+   "keyframe_gap_s": 1.0,
+   "mic_track": null,
+   "start_utc": null,
+   "start_source": null,
+   "game_id": "helldivers2",
+   "game_source": "filename",
+   "game_confidence": 1.0,
+   "status": "ready",
+   "created_at": "2026-12-03T15:30:16.613Z",
+   "updated_at": "2026-12-03T17:47:25.056Z",
+   "tracks": [
+    {
+     "index": 0,
+     "codec": "aac",
+     "channels": 2,
+     "rate": 44100,
+     "lufs": -35.6,
+     "lufs_samples": [
+      -39.1,
+      -37.0,
+      -33.0
+     ],
+     "role": "mix"
+    },
+    {
+     "index": 1,
+     "codec": "aac",
+     "channels": 2,
+     "rate": 44100,
+     "lufs": -70.0,
+     "lufs_samples": [
+      -70.0,
+      -70.0,
+      -70.0
+     ],
+     "role": "silent"
+    },
+    {
+     "index": 2,
+     "codec": "aac",
+     "channels": 2,
+     "rate": 44100,
+     "lufs": -35.6,
+     "lufs_samples": [
+      -39.1,
+      -37.0,
+      -33.0
+     ],
+     "role": "duplicate",
+     "duplicate_of": 0,
+     "duplicate_lag_s": -0.021
+    }
+   ]
+  }
+ ],
+ "job": {
+  "id": "j_4968e5f1a9ef",
+  "vod_id": "v_d9c4f024caf8",
+  "mode": "both",
+  "caption_lang": "auto",
+  "profile_id": "helldivers2",
+  "profile_version": 1,
+  "tier": "T0",
+  "engine_version": "0.1.0",
+  "status": "done",
+  "stage": null,
+  "error_code": null,
+  "created_at": "2026-12-03T16:25:45.303Z",
+  "started_at": "2026-12-03T16:25:45.305Z",
+  "finished_at": "2026-12-03T17:47:25.056Z",
+  "options_json": "{\"out_dir\": \"C:\\\\Users\\\\Player\\\\Videos\\\\ClipForge\", \"layout\": \"C\", \"caption_lang_locked\": \"ar\"}",
+  "formats": [
+   "16x9",
+   "9x16"
+  ],
+  "stages": [
+   {
+    "stage": "ingest",
+    "status": "done",
+    "duration_s": 0.0
+   },
+   {
+    "stage": "hear",
+    "status": "done",
+    "duration_s": 35.785
+   },
+   {
+    "stage": "see",
+    "status": "done",
+    "duration_s": 72.063
+   },
+   {
+    "stage": "pick",
+    "status": "done",
+    "duration_s": 0.075
+   },
+   {
+    "stage": "words",
+    "status": "done",
+    "duration_s": 96.704
+   },
+   {
+    "stage": "snap",
+    "status": "done",
+    "duration_s": 0.052
+   },
+   {
+    "stage": "preview",
+    "status": "done",
+    "duration_s": 3.363
+   },
+   {
+    "stage": "render",
+    "status": "done",
+    "duration_s": 241.878
+   }
+  ],
+  "queue_position": 0
+ },
+ "clips": [
+  {
+   "id": "c_55ebb8815734",
+   "job_id": "j_4968e5f1a9ef",
+   "rank": 1,
+   "kind": "funny",
+   "anchor_s": 2012.167,
+   "in_s": 2002.166667,
+   "out_s": 2017.166667,
+   "user_in_s": null,
+   "user_out_s": null,
+   "s_funny": 0.3024,
+   "s_skill": 0.3604,
+   "s_pre": 0.3024,
+   "vlm_keep": null,
+   "vlm_score": null,
+   "vlm_kind": null,
+   "s_final": 0.3024,
+   "title": null,
+   "hook": null,
+   "reason": null,
+   "captions_on": 0,
+   "caption_lang": "ar",
+   "status": "kept",
+   "updated_by": "user",
+   "created_at": "2026-12-03T17:13:22.528Z",
+   "updated_at": "2026-12-03T18:47:03.240Z",
+   "signals": {
+    "signals": {
+     "laugh": 0.3333,
+     "scream": 0.0,
+     "cheer": 0.0,
+     "action": 0.0061,
+     "loud": 0.9347,
+     "loud_db": 20.19,
+     "contrast": 0.0,
+     "motion": 0.7207,
+     "event_f": 0.0,
+     "event_s": 0.0,
+     "kills": 0.0
+    },
+    "anchors": [
+     {
+      "t": 2012.0,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 2012.167,
+      "kind": "laugh",
+      "value": 1.0
+     }
+    ],
+    "weights": {
+     "funny": {
+      "laugh": 0.5333,
+      "scream": 0.2,
+      "loud": 0.1333,
+      "event": 0.1333
+     },
+     "skill": {
+      "event": 0.35,
+      "action": 0.25,
+      "loud": 0.2,
+      "motion": 0.2
+     }
+    },
+    "inactive": 0.0,
+    "window": [
+     2002.167,
+     2061.6
+    ],
+    "pick_span": [
+     2002.167,
+     2017.167
+    ],
+    "snap": {
+     "from": [
+      2002.167,
+      2017.167
+     ],
+     "why_in": "in_silence",
+     "why_out": [
+      "in_silence"
+     ]
+    }
+   },
+   "thumb_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_55ebb8815734\\thumb.jpg",
+   "proxy_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_55ebb8815734\\proxy.mp4",
+   "proxy_t0_s": 1992.167
+  },
+  {
+   "id": "c_999f64053d06",
+   "job_id": "j_4968e5f1a9ef",
+   "rank": 2,
+   "kind": "skill",
+   "anchor_s": 1515.4,
+   "in_s": 1504.0,
+   "out_s": 1521.533333,
+   "user_in_s": null,
+   "user_out_s": null,
+   "s_funny": 0.1204,
+   "s_skill": 0.5672,
+   "s_pre": 0.5672,
+   "vlm_keep": null,
+   "vlm_score": null,
+   "vlm_kind": null,
+   "s_final": 0.5672,
+   "title": null,
+   "hook": null,
+   "reason": null,
+   "captions_on": 0,
+   "caption_lang": "ar",
+   "status": "kept",
+   "updated_by": "user",
+   "created_at": "2026-12-03T17:13:22.528Z",
+   "updated_at": "2026-12-03T18:47:03.243Z",
+   "signals": {
+    "signals": {
+     "laugh": 0.0,
+     "scream": 0.0,
+     "cheer": 0.0,
+     "action": 0.0,
+     "loud": 0.9032,
+     "loud_db": 19.712,
+     "contrast": 0.0,
+     "motion": 0.8829,
+     "event_f": 0.0,
+     "event_s": 0.6,
+     "kills": 0.0
+    },
+    "anchors": [
+     {
+      "t": 1508.9,
+      "kind": "loud",
+      "value": 0.7167
+     },
+     {
+      "t": 1514.0,
+      "kind": "hud",
+      "value": 0.1,
+      "name": "rare_sample",
+      "side": "skill"
+     },
+     {
+      "t": 1515.4,
+      "kind": "loud",
+      "value": 1.0
+     }
+    ],
+    "weights": {
+     "funny": {
+      "laugh": 0.5333,
+      "scream": 0.2,
+      "loud": 0.1333,
+      "event": 0.1333
+     },
+     "skill": {
+      "event": 0.35,
+      "action": 0.25,
+      "loud": 0.2,
+      "motion": 0.2
+     }
+    },
+    "inactive": 0.0,
+    "window": [
+     1504.45,
+     1519.9
+    ],
+    "pick_span": [
+     1504.45,
+     1519.9
+    ],
+    "snap": {
+     "from": [
+      1504.45,
+      1519.9
+     ],
+     "why_in": "silence",
+     "why_out": [
+      "silence"
+     ]
+    }
+   },
+   "thumb_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_999f64053d06\\thumb.jpg",
+   "proxy_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_999f64053d06\\proxy.mp4",
+   "proxy_t0_s": 1494.0
+  },
+  {
+   "id": "c_28b41a71ea90",
+   "job_id": "j_4968e5f1a9ef",
+   "rank": 3,
+   "kind": "funny",
+   "anchor_s": 1623.848,
+   "in_s": 1619.533333,
+   "out_s": 1628.833333,
+   "user_in_s": null,
+   "user_out_s": null,
+   "s_funny": 0.2925,
+   "s_skill": 0.2022,
+   "s_pre": 0.2925,
+   "vlm_keep": null,
+   "vlm_score": null,
+   "vlm_kind": null,
+   "s_final": 0.2925,
+   "title": null,
+   "hook": null,
+   "reason": null,
+   "captions_on": 1,
+   "caption_lang": "ar",
+   "status": "kept",
+   "updated_by": "user",
+   "created_at": "2026-12-03T17:13:22.528Z",
+   "updated_at": "2026-12-03T18:47:03.243Z",
+   "signals": {
+    "signals": {
+     "laugh": 0.3035,
+     "scream": 0.0,
+     "cheer": 0.0,
+     "action": 0.0,
+     "loud": 0.9797,
+     "loud_db": 22.72,
+     "contrast": 0.0,
+     "motion": 0.0315,
+     "event_f": 0.0,
+     "event_s": 0.0,
+     "kills": 0.0
+    },
+    "anchors": [
+     {
+      "t": 1623.5,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 1623.848,
+      "kind": "laugh",
+      "value": 0.4744
+     }
+    ],
+    "weights": {
+     "funny": {
+      "laugh": 0.5333,
+      "scream": 0.2,
+      "loud": 0.1333,
+      "event": 0.1333
+     },
+     "skill": {
+      "event": 0.35,
+      "action": 0.25,
+      "loud": 0.2,
+      "motion": 0.2
+     }
+    },
+    "inactive": 0.0,
+    "window": [
+     1619.55,
+     1628.9
+    ],
+    "pick_span": [
+     1619.55,
+     1628.848
+    ],
+    "snap": {
+     "from": [
+      1619.55,
+      1628.848
+     ],
+     "why_in": "in_silence",
+     "why_out": [
+      "in_silence"
+     ]
+    }
+   },
+   "thumb_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_28b41a71ea90\\thumb.jpg",
+   "proxy_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_28b41a71ea90\\proxy.mp4",
+   "proxy_t0_s": 1609.533
+  },
+  {
+   "id": "c_2b6e3be589a3",
+   "job_id": "j_4968e5f1a9ef",
+   "rank": 4,
+   "kind": "skill",
+   "anchor_s": 279.5,
+   "in_s": 252.0,
+   "out_s": 298.233333,
+   "user_in_s": null,
+   "user_out_s": null,
+   "s_funny": 0.1282,
+   "s_skill": 0.5636,
+   "s_pre": 0.5636,
+   "vlm_keep": null,
+   "vlm_score": null,
+   "vlm_kind": null,
+   "s_final": 0.5636,
+   "title": null,
+   "hook": null,
+   "reason": null,
+   "captions_on": 0,
+   "caption_lang": "ar",
+   "status": "kept",
+   "updated_by": "user",
+   "created_at": "2026-12-03T17:13:22.528Z",
+   "updated_at": "2026-12-03T18:47:03.243Z",
+   "signals": {
+    "signals": {
+     "laugh": 0.0,
+     "scream": 0.0,
+     "cheer": 0.0,
+     "action": 0.0,
+     "loud": 0.9617,
+     "loud_db": 21.504,
+     "contrast": 0.0,
+     "motion": 0.8063,
+     "event_f": 0.0,
+     "event_s": 0.6,
+     "kills": 0.0
+    },
+    "anchors": [
+     {
+      "t": 254.0,
+      "kind": "hud",
+      "value": 0.6,
+      "name": "bot_drop",
+      "side": "skill"
+     },
+     {
+      "t": 279.5,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 291.1,
+      "kind": "loud",
+      "value": 1.0
+     }
+    ],
+    "weights": {
+     "funny": {
+      "laugh": 0.5333,
+      "scream": 0.2,
+      "loud": 0.1333,
+      "event": 0.1333
+     },
+     "skill": {
+      "event": 0.35,
+      "action": 0.25,
+      "loud": 0.2,
+      "motion": 0.2
+     }
+    },
+    "inactive": 0.0,
+    "window": [
+     252.0,
+     297.1
+    ],
+    "pick_span": [
+     252.0,
+     297.1
+    ],
+    "snap": {
+     "from": [
+      252.0,
+      297.1
+     ],
+     "why_in": "no_silence",
+     "why_out": [
+      "silence"
+     ]
+    }
+   },
+   "thumb_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_2b6e3be589a3\\thumb.jpg",
+   "proxy_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_2b6e3be589a3\\proxy.mp4",
+   "proxy_t0_s": 242.0
+  },
+  {
+   "id": "c_3c367b11769d",
+   "job_id": "j_4968e5f1a9ef",
+   "rank": 5,
+   "kind": "funny",
+   "anchor_s": 1028.0,
+   "in_s": 1013.0,
+   "out_s": 1033.0,
+   "user_in_s": null,
+   "user_out_s": null,
+   "s_funny": 0.2064,
+   "s_skill": 0.3638,
+   "s_pre": 0.2064,
+   "vlm_keep": null,
+   "vlm_score": null,
+   "vlm_kind": null,
+   "s_final": 0.2064,
+   "title": null,
+   "hook": null,
+   "reason": null,
+   "captions_on": 0,
+   "caption_lang": "ar",
+   "status": "kept",
+   "updated_by": "user",
+   "created_at": "2026-12-03T17:13:22.528Z",
+   "updated_at": "2026-12-03T18:47:03.243Z",
+   "signals": {
+    "signals": {
+     "laugh": 0.0,
+     "scream": 0.0,
+     "cheer": 0.0,
+     "action": 0.0,
+     "loud": 0.9482,
+     "loud_db": 20.78,
+     "contrast": 0.0,
+     "motion": 0.9595,
+     "event_f": 0.6,
+     "event_s": 0.1,
+     "kills": 0.0
+    },
+    "anchors": [
+     {
+      "t": 1018.2,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 1023.3,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 1028.0,
+      "kind": "hud",
+      "value": 0.6,
+      "name": "player_down",
+      "side": "funny"
+     },
+     {
+      "t": 1033.0,
+      "kind": "hud",
+      "value": 0.1,
+      "name": "rare_sample",
+      "side": "skill"
+     }
+    ],
+    "weights": {
+     "funny": {
+      "laugh": 0.5333,
+      "scream": 0.2,
+      "loud": 0.1333,
+      "event": 0.1333
+     },
+     "skill": {
+      "event": 0.35,
+      "action": 0.25,
+      "loud": 0.2,
+      "motion": 0.2
+     }
+    },
+    "inactive": 0.0,
+    "window": [
+     992.1,
+     1047.1
+    ],
+    "pick_span": [
+     1013.0,
+     1033.0
+    ],
+    "snap": {
+     "from": [
+      1013.0,
+      1033.0
+     ],
+     "why_in": "in_silence",
+     "why_out": [
+      "in_silence"
+     ]
+    }
+   },
+   "thumb_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_3c367b11769d\\thumb.jpg",
+   "proxy_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_3c367b11769d\\proxy.mp4",
+   "proxy_t0_s": 1003.0
+  },
+  {
+   "id": "c_938e35277570",
+   "job_id": "j_4968e5f1a9ef",
+   "rank": 6,
+   "kind": "skill",
+   "anchor_s": 1487.1,
+   "in_s": 1477.0,
+   "out_s": 1490.933333,
+   "user_in_s": null,
+   "user_out_s": null,
+   "s_funny": 0.1144,
+   "s_skill": 0.5564,
+   "s_pre": 0.5564,
+   "vlm_keep": null,
+   "vlm_score": null,
+   "vlm_kind": null,
+   "s_final": 0.5564,
+   "title": null,
+   "hook": null,
+   "reason": null,
+   "captions_on": 0,
+   "caption_lang": "ar",
+   "status": "kept",
+   "updated_by": "user",
+   "created_at": "2026-12-03T17:13:22.528Z",
+   "updated_at": "2026-12-03T18:47:03.243Z",
+   "signals": {
+    "signals": {
+     "laugh": 0.0,
+     "scream": 0.0,
+     "cheer": 0.0,
+     "action": 0.0,
+     "loud": 0.8581,
+     "loud_db": 18.5,
+     "contrast": 0.0,
+     "motion": 0.8739,
+     "event_f": 0.0,
+     "event_s": 0.6,
+     "kills": 0.0
+    },
+    "anchors": [
+     {
+      "t": 1479.0,
+      "kind": "hud",
+      "value": 0.6,
+      "name": "bot_drop",
+      "side": "skill"
+     },
+     {
+      "t": 1487.1,
+      "kind": "loud",
+      "value": 1.0
+     }
+    ],
+    "weights": {
+     "funny": {
+      "laugh": 0.5333,
+      "scream": 0.2,
+      "loud": 0.1333,
+      "event": 0.1333
+     },
+     "skill": {
+      "event": 0.35,
+      "action": 0.25,
+      "loud": 0.2,
+      "motion": 0.2
+     }
+    },
+    "inactive": 0.0,
+    "window": [
+     1477.0,
+     1490.3
+    ],
+    "pick_span": [
+     1477.0,
+     1490.3
+    ],
+    "snap": {
+     "from": [
+      1477.0,
+      1490.3
+     ],
+     "why_in": "in_silence",
+     "why_out": [
+      "silence"
+     ]
+    }
+   },
+   "thumb_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_938e35277570\\thumb.jpg",
+   "proxy_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_938e35277570\\proxy.mp4",
+   "proxy_t0_s": 1467.0
+  },
+  {
+   "id": "c_b109ef83008a",
+   "job_id": "j_4968e5f1a9ef",
+   "rank": 7,
+   "kind": "funny",
+   "anchor_s": 31.0,
+   "in_s": 16.0,
+   "out_s": 36.0,
+   "user_in_s": null,
+   "user_out_s": null,
+   "s_funny": 0.149,
+   "s_skill": 0.5465,
+   "s_pre": 0.149,
+   "vlm_keep": null,
+   "vlm_score": null,
+   "vlm_kind": null,
+   "s_final": 0.149,
+   "title": null,
+   "hook": null,
+   "reason": null,
+   "captions_on": 0,
+   "caption_lang": "ar",
+   "status": "kept",
+   "updated_by": "user",
+   "created_at": "2026-12-03T17:13:22.528Z",
+   "updated_at": "2026-12-03T18:47:03.243Z",
+   "signals": {
+    "signals": {
+     "laugh": 0.0,
+     "scream": 0.0,
+     "cheer": 0.0,
+     "action": 0.0,
+     "loud": 0.8176,
+     "loud_db": 18.052,
+     "contrast": 0.0,
+     "motion": 0.9099,
+     "event_f": 0.3,
+     "event_s": 0.6,
+     "kills": 0.0
+    },
+    "anchors": [
+     {
+      "t": 19.0,
+      "kind": "hud",
+      "value": 0.6,
+      "name": "bot_drop",
+      "side": "skill"
+     },
+     {
+      "t": 26.1,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 31.0,
+      "kind": "hud",
+      "value": 0.3,
+      "name": "teammate_down",
+      "side": "funny"
+     },
+     {
+      "t": 35.7,
+      "kind": "loud",
+      "value": 1.0
+     }
+    ],
+    "weights": {
+     "funny": {
+      "laugh": 0.5333,
+      "scream": 0.2,
+      "loud": 0.1333,
+      "event": 0.1333
+     },
+     "skill": {
+      "event": 0.35,
+      "action": 0.25,
+      "loud": 0.2,
+      "motion": 0.2
+     }
+    },
+    "inactive": 0.0,
+    "window": [
+     16.0,
+     41.7
+    ],
+    "pick_span": [
+     16.0,
+     36.0
+    ],
+    "snap": {
+     "from": [
+      16.0,
+      36.0
+     ],
+     "why_in": "in_silence",
+     "why_out": [
+      "no_silence"
+     ]
+    }
+   },
+   "thumb_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_b109ef83008a\\thumb.jpg",
+   "proxy_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_b109ef83008a\\proxy.mp4",
+   "proxy_t0_s": 6.0
+  },
+  {
+   "id": "c_4f14e720e2ee",
+   "job_id": "j_4968e5f1a9ef",
+   "rank": 8,
+   "kind": "skill",
+   "anchor_s": 1884.1,
+   "in_s": 1874.933333,
+   "out_s": 1911.8,
+   "user_in_s": null,
+   "user_out_s": null,
+   "s_funny": 0.1192,
+   "s_skill": 0.5278,
+   "s_pre": 0.5278,
+   "vlm_keep": null,
+   "vlm_score": null,
+   "vlm_kind": null,
+   "s_final": 0.5278,
+   "title": null,
+   "hook": null,
+   "reason": null,
+   "captions_on": 0,
+   "caption_lang": "ar",
+   "status": "kept",
+   "updated_by": "user",
+   "created_at": "2026-12-03T17:13:22.528Z",
+   "updated_at": "2026-12-03T18:47:03.243Z",
+   "signals": {
+    "signals": {
+     "laugh": 0.0,
+     "scream": 0.0,
+     "cheer": 0.0,
+     "action": 0.3175,
+     "loud": 0.8941,
+     "loud_db": 19.49,
+     "contrast": 0.0,
+     "motion": 0.473,
+     "event_f": 0.0,
+     "event_s": 0.5,
+     "kills": 0.0
+    },
+    "anchors": [
+     {
+      "t": 1878.0,
+      "kind": "hud",
+      "value": 0.5,
+      "name": "mission_end",
+      "side": "skill"
+     },
+     {
+      "t": 1884.1,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 1886.407,
+      "kind": "action",
+      "value": 0.7914
+     },
+     {
+      "t": 1894.8,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 1905.8,
+      "kind": "loud",
+      "value": 1.0
+     }
+    ],
+    "weights": {
+     "funny": {
+      "laugh": 0.5333,
+      "scream": 0.2,
+      "loud": 0.1333,
+      "event": 0.1333
+     },
+     "skill": {
+      "event": 0.35,
+      "action": 0.25,
+      "loud": 0.2,
+      "motion": 0.2
+     }
+    },
+    "inactive": 0.0,
+    "window": [
+     1876.6,
+     1911.8
+    ],
+    "pick_span": [
+     1876.6,
+     1911.8
+    ],
+    "snap": {
+     "from": [
+      1876.6,
+      1911.8
+     ],
+     "why_in": "silence",
+     "why_out": [
+      "in_silence"
+     ]
+    }
+   },
+   "thumb_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_4f14e720e2ee\\thumb.jpg",
+   "proxy_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_4f14e720e2ee\\proxy.mp4",
+   "proxy_t0_s": 1864.933
+  },
+  {
+   "id": "c_5c256d12926e",
+   "job_id": "j_4968e5f1a9ef",
+   "rank": 9,
+   "kind": "funny",
+   "anchor_s": 390.0,
+   "in_s": 375.0,
+   "out_s": 395.0,
+   "user_in_s": null,
+   "user_out_s": null,
+   "s_funny": 0.1448,
+   "s_skill": 0.2869,
+   "s_pre": 0.1382,
+   "vlm_keep": null,
+   "vlm_score": null,
+   "vlm_kind": null,
+   "s_final": 0.1382,
+   "title": null,
+   "hook": null,
+   "reason": null,
+   "captions_on": 0,
+   "caption_lang": "ar",
+   "status": "kept",
+   "updated_by": "user",
+   "created_at": "2026-12-03T17:13:22.528Z",
+   "updated_at": "2026-12-03T18:47:03.243Z",
+   "signals": {
+    "signals": {
+     "laugh": 0.0,
+     "scream": 0.0,
+     "cheer": 0.0,
+     "action": 0.0,
+     "loud": 0.7365,
+     "loud_db": 16.666,
+     "contrast": 0.0,
+     "motion": 0.5405,
+     "event_f": 0.3,
+     "event_s": 0.0,
+     "kills": 0.0
+    },
+    "anchors": [
+     {
+      "t": 381.9,
+      "kind": "loud",
+      "value": 0.594
+     },
+     {
+      "t": 388.9,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 390.0,
+      "kind": "hud",
+      "value": 0.3,
+      "name": "teammate_down",
+      "side": "funny"
+     }
+    ],
+    "weights": {
+     "funny": {
+      "laugh": 0.5333,
+      "scream": 0.2,
+      "loud": 0.1333,
+      "event": 0.1333
+     },
+     "skill": {
+      "event": 0.35,
+      "action": 0.25,
+      "loud": 0.2,
+      "motion": 0.2
+     }
+    },
+    "inactive": 0.0,
+    "window": [
+     375.0,
+     418.1
+    ],
+    "pick_span": [
+     375.0,
+     395.0
+    ],
+    "snap": {
+     "from": [
+      375.0,
+      395.0
+     ],
+     "why_in": "no_silence",
+     "why_out": [
+      "in_silence"
+     ]
+    }
+   },
+   "thumb_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_5c256d12926e\\thumb.jpg",
+   "proxy_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_5c256d12926e\\proxy.mp4",
+   "proxy_t0_s": 365.0
+  },
+  {
+   "id": "c_8e2c2b51df03",
+   "job_id": "j_4968e5f1a9ef",
+   "rank": 10,
+   "kind": "skill",
+   "anchor_s": 1647.7,
+   "in_s": 1641.0,
+   "out_s": 1697.5,
+   "user_in_s": null,
+   "user_out_s": null,
+   "s_funny": 0.1276,
+   "s_skill": 0.5123,
+   "s_pre": 0.5123,
+   "vlm_keep": null,
+   "vlm_score": null,
+   "vlm_kind": null,
+   "s_final": 0.5123,
+   "title": null,
+   "hook": null,
+   "reason": null,
+   "captions_on": 0,
+   "caption_lang": "ar",
+   "status": "kept",
+   "updated_by": "user",
+   "created_at": "2026-12-03T17:13:22.528Z",
+   "updated_at": "2026-12-03T18:47:03.243Z",
+   "signals": {
+    "signals": {
+     "laugh": 0.0,
+     "scream": 0.0,
+     "cheer": 0.0,
+     "action": 0.0,
+     "loud": 0.9572,
+     "loud_db": 21.062,
+     "contrast": 0.0,
+     "motion": 0.5541,
+     "event_f": 0.0,
+     "event_s": 0.6,
+     "kills": 0.0
+    },
+    "anchors": [
+     {
+      "t": 1647.7,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 1658.9,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 1666.8,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 1672.5,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 1684.4,
+      "kind": "loud",
+      "value": 1.0
+     },
+     {
+      "t": 1690.4,
+      "kind": "loud",
+      "value": 1.0
+     }
+    ],
+    "weights": {
+     "funny": {
+      "laugh": 0.5333,
+      "scream": 0.2,
+      "loud": 0.1333,
+      "event": 0.1333
+     },
+     "skill": {
+      "event": 0.35,
+      "action": 0.25,
+      "loud": 0.2,
+      "motion": 0.2
+     }
+    },
+    "inactive": 0.0,
+    "window": [
+     1641.0,
+     1696.4
+    ],
+    "pick_span": [
+     1641.0,
+     1696.4
+    ],
+    "snap": {
+     "from": [
+      1641.0,
+      1696.4
+     ],
+     "why_in": "in_silence",
+     "why_out": [
+      "silence"
+     ]
+    }
+   },
+   "thumb_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_8e2c2b51df03\\thumb.jpg",
+   "proxy_path": "C:\\Users\\Player\\AppData\\Local\\ClipForge\\cache\\d9c4f024caf8f609682d22014bc8d68b8cd88d0173b2d0dce70bba7d97a0b67d\\previews\\c_8e2c2b51df03\\proxy.mp4",
+   "proxy_t0_s": 1631.0
+  }
+ ],
+ "error_examples": [
+  {
+   "code": "NOT_IMPLEMENTED",
+   "key": "err.not_implemented",
+   "params": {
+    "cmd": "models.status",
+    "phase": "P2-6"
+   }
+  },
+  {
+   "code": "NOT_FOUND",
+   "key": "err.not_found",
+   "params": {
+    "what": "job",
+    "id": "j_nope"
+   }
+  },
+  {
+   "code": "VOD_STILL_RECORDING",
+   "key": "err.vod_still_recording",
+   "params": {}
+  }
+ ]
+}

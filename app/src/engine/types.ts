@@ -1,0 +1,525 @@
+/**
+ * Protocol shapes (docs/02 §7 + §7.1), checked against the real VOD #1 replies in
+ * fixtures/vod1_samples.json. One JSON object per line, `"v": 1` on every message.
+ */
+
+export const PROTOCOL_VERSION = 1;
+
+// ---------------------------------------------------------------------------
+// Wire envelopes
+// ---------------------------------------------------------------------------
+
+export interface WireCommand {
+  v: number;
+  id: string;
+  cmd: string;
+  args: Record<string, unknown>;
+}
+
+export interface WireError {
+  code: string;
+  key: string;
+  params: Record<string, unknown>;
+}
+
+export interface WireReplyOk {
+  v: number;
+  id: string | null;
+  ok: true;
+  data: unknown;
+}
+
+export interface WireReplyErr {
+  v: number;
+  id: string | null;
+  ok: false;
+  error: WireError;
+}
+
+export interface WireEvent {
+  v: number;
+  event: string;
+  data: unknown;
+}
+
+export type WireMessage = WireReplyOk | WireReplyErr | WireEvent;
+
+// ---------------------------------------------------------------------------
+// Shared enums
+// ---------------------------------------------------------------------------
+
+export type Mode = "skill" | "funny" | "both";
+export type Format = "16x9" | "9x16";
+export type CaptionLang = "auto" | "en" | "ar";
+export type Layout916 = "A" | "C";
+export type UiLang = "en" | "ar";
+
+/** Stage order of a job started from the app (docs/02 §7.1: it stops after PREVIEW). */
+export const APP_STAGES = ["ingest", "hear", "see", "pick", "words", "snap", "preview"] as const;
+export type AppStage = (typeof APP_STAGES)[number];
+/** Every stage the engine knows (render only runs for command-line jobs). */
+export type StageName = AppStage | "render" | "director";
+
+export type JobStatus = "queued" | "running" | "paused" | "done" | "failed" | "cancelled" | "interrupted";
+export type StageRunStatus = "running" | "done" | "failed" | "skipped" | "cancelled";
+export type VodStatus = "new" | "processing" | "ready" | "interrupted" | "failed" | "missing";
+export type ClipStatus = "candidate" | "kept" | "deleted" | "exported";
+export type ClipKind = "skill" | "funny" | "mark";
+export type ModelState = "missing" | "partial" | "downloading" | "ready" | "broken";
+export type ModelKind = "model" | "gpu_lib";
+export type CaptionsOutcome = "burned" | "srt" | "none";
+
+// ---------------------------------------------------------------------------
+// Command replies
+// ---------------------------------------------------------------------------
+
+/** `hello {app_version}` */
+export interface HelloReply {
+  engine_version: string;
+  protocol: number;
+  pid: number;
+}
+
+export interface Gpu {
+  name: string;
+  vendor: string;
+  vram_mb: number;
+  driver: string;
+}
+
+/** `system.hardware` */
+export interface HardwareReply {
+  gpus: Gpu[];
+  tier: string;
+  cuda_ok: boolean;
+  vulkan_ok: boolean | null;
+  /** The H.264 encoder RENDER will use, or [] (none found). */
+  encoders: string[];
+  disk_free_mb: number;
+  /** Oldest NVIDIA driver the CUDA pack works with (Windows, e.g. "527.41"); cuda_ok is false below it. */
+  driver_min?: string | null;
+}
+
+export interface ModelRow {
+  name: string;
+  kind: ModelKind;
+  size_bytes: number;
+  done_bytes: number;
+  state: ModelState;
+  needed: boolean;
+}
+
+/** `models.status` */
+export interface ModelsStatusReply {
+  models: ModelRow[];
+  ready: boolean;
+}
+
+/** `models.download {name}` */
+export interface ModelsDownloadReply {
+  name: string;
+  state: "downloading";
+}
+
+/** `models.cancel {name}` → "cancelling" while downloading; models.failed {code: "CANCELLED"} follows. */
+export interface ModelsCancelReply {
+  name: string;
+  state: ModelState | "cancelling";
+}
+
+export interface Track {
+  index: number;
+  role: string; // "mix" | "game" | "mic" | "silent" | "duplicate" | …
+  lufs: number | null;
+  speech_share?: number | null;
+  duplicate_of?: number | null;
+}
+
+/** `vod.add` reply → probe */
+export interface VodProbe {
+  duration_s: number;
+  fps: [number, number] | null;
+  is_16x9: boolean;
+  hdr: boolean;
+  chapters: { start_s: number; end_s: number; title?: string | null }[];
+  width: number;
+  height: number;
+  vcodec: string | null;
+  is_vfr: boolean;
+  keyframe_gap_s: number | null;
+  size_bytes: number;
+}
+
+export interface GameMatch {
+  id: string | null;
+  source: string | null; // "filename" | "folder" | "vlm" | "manual"
+  confidence: number | null;
+}
+
+/** `vod.add {path}` */
+export interface VodAddReply {
+  vod_id: string;
+  probe: VodProbe;
+  game: GameMatch;
+  tracks: Track[];
+  mic_track: number | null;
+  warnings: string[];
+  existing: boolean;
+}
+
+/** A row of `vod.list` (fixture `vods[]`). */
+export interface VodRow {
+  id: string;
+  fingerprint: string;
+  path: string;
+  size_bytes: number;
+  mtime_utc: string | null;
+  duration_s: number;
+  width: number | null;
+  height: number | null;
+  fps_num: number | null;
+  fps_den: number | null;
+  is_vfr: number;
+  vcodec: string | null;
+  keyframe_gap_s: number | null;
+  mic_track: number | null;
+  start_utc: string | null;
+  start_source: string | null;
+  game_id: string | null;
+  game_source: string | null;
+  game_confidence: number | null;
+  status: VodStatus;
+  created_at: string;
+  updated_at: string;
+  tracks: (Track & { codec?: string; channels?: number; rate?: number })[];
+}
+
+export interface VodListReply {
+  vods: VodRow[];
+}
+
+/** `vod.remove {vod_id, delete_cache?}` */
+export interface VodRemoveReply {
+  vod_id: string;
+  removed: true;
+}
+
+/** `job.start` / `job.resume` */
+export interface JobStartReply {
+  job_id: string;
+  queue_position: number;
+}
+
+/** `job.cancel` */
+export interface JobCancelReply {
+  job_id: string;
+  status: "cancelled" | "cancelling";
+}
+
+export interface StageRun {
+  stage: StageName | string;
+  status: StageRunStatus;
+  duration_s: number | null;
+}
+
+/** `job.status {job_id}` (fixture `job`) */
+export interface JobStatusReply {
+  id: string;
+  vod_id: string;
+  mode: Mode | "marked_only";
+  caption_lang: CaptionLang;
+  profile_id: string;
+  profile_version: number;
+  tier: string;
+  engine_version: string;
+  status: JobStatus;
+  stage: StageName | string | null;
+  error_code: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  options_json: string;
+  formats: Format[];
+  stages: StageRun[];
+  queue_position: number;
+}
+
+/** A row of `job.list {limit?}` (added for v0.1; shape from the lead). */
+export interface JobListRow {
+  job_id: string;
+  vod_id: string;
+  vod_name: string;
+  vod_path: string;
+  status: JobStatus;
+  stage: string | null;
+  mode: Mode | "marked_only";
+  formats: Format[];
+  created_at: string;
+  finished_at: string | null;
+  error_code: string | null;
+  clips: number;
+  kept: number;
+  deleted: number;
+}
+
+export interface JobListReply {
+  jobs: JobListRow[];
+}
+
+export interface Anchor {
+  t: number;
+  kind: string; // "loud" | "laugh" | "scream" | "cheer" | "action" | "hud" | …
+  value: number;
+  name?: string;
+  side?: "skill" | "funny";
+}
+
+export interface ClipSignals {
+  signals: Record<string, number>;
+  anchors: Anchor[];
+  weights: { funny?: Record<string, number>; skill?: Record<string, number> };
+  inactive?: number;
+  window?: [number, number];
+  pick_span?: [number, number];
+  snap?: { from?: [number, number]; why_in?: string; why_out?: string[] };
+}
+
+/** A row of `clips.list {job_id}` (fixture `clips[]`). */
+export interface ClipRow {
+  id: string;
+  job_id: string;
+  rank: number | null;
+  kind: ClipKind;
+  anchor_s: number;
+  in_s: number;
+  out_s: number;
+  user_in_s: number | null;
+  user_out_s: number | null;
+  s_funny: number | null;
+  s_skill: number | null;
+  s_pre: number;
+  vlm_keep: number | null;
+  vlm_score: number | null;
+  vlm_kind: string | null;
+  s_final: number;
+  title: string | null;
+  hook: string | null;
+  reason: string | null;
+  captions_on: number;
+  caption_lang: string | null;
+  status: ClipStatus;
+  updated_by: "engine" | "user";
+  created_at: string;
+  updated_at: string;
+  signals: ClipSignals;
+  thumb_path: string | null;
+  proxy_path: string | null;
+  proxy_t0_s: number | null;
+}
+
+export interface ClipsListReply {
+  clips: ClipRow[];
+}
+
+/** `clip.preview {clip_id}` */
+export interface ClipPreviewReply {
+  clip_id: string;
+  proxy_path: string;
+  proxy_t0_s: number;
+  proxy_duration_s: number;
+  thumb_path: string | null;
+  wave_path: string | null;
+}
+
+/** `labels.set {clip_id, verdict}` */
+export interface LabelsSetReply {
+  clip_id: string;
+  verdict: "KEEP" | "DELETE" | "NONE";
+}
+
+/** `export.start {clip_ids, formats, layout, out_dir}` */
+export interface ExportStartReply {
+  batch_id: string;
+  queue_position: number;
+}
+
+/** `export.cancel {batch_id}` */
+export interface ExportCancelReply {
+  batch_id: string;
+  status: "cancelled" | "cancelling";
+}
+
+/** `settings.get {key}`: unset keys the app uses come back with their default and is_default: true. */
+export interface SettingsGetReply<T = unknown> {
+  key: string;
+  value: T | null;
+  is_default: boolean;
+}
+
+/** `settings.set {key, value}` */
+export interface SettingsSetReply<T = unknown> {
+  key: string;
+  value: T;
+}
+
+/** `logs.export` */
+export interface LogsExportReply {
+  zip_path: string;
+}
+
+/** Command name → [args, reply]. */
+export interface CommandMap {
+  hello: [{ app_version: string }, HelloReply];
+  shutdown: [Record<string, never>, { stopping: boolean }];
+  "system.hardware": [Record<string, never>, HardwareReply];
+  "models.status": [Record<string, never>, ModelsStatusReply];
+  "models.download": [{ name: string }, ModelsDownloadReply];
+  "models.cancel": [{ name: string }, ModelsCancelReply];
+  "vod.add": [{ path: string }, VodAddReply];
+  "vod.list": [Record<string, never>, VodListReply];
+  "vod.remove": [{ vod_id: string; delete_cache?: boolean }, VodRemoveReply];
+  "job.start": [{ vod_id: string; mode: Mode; formats: Format[]; caption_lang: CaptionLang }, JobStartReply];
+  "job.cancel": [{ job_id: string }, JobCancelReply];
+  "job.resume": [{ job_id: string }, JobStartReply];
+  "job.status": [{ job_id: string }, JobStatusReply];
+  "job.list": [{ limit?: number }, JobListReply];
+  "clips.list": [{ job_id: string }, ClipsListReply];
+  "clip.preview": [{ clip_id: string }, ClipPreviewReply];
+  "labels.set": [{ clip_id: string; verdict: "KEEP" | "DELETE" | "NONE" }, LabelsSetReply];
+  "export.start": [{ clip_ids: string[]; formats: Format[]; layout: Layout916; out_dir: string }, ExportStartReply];
+  "export.cancel": [{ batch_id: string }, ExportCancelReply];
+  "settings.get": [{ key: string }, SettingsGetReply];
+  "settings.set": [{ key: string; value: unknown }, SettingsSetReply];
+  "logs.export": [Record<string, never>, LogsExportReply];
+}
+
+export type CommandName = keyof CommandMap;
+export type ArgsOf<C extends CommandName> = CommandMap[C][0];
+export type ReplyOf<C extends CommandName> = CommandMap[C][1];
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+export interface JobProgressEvent {
+  job_id: string;
+  stage: StageName | string;
+  stage_pct: number;
+  overall_pct: number;
+  eta_s: number | null;
+}
+
+export interface JobStageDoneEvent {
+  job_id: string;
+  stage: StageName | string;
+  duration_s: number;
+}
+
+export interface JobCandidatesEvent {
+  job_id?: string;
+  count: number;
+}
+
+/** Repeats every 5 s while a stage waits for video memory; the next job.progress ends the pause. */
+export interface JobPausedEvent {
+  job_id: string;
+  stage?: string | null;
+  key: string;
+  params: { need_gb?: number; free_gb?: number } & Record<string, unknown>;
+}
+
+export interface JobDoneEvent {
+  job_id: string;
+  clips: number;
+}
+
+export interface JobFailedEvent extends WireError {
+  job_id: string;
+  stage: StageName | string | null;
+}
+
+export interface ModelsProgressEvent {
+  name: string;
+  done_bytes: number;
+  total_bytes: number;
+  pct: number;
+}
+
+export interface ModelsDoneEvent {
+  name: string;
+}
+
+export interface ModelsFailedEvent extends WireError {
+  name: string;
+}
+
+export interface ExportProgressEvent {
+  batch_id: string;
+  clip_id: string;
+  format: Format;
+  files_done: number;
+  files_total: number;
+  overall_pct: number;
+}
+
+export interface ExportFileEvent {
+  batch_id: string;
+  clip_id: string;
+  format: Format;
+  path: string | null;
+  lufs: number | null;
+  true_peak_db: number | null;
+  qc_pass: boolean;
+  captions: CaptionsOutcome;
+  /** A file that failed: path is null and error says why. The batch goes on. */
+  error?: WireError | null;
+}
+
+export interface ExportDoneEvent {
+  batch_id: string;
+  out_dir: string;
+  files_ok: number;
+  files_failed: number;
+}
+
+export interface ExportFailedEvent extends WireError {
+  batch_id: string;
+}
+
+/** Every 5 s, idle too: the "engine alive" signal. stage is "export" during an export batch. */
+export interface HeartbeatEvent {
+  job_id?: string | null;
+  batch_id?: string | null;
+  stage?: string | null;
+  downloads?: unknown[];
+}
+
+export interface EventMap {
+  "job.progress": JobProgressEvent;
+  "job.stage_done": JobStageDoneEvent;
+  "job.candidates": JobCandidatesEvent;
+  "job.paused": JobPausedEvent;
+  "job.done": JobDoneEvent;
+  "job.failed": JobFailedEvent;
+  "models.progress": ModelsProgressEvent;
+  "models.done": ModelsDoneEvent;
+  "models.failed": ModelsFailedEvent;
+  "export.progress": ExportProgressEvent;
+  "export.file": ExportFileEvent;
+  "export.done": ExportDoneEvent;
+  "export.failed": ExportFailedEvent;
+  "engine.heartbeat": HeartbeatEvent;
+}
+
+export type EventName = keyof EventMap;
+
+/** Settings keys the app uses (docs/02 §7.1). */
+export const SETTINGS_KEYS = {
+  lang: "ui.lang",
+  outDir: "export.out_dir",
+  mode: "job.mode",
+  formats: "job.formats",
+  captionLang: "job.caption_lang",
+  layout: "job.layout",
+  setupDone: "setup.done",
+} as const;

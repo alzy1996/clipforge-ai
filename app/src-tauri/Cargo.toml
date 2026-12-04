@@ -1,0 +1,25 @@
+[package]
+name = "clipforge"
+version = "0.1.0"
+description = "ClipForge desktop shell: the window, the engine process and the file pickers"
+edition = "2021"
+rust-version = "1.97"
+publish = false
+
+# Exact pins (=x.y.z), all released 14+ days before they were pinned; Cargo.lock pins the rest.
+# npm side must match major.minor: @tauri-apps/api 2.12.x, plugin-dialog 2.8.x, plugin-opener 2.7.x.
+[build-dependencies]
+tauri-build = { version = "=2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.7", features = ["protocol-asset"] }
+tauri-plugin-dialog = "=2.8.4"
+tauri-plugin-opener = "=2.7.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[profile.release]
+strip = true

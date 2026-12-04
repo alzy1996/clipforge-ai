@@ -130,6 +130,8 @@ Tauri v2 + React · 100 % local after setup · sequential GPU stages (no VRAM cr
 | P4 | Desktop app: drop VOD → progress → review timeline → trim → export · hardware check · model download · MARK IT hotkey | Screenshots + screen recording | Every screen: loading / error / empty states |
 | P5 | Ship: licensing + Worker · Nuitka build · NSIS + MSIX · clean-PC tests (NVIDIA 8 GB, AMD, CPU-only) · brand name · store page | Installer + test report | Installs + runs offline on 3 PCs |
 
+**Order changed (Sam, 2026-12-04):** P2 APPROVED (10 / 10 KEEP). **"App first"** comes next: a basic Windows app with an installer (parts of P4 + P5) on the P2 brain. Then P3 vision, then the rest of P4 + P5. Plan: `docs/04_App_First_Plan.md`.
+
 **Testing on your PC (P2 onward):** VODs are too big to upload here.
 
 - **Best:** connect your Windows PC to the session (Claude desktop app → Settings → Claude Code → Remote Control) → I run the engine on your VODs + GPU directly.

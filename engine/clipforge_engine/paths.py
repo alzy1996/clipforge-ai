@@ -1,7 +1,9 @@
 """Where the engine keeps its data (docs/02 §8 'Folders').
 
-Windows: %LOCALAPPDATA%\\ClipForge. Linux (dev / CI): $XDG_DATA_HOME/ClipForge.
-`CLIPFORGE_HOME` or `--data-dir` override both (tests use a temp folder).
+Windows: %LOCALAPPDATA%\\com.tendigital.clipforge = the app's own data folder (Tauri app-local-data,
+passed as --data-dir; the uninstaller's "delete app data" box removes exactly this folder). The
+program itself installs to %LOCALAPPDATA%\\ClipForge, so data never sits inside the program folder.
+Linux (dev / CI): $XDG_DATA_HOME/ClipForge. `CLIPFORGE_HOME` or `--data-dir` override both.
 """
 
 from __future__ import annotations
@@ -12,10 +14,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ENGINE_DIR = Path(__file__).resolve().parent
-#: Game profiles ship next to the package (engine/profiles/); Nuitka includes them as data.
+#: Game profiles ship next to the package (engine/profiles/). The Windows bundle keeps them in its own
+#: folder and the app passes CLIPFORGE_PROFILES / CLIPFORGE_FONTS (tools/win/build_bundle.py → launch.json).
 DEFAULT_PROFILES_DIR = ENGINE_DIR.parent / "profiles"
 #: Fonts for burned-in captions (fetched by tools/fetch_fonts.py, git-ignored).
 DEFAULT_FONTS_DIR = ENGINE_DIR.parent / "assets" / "fonts"
+
+
+#: Must equal "identifier" in app/src-tauri/tauri.conf.json (tests/unit/test_paths.py checks it).
+APP_ID = "com.tendigital.clipforge"
 
 
 def default_root() -> Path:
@@ -24,7 +31,7 @@ def default_root() -> Path:
         return Path(env)
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "ClipForge"
+        return Path(base) / APP_ID
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     return Path(base) / "ClipForge"
 

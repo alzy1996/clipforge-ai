@@ -51,7 +51,7 @@ def test_handshake_commands_and_errors(tmp_path):
         r = by_id(talk(p, [
             '{"v":1,"id":"c3","cmd":"settings.get","args":{"key":"ui.lang"}}',
             '{"v":1,"id":"c4","cmd":"no.such.cmd"}',
-            '{"v":1,"id":"c5","cmd":"export.start","args":{}}',
+            '{"v":1,"id":"c5","cmd":"clip.update","args":{}}',
             '{"v":2,"id":"c6","cmd":"hello"}',
             'this is not json',
             '{"v":1,"id":"c7","cmd":"vod.add","args":{"path":"relative.mp4"}}',
@@ -59,7 +59,7 @@ def test_handshake_commands_and_errors(tmp_path):
         assert r["c3"]["data"]["value"] == "ar"
         assert r["c4"]["error"]["code"] == "UNKNOWN_COMMAND"
         assert r["c5"]["error"] == {"code": "NOT_IMPLEMENTED", "key": "err.not_implemented",
-                                    "params": {"cmd": "export.start", "phase": "P4"}}
+                                    "params": {"cmd": "clip.update", "phase": "P4"}}
         assert r["c6"]["error"]["code"] == "PROTOCOL_MISMATCH"
         assert r[None]["error"]["code"] == "BAD_JSON"
         assert r["c7"]["error"]["code"] == "BAD_ARGS"

@@ -13,7 +13,7 @@ import sys
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="clipforge-engine")
-    ap.add_argument("--data-dir", help="data folder (default %%LOCALAPPDATA%%\\ClipForge)")
+    ap.add_argument("--data-dir", help="data folder (default %%LOCALAPPDATA%%\\com.tendigital.clipforge)")
     ap.add_argument("--profiles-dir", help="game profiles folder (default: shipped profiles)")
     ap.add_argument("--log-level", default="INFO")
     opts = ap.parse_args(argv)

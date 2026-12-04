@@ -54,18 +54,19 @@
                                             │ stdin / stdout · JSON lines · UTF-8
                                             │ engine runs inside a Windows Job Object
                                             ▼
-┌────────────────────── clipforge-engine.exe (Python 3.12 · Nuitka standalone) ──────┐
+┌──────── engine: portable CPython 3.12 · python -m clipforge_engine (Nuitka: P5) ───┐
 │  protocol loop · work queue (1 heavy task at a time) · SQLite (ONLY writer)        │
 │  INGEST → HEAR → SEE → PICK → WORDS → DIRECTOR → SNAP → PREVIEW ┊ REVIEW ┊ RENDER  │
 └──────┬──────────────────────────┬─────────────────────────────┬────────────────────┘
        │                          │                             │
  clipforge-ffmpeg.exe       whisper worker                clipforge-llm.exe
- clipforge-ffprobe.exe      (same engine exe,             (llama-server, Vulkan build)
+ clipforge-ffprobe.exe      (same engine Python,          (llama-server, Vulkan build)
  decode · frames · encode   --worker whisper;             127.0.0.1 · random port
  NVENC → AMF → QSV → MF     exits → VRAM freed)           + random API key · per job
                                                           · killed in finally
 
- %LOCALAPPDATA%\ClipForge\   clipforge.db · models\ · cache\<vod> · marks\ · logs\
+ %LOCALAPPDATA%\com.tendigital.clipforge\   data: clipforge.db · models\ · cache\<vod> · marks\ · logs\
+ %LOCALAPPDATA%\ClipForge\                  program: ClipForge.exe · engine\ (per-user install)
 ```
 
 How the PRD's 6 agents map to these stages (nothing is lost):
@@ -85,17 +86,17 @@ How the PRD's 6 agents map to these stages (nothing is lost):
 
 | Rule | How |
 |---|---|
-| App ↔ engine without HTTP | The Rust core starts the engine itself (`std::process::Command`, pipes) from the Nuitka standalone folder shipped as app resources — no Tauri shell plugin. JSON lines both ways (review fix B1). No other program can drive the engine. |
+| App ↔ engine without HTTP | The Rust core starts the engine itself (`std::process::Command`, pipes) from the engine bundle shipped as app resources (`<install>\engine\`, started the way its `launch.json` says: portable CPython 3.12 with `-I -u -X utf8 -m clipforge_engine --data-dir <data>`) — no Tauri shell plugin. JSON lines both ways (review fix B1). No other program can drive the engine. |
 | Engine can't outlive the app | Rust core creates a **Job Object** (`KILL_ON_JOB_CLOSE`), starts the engine with `CREATE_NO_WINDOW`, assigns it to the job **before** the `hello` handshake. The engine starts no child process before `hello` → no race. Every child the engine starts (ffmpeg, whisper worker, llama-server) inherits the job. App closes or crashes → all die. |
 | Second safety layer | stdin EOF (parent gone) → engine stops children and exits within 2 s. |
 | The app itself is NOT in the job | So a video player the user opens from ClipForge is not killed when ClipForge closes. |
 | stdout = protocol only | At start the engine keeps a private copy of fd 1 for the protocol and points fd 1 at stderr. Any stray `print` from a library goes to the log, never into the protocol. |
 | Logs | Engine → `logs\engine-YYYYMMDD.log` (7 days). Rust core captures engine stderr (Python tracebacks) into `logs\app-YYYYMMDD.log`. |
-| Hung engine | While busy the engine sends `engine.heartbeat` every 5 s. No heartbeat for 60 s → Rust core calls `TerminateJobObject` (the engine and all its children die together), creates a NEW Job Object, starts the engine again, and the job resumes (§13). |
+| Hung engine | The engine sends `engine.heartbeat` every 5 s, idle too (§7.1). No line from the engine for 60 s → Rust core calls `TerminateJobObject` (the engine and all its children die together), creates a NEW Job Object, starts the engine again, and the job resumes (§13). 3 restarts within 60 s → the core stops trying and the app shows a Restart button. Exit code 0 (asked to stop) or 2 (start-up error, `engine.fatal`) is never restarted automatically. |
 | llama-server | Started only in DIRECTOR. `-m <model.gguf> --mmproj <mmproj.gguf> -ngl 99 --device <dGPU> --host 127.0.0.1 --port <free port> --api-key <random 32 bytes> -c 4096 --parallel 1`. `--device` names the discrete GPU from `--list-devices`, so an integrated GPU is never used (flag names checked against the pinned build in P3). Poll `/health` (timeout 120 s). `finally`: terminate → wait 5 s → kill. |
-| Whisper | `clipforge-engine.exe --worker whisper <task.json>` child process. Loads the model once, does all windows, writes JSON, exits → CUDA memory returned. |
+| Whisper | P3: `<engine python> -m clipforge_engine --worker whisper <task.json>` child process (v0.1 runs WORDS in-process). Loads the model once, does all windows, writes JSON, exits → CUDA memory returned. |
 | ffmpeg / ffprobe | One subprocess per operation, args as a list (never a shell string), `-nostdin -hide_banner`, progress read from ffmpeg's own pipe. Unique exe names (review fix B3). |
-| Work queue | **Heavy lane:** jobs + exports, one at a time (GPU). **Light lane:** proxy/thumbnail regeneration and words for a trim extension; runs between heavy steps. The UI shows the queue position. |
+| Work queue | **Heavy lane:** jobs + exports, one at a time (GPU). **Light lane:** proxy/thumbnail regeneration and words for a trim extension; runs between heavy steps. The UI shows the queue position: `queue_position` (from `job.start`, `job.resume`, `job.status`, `export.start`) is 0 when the item runs now and n when it is n-th in line; the UI shows "queued" only for n > 0. |
 | Cancel | Flag + terminate the current child process → stage marked `cancelled`, partial files deleted. |
 | Resume | Each stage writes its artifact to `tmp\` then renames it into place (atomic) and records a `stage_runs` row. On restart, finished stages with a valid artifact are skipped. |
 | User files | VODs are **read-only**. The engine never writes, moves or renames them. |
@@ -445,34 +446,72 @@ The four lines are, in order: a command from the app, a success reply, an error 
 | cmd | args → data |
 |---|---|
 | `hello` | `{app_version}` → `{engine_version, protocol, pid}` |
-| `system.hardware` | → `{gpus[{name,vendor,vram_mb,driver}], tier, vulkan_ok, cuda_ok, encoders[], disk_free_mb}` |
-| `models.status` · `models.download` · `models.cancel` | → model list · progress via events |
+| `system.hardware` | → `{gpus[{name,vendor,vram_mb,driver}], tier, vulkan_ok, cuda_ok, driver_min, encoders[], disk_free_mb}` (`cuda_ok` includes the driver check; `driver_min` is the CUDA 12 minimum for this OS: 527.41 on Windows) |
+| `models.status` · `models.download` · `models.cancel` | → model list · progress via events (exact shapes: §7.1) |
 | `vod.add` | `{path}` → `{vod_id, probe, game{id,source,confidence}, tracks[{index,role,lufs}], warnings[keys]}` |
 | `vod.list` · `vod.remove` | `{vod_id, delete_cache}` |
-| `job.start` | `{vod_id, mode, formats, game_id?, mic_track?, caption_lang}` → `{job_id}` |
+| `job.start` | `{vod_id, mode, formats, game_id?, mic_track?, caption_lang}` → `{job_id, queue_position}` |
 | `job.cancel` · `job.resume` · `job.status` | `{job_id}` |
 | `clips.list` | `{job_id, filter?}` → `[clip]` |
 | `clip.update` | `{clip_id, user_in_s?, user_out_s?, keep?, title?, captions_on?, words[{i, text?, hidden?}]?}` → `{clip}` |
-| `clip.preview` | `{clip_id}` → `{proxy_path}` (re-made in the light lane if a trim left the ±10 s range) |
+| `clip.preview` | `{clip_id}` → `{proxy_path}` (re-made in the light lane if a trim left the ±10 s range; v0.1 shape: §7.1) |
 | `layout.set` | `{vod_id, crop_x?, facecam?}` |
-| `export.start` · `export.cancel` | `{clip_ids, formats, layout, caption_style, out_dir}` → `{batch_id}` |
+| `export.start` · `export.cancel` | `{clip_ids, formats, layout, caption_style, out_dir}` → `{batch_id}` (v0.1 has no `caption_style`: §7.1) |
 | `settings.get` · `settings.set` | `{key, value}` |
 | `marks.import` | → `{imported, matched}` |
-| `labels.set` | `{clip_id, verdict: "KEEP"/"DELETE"}` (scoreboard + tuning) |
+| `labels.set` | `{clip_id, verdict: "KEEP"/"DELETE"/"NONE"}` (scoreboard + tuning). `NONE` = un-keep (Enter toggles keep, docs/03 §9): the clip is a candidate again and no label is left, so an un-ticked clip never counts as a DELETE |
 | `logs.export` | → `{zip_path}` (user decides where to send it) |
 | `shutdown` | → engine stops children, closes DB, exits |
 
 **Events:**
-- `job.progress`, `job.stage_done {stage, duration_s}`, `job.candidates {count}`, `job.paused {key, params{need_gb, free_gb}}`, `job.done`, `job.failed`
-- `export.progress`, `export.done {path, lufs, true_peak_db}`, `export.failed`
-- `models.progress`
-- `engine.heartbeat`
+- `job.progress`, `job.stage_done {stage, duration_s}`, `job.candidates {count}`, `job.paused` (shape: §7.1), `job.done`, `job.failed`
+- `export.progress`, `export.file`, `export.done`, `export.failed` (shapes: §7.1)
+- `models.progress`, `models.done`, `models.failed` (§7.1)
+- `engine.heartbeat` (every 5 s, idle too; shape: §7.1)
 
 **Rules:**
 - The engine **never sends UI text**, only `key` + `params`. EN/AR text lives in `app/src/content/strings.json`.
 - Times are VOD seconds (float). The UI formats them.
 - Paths are absolute UTF-8 strings.
 - Protocol mismatch → "Please reinstall" screen.
+
+### 7.1 Added for "App first" v0.1 (2026-12-04, `docs/04`)
+
+The app uses these exact shapes. Real samples from VOD #1 are in `app/src/engine/fixtures/vod1_samples.json`; paths there are rewritten Windows-style examples.
+
+**Jobs started over the protocol stop after PREVIEW.** The clips then wait for Review, and RENDER runs only through `export.start`. The command line (`clipforge run`) still renders at the end. For these jobs PREVIEW also makes a 540p proxy per clip (see below).
+
+| cmd | args → data |
+|---|---|
+| `models.status` | → `{models[{name, kind: "model"\|"gpu_lib", size_bytes, done_bytes, state: "missing"\|"partial"\|"downloading"\|"ready"\|"broken", needed}], ready}`. `whisper` is needed on every PC. `cuda` is needed only on Windows with an NVIDIA GPU: NVIDIA cuBLAS only, 2 DLLs (`cublas64_12.dll` + `cublasLt64_12.dll`) unpacked from one 553 MB download. No cuDNN: the CTranslate2 4.9.0 Windows build loads only `nvcuda.dll` + `cublas64_12.dll` (measured 2026-12-04). Without the pack, Windows runs Whisper on the CPU. `ready` = every needed one is ready. |
+| `models.download` | `{name}` → `{name, state: "downloading"}`. Events: `models.progress {name, done_bytes, total_bytes, pct}`, then `models.done {name}` or `models.failed {name, code, key, params}`. Resumes a partial download. |
+| `models.cancel` | `{name}` → `{name, state: "cancelling"}` while it downloads, else its current state. The partial file is kept for resume; the download then ends with `models.failed {code: "CANCELLED"}`. |
+| `vod.remove` | `{vod_id, delete_cache?: false}` → `{vod_id, removed: true}`. Refused with `BUSY` while a job of that VOD is queued or running. |
+| `clips.list` | each clip row also carries `thumb_path`, `proxy_path` (absolute, or `null` if not made) and `proxy_t0_s` (the VOD time where the proxy starts) |
+| `clip.preview` | `{clip_id}` → `{clip_id, proxy_path, proxy_t0_s, proxy_duration_s, thumb_path, wave_path}`. Re-makes the proxy if it is missing. Proxy: H.264 + AAC MP4, 540 px high, `[in − 10 s, out + 10 s]`. |
+| `export.start` | `{clip_ids, formats, layout: "A"\|"C", out_dir}` → `{batch_id, queue_position}`. Same encode + QC as RENDER (§12). Files are never overwritten (`_v2`, `_v3`). |
+| `export.cancel` | `{batch_id}` → `{batch_id, status: "cancelled"\|"cancelling"}`. A batch still in the queue is `cancelled` at once and also sends `export.failed {code: "CANCELLED"}`; a running one stops after the current file is cleaned up (no `.part` file left). |
+| `job.list` | `{limit?: 20}` → `{jobs[{job_id, vod_id, vod_name, vod_path, status, stage, mode, formats, created_at, finished_at, error_code, clips, kept, deleted}]}`, newest first (Home) |
+| `settings.get` | `{key}` → `{key, value, is_default}`. An unset key the app uses returns its default with `is_default: true` (e.g. `export.out_dir` = `<Videos>\ClipForge`). |
+| `logs.export` | → `{zip_path}` (a zip of the log folder in `<data>\exports\`; the user decides where to send it) |
+
+**Export events:**
+- `export.progress {batch_id, clip_id, format, files_done, files_total, overall_pct}`: as each file starts (a clip's first file starts with its loudness passes, so its row shows a progress bar from the first second, not "queued")
+- `export.file {batch_id, clip_id, format, path, lufs, true_peak_db, qc_pass, captions: "burned"\|"srt"\|"none"}`, one per file. A file that failed has `path: null` and `error {code, key, params}`; the batch goes on with the next file.
+- `export.done {batch_id, out_dir, files_ok, files_failed}`, once per batch
+- `export.failed {batch_id, code, key, params}`, when the batch stops
+
+**Job + engine events:**
+- `job.paused {job_id, stage, key: "err.gpu_busy", params{need_gb, free_gb}}`: before Whisper loads on an NVIDIA GPU, the engine checks free video memory (needs 2.5 GB + 0.5 GB headroom, to be confirmed on Sam's PC). Too little → this event every 5 s while it waits (a game is probably open). The next `job.progress` means it goes on; the app clears the message then.
+- `engine.heartbeat {job_id?, batch_id?, stage?, downloads[]}`: every 5 s, idle too. Shows what the heavy lane is doing and which models are downloading.
+- Before a job or an export starts, the engine checks free disk space (estimate + 1 GB reserve) → `DISK_LOW {need_gb, free_gb, path}`.
+
+**Settings keys the app uses:** `ui.lang` (`"en"` / `"ar"`) · `export.out_dir` · `job.mode` · `job.formats` · `job.caption_lang` · `job.layout` · `setup.done`.
+
+**Media in the UI:**
+- The app shows thumbnails and proxies through `bridge.mediaUrl(path)`.
+- Real app: Tauri's asset protocol, limited to the data folder and the export folder.
+- Dev only: the local bridge on the cloud computer serves them.
 
 **Error codes → message keys** (examples; full list built with the engine):
 
@@ -490,7 +529,7 @@ The four lines are, in order: a command from the app, a success reply, an error 
 
 ## 8. Data model — SQLite + folders
 
-`%LOCALAPPDATA%\ClipForge\clipforge.db` · WAL · foreign keys ON · **engine = only writer**.
+`<data>\clipforge.db` (data folder: **Folders** below) · WAL · foreign keys ON · **engine = only writer**.
 - Migrations are numbered SQL files, run at start inside a transaction. The DB is backed up first with `VACUUM INTO 'clipforge-backup-v<N>.db'` — a consistent copy in WAL mode (a plain file copy can miss the `-wal` part).
 - Audit: top-level rows carry their own UTC ISO-8601 times (`created_at` / `updated_at` / `started_at` / `finished_at`). `events`, `segments` and `words` are job output and inherit the job's times. A user edit (trim, word fix, keep/delete, title) sets the clip's `updated_by = 'user'` and `updated_at`.
 
@@ -637,7 +676,11 @@ CREATE TABLE models (
 
 **Folders**
 ```
-%LOCALAPPDATA%\ClipForge\
+%LOCALAPPDATA%\ClipForge\                  the program (per-user install, no admin)
+├─ ClipForge.exe · uninstall.exe
+└─ engine\                         python\ · ffmpeg\ · models\yamnet\ · fonts\ · profiles\ · licenses\ · launch.json
+
+%LOCALAPPDATA%\com.tendigital.clipforge\    the data (Tauri app-local-data = --data-dir)
 ├─ clipforge.db (+ -wal, -shm)
 ├─ models\<name>\…                  ~4–5 GB at T1 · ~8 GB at T2 (approx — exact sizes + SHA-256 in the manifest)
 ├─ cache\<fingerprint>\
@@ -651,6 +694,7 @@ CREATE TABLE models (
 Exports → <Videos known folder>\ClipForge\<Game>\<VOD file name>\
           (FOLDERID_Videos — can be redirected, e.g. into OneDrive; see §13)
 ```
+- **Two folders on purpose:** an update replaces the program folder, never the data. The uninstaller's "Delete the application data" box removes exactly the data folder (`%LOCALAPPDATA%\<identifier>`); left unticked, models and jobs stay for a reinstall. `engine/tests/unit/test_paths.py` checks that the engine default, the Tauri identifier and the install mode agree.
 - **Cache rules:**
   - Kept 30 days (setting), with a "Clear cache" button in Settings.
   - Recorded VODs are never touched.
@@ -865,7 +909,7 @@ The clip above is an **illustration of the format** (Bot Drop seen at 10:28 = 62
 | Frame rate | Same as the source (VFR → CFR at the rounded average) |
 | 16:9 size | Source size (setting: Source / 1080p). VOD #1 → 1280×720 |
 | Bitrate | YouTube's recommended upload rates, chosen by the short side and fps (≤ 30 / > 30): 720 → 5 / 7.5 · 1080 → 8 / 12 · 1440 → 16 / 24 · 2160 → 35 / 53 Mbps. 9:16 1080×1920 = 1080p rate at source fps. maxrate 1.5×, bufsize 2×, GOP 2 s (`tuning.render`). |
-| Encoder order | `h264_nvenc` → `h264_amf` → `h264_qsv` → `h264_mf` → `libx264`. `libx264` is the dev / CI fallback only, because the shipped LGPL build has none. A 1-s test encode runs on first use; the result is cached in `encoders.json` per ffmpeg build + NVIDIA driver. |
+| Encoder order | `h264_nvenc` → `h264_amf` → `h264_qsv` → `h264_mf` → `libx264`. `libx264` is the dev / CI fallback only, because the shipped LGPL build has none. A 1-s test encode runs on first use (at most 20 s per encoder: a hung driver counts as a fail; each probe is logged before and after); the result is cached in `encoders.json` per ffmpeg build + NVIDIA driver. |
 | Audio mix | mic 0 dB + game −3 dB when separate, else the mix |
 | Loudness | **Measured method** (tested on VOD #1, §18): gain → `aresample=176400` (4× oversample) → `alimiter=limit=0.7943:attack=5:release=50:level=disabled` (ceiling −2.0 dBFS) → back to the source rate → AAC. Pass 1 gain = −14 − I(source clip). Each pass measures the **encoded** file; next gain = g + (−14 − I) / slope, with the slope from the last 2 passes (first 0.5, kept 0.2–1.0). Stop when I is within −14 ± 0.5, max 4 passes. Two-pass `loudnorm` linear was rejected: it fell back to dynamic mode on these clips and missed −14. |
 | Audio codec | AAC 192 kbps stereo |
@@ -878,7 +922,7 @@ The clip above is an **illustration of the format** (Bot Drop seen at 10:28 = 62
 |---|---|---|
 | **A · Centre crop** (default without facecam) | Full height. Width = h × 9/16 rounded to an even number, centred at `crop_x` (profile; the user can drag it) and clamped to the frame. Lanczos to 1080×1920, then `unsharp=5:5:0.6` when upscaled. | Action in the middle |
 | **B · Facecam split** | Facecam box on top 35 % (1080×672), game crop below 65 % (1080×1248). Box from OpenCV YuNet, confirmed once by the user. | VOD has a facecam |
-| **C · Full frame + blur** | Whole 16:9 frame at 1080×608 in the middle (y 656). Behind it, the same frame is scaled to 480 high, cropped to 270 × 480, box-blurred (radius 12), scaled to 1080×1920 and darkened by 0.12. | Action spread across the screen |
+| **C · Full frame + blur** | Whole 16:9 frame at 1080×608 in the middle (y 656). Behind it, the same frame is scaled to 480 high, cropped to 270 × 480, box-blurred (radius 12, chroma 6, two passes each: `avgblur`), scaled to 1080×1920 and darkened by 0.12 (`lutyuv`: 31 of 255 off the luma). LGPL filters only: `boxblur` and `eq` are GPL-only. | Action spread across the screen |
 
 VOD #1 (720p, no facecam) → A or C. A crops 404×720 and upscales ×2.67, so it **will look soft**. The UI warns before export.
 
@@ -949,7 +993,7 @@ Videos\ClipForge\Helldivers 2\HELLDIVERS 2_04-12-2024_8-56-29-913\
 | HDR recording (BT.2020 PQ / HLG) | Detected in INGEST. Export tone-maps to BT.709 SDR (`zscale` + `tonemap`, or `libplacebo` — which one our LGPL build has is checked in P2). If neither exists → warning "HDR recording — colours may look washed out". |
 | Windows N / KN (no Media Feature Pack) | S0 checks for it: `h264_mf` and WebView2's H.264 playback need it. Missing → fail row with the install link. |
 | Videos folder redirected (e.g. OneDrive) | The export folder comes from the Windows known-folder API (`FOLDERID_Videos`), never a hard-coded path. Inside OneDrive → one-time warning (upload traffic, files-on-demand) + offer a local folder. |
-| Antivirus flags the engine | Nuitka **standalone folder** (fix B10) + signed MSIX; missing engine → "Repair install" message |
+| Antivirus flags the engine | v0.1 test builds: unsigned installer + plain CPython folder, so SmartScreen warns ("More info → Run anyway"). P5: signed build + Nuitka **standalone folder** (fix B10). Missing engine → "Repair install" message |
 | Model download cut | HTTP Range resume + SHA-256 check |
 
 ---
@@ -961,9 +1005,10 @@ Videos\ClipForge\Helldivers 2\HELLDIVERS 2_04-12-2024_8-56-29-913\
   - The engine opens no port.
   - llama-server binds 127.0.0.1 only, with a random port + random API key, and lives only during DIRECTOR.
 - **Tauri:**
-  - Minimal capabilities and a strict CSP: `default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost; media-src 'self' asset: http://asset.localhost`.
-  - The asset protocol is limited to `%LOCALAPPDATA%\ClipForge\cache\**`.
-  - No shell plugin: the Rust core starts the engine itself (`std::process`) from the bundled Nuitka folder.
+  - Strict CSP: `default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:`. No remote origin anywhere; scripts only from the app itself.
+  - Capabilities: `core:default`, `dialog:allow-open` (file pickers) and `opener:allow-reveal-item-in-dir` ("Show in folder" can only point at a file, never open or run it).
+  - The asset protocol is limited to `$APPLOCALDATA/cache/**` = `%LOCALAPPDATA%\com.tendigital.clipforge\cache\**` (thumbnails + proxies).
+  - No shell plugin: the Rust core starts the engine itself (`std::process`) from the bundled engine folder.
 - **Licence keys (P5):**
   - A free Cloudflare Worker signs an Ed25519 token after the store confirms the key. The app verifies it offline with the public key.
   - The private key lives only in the Worker's secret store, **never in the repo**.
@@ -971,7 +1016,9 @@ Videos\ClipForge\Helldivers 2\HELLDIVERS 2_04-12-2024_8-56-29-913\
 
   | Component | Licence |
   |---|---|
-  | FFmpeg | LGPL-2.1+, separate exe, notice + source link. GPL build NOT used (no x264). |
+  | FFmpeg | LGPL-3.0+ (BtbN `lgpl-shared` 8.1 build: `--enable-version3`, no `--enable-gpl` / `--enable-nonfree`, checked by `tools/win/smoke_bundle.py`). Separate exes, LICENSE + SOURCE.txt in `engine\ffmpeg\`. GPL build NOT shipped (no x264); CI uses one only to make test media. |
+  | CPython 3.12 (python-build-standalone) | PSF-2.0, with its bundled libraries' licences (`engine\python\LICENSE.txt`) |
+  | Python packages (numpy, onnxruntime, OpenCV, PyAV, CTranslate2, …) | Each one's licence, listed in `engine\licenses\THIRD_PARTY_NOTICES.txt` (made from the wheels' metadata by `build_bundle.py`) |
   | faster-whisper / CTranslate2 | MIT |
   | Whisper weights | MIT |
   | YAMNet | Apache-2.0 |
@@ -983,7 +1030,7 @@ Videos\ClipForge\Helldivers 2\HELLDIVERS 2_04-12-2024_8-56-29-913\
   | Fonts | OFL |
   | Icons (Lucide) | ISC |
 
-- **NVIDIA speed pack** (cuBLAS + cuDNN): redistribution terms are checked before it ships. If they block it, the fallback is whisper.cpp Vulkan (§4.5).
+- **NVIDIA speed pack** (cuBLAS only, no cuDNN: §7.1): the app downloads NVIDIA's own wheel from PyPI on the user's PC and unpacks 2 DLLs; nothing from NVIDIA is inside the installer. Redistribution terms are still checked before release. If they block it, the fallback is whisper.cpp Vulkan (§4.5).
 
 ---
 
@@ -1025,19 +1072,25 @@ clipforge-ai/
 │  │  ├─ screens/ Setup · Home · JobSheet · Processing · Review · Export · Settings
 │  │  └─ components/
 │  └─ src-tauri/
-│     ├─ src/ main.rs · engine.rs (std::process spawn + Job Object) · hotkey.rs · tray.rs
-│     ├─ binaries/                   git-ignored; filled by tools/fetch_sidecars.ps1
-│     ├─ installer-hooks.nsh         kills ONLY clipforge-*.exe (fix B3)
-│     └─ tauri.conf.json
+│     ├─ src/ main.rs · engine.rs (spawn from launch.json, watchdog, restarts) · winjob.rs (Job Object) · applog.rs · hotkey.rs + tray.rs (P4)
+│     ├─ capabilities/default.json   core + dialog open + reveal-in-folder, nothing else
+│     ├─ icons/                      our own icon (icon.svg → `tauri icon`)
+│     ├─ engine-dist/                git-ignored; made by tools/win/build_bundle.py → <install>\engine\
+│     ├─ Cargo.toml · Cargo.lock · rust-toolchain.toml
+│     └─ tauri.conf.json             no installer hooks: closing ClipForge.exe ends its Job Object, so engine + ffmpeg end too
 ├─ tools/
-│  ├─ fetch_sidecars.ps1             FFmpeg LGPL + llama.cpp Vulkan, pinned versions + SHA-256
-│  ├─ build_engine.ps1               Nuitka --standalone
+│  ├─ win/build_bundle.py            engine-dist: portable CPython 3.12 + hashed wheels + LGPL ffmpeg + YAMNet + fonts (all pinned, SHA-256)
+│  ├─ win/smoke_bundle.py            starts the bundle like the app; ffmpeg licence + encoders, YAMNet, OCR, libass, Arabic, no .pyc writes
+│  ├─ win/lock_age.py                Cargo.lock + package-lock.json: every package ≥ 14 days old (crates.io / npm publish time)
+│  ├─ win/requirements-test.lock     pytest for the Windows CI run (never shipped)
+│  ├─ dev_bridge.py                  dev only: browser UI ⇄ engine over local HTTP (screenshots on the cloud box)
+│  ├─ fetch_sidecars.ps1             P3: llama.cpp Vulkan, pinned + SHA-256 · build_engine.ps1: P5 (Nuitka)
 │  ├─ yamnet_to_onnx.py              Google yamnet.h5 → yamnet.onnx (SHA-256 pinned, checked vs numpy)
 │  ├─ fetch_fonts.py                 caption fonts + OFL licences (SHA-256 pinned)
 │  └─ scoreboard/                    KEEP / DELETE review page (P2)
 └─ .github/workflows/
    ├─ engine-tests.yml               Linux unit tests on every push/PR
-   └─ windows-build.yml              P5
+   └─ windows-build.yml              bundle → smoke → engine tests on the bundled Python → NSIS installer → private pre-release ([win-build] in the commit message)
 ```
 
 ---
@@ -1109,7 +1162,7 @@ How it was measured:
 
 ## 19. Phase 2 plan — "Clip Brain v0" (command line, no UI)
 
-**Status (2026-12-03): all 9 steps built. Sam's verdict on VOD #1: 10 / 10 KEEP.** Waiting for VOD #2 and APPROVED.
+**Status: all 9 steps built. Sam's verdict on VOD #1: 10 / 10 KEEP (2026-12-03). APPROVED by Sam on 2026-12-04**, who picked "App first" as the next step (`docs/04`). VOD #2 is still wanted for the funny + caption test.
 
 | # | Build step | State |
 |---|---|---|
@@ -1182,3 +1235,20 @@ How it was measured:
 | 2026-12-03 | §12: encoder order ends at `h264_mf` | `libx264` added last, for dev / CI only (the shipped LGPL build has none). This cloud box has no GPU, so every P2 render here used `libx264`. |
 | 2026-12-03 | §12: bundled caption fonts (source not stated) | Static instances from `fonts.gstatic.com` (libass can't reliably pick a weight inside a variable font), fetched by `tools/fetch_fonts.py`, size + SHA-256 pinned, OFL files included. Line width is measured with HarfBuzz (`uharfbuzz` 0.57.0). |
 | 2026-12-03 | §18 frame check: "#3, #6, #8, #10 are weak; the vision check (DIRECTOR, P3) is meant to drop running-only clips" | **Sam kept all 10, those 4 included.** "Running only = weak" was my reading, not Sam's taste. DIRECTOR's `keep: false` must agree with Sam's labels before it can drop anything: VOD #1's 10 KEEP clips are its first test set, and it must not drop any of them. |
+| 2026-12-04 | §15: `tools/build_engine.ps1` = Nuitka `--standalone`; `windows-build.yml` in P5 | **App first** (Sam, `docs/04`): `windows-build.yml` comes now. `build_engine.ps1` first packs an embedded Python 3.12 + the engine; Nuitka (code protection) stays in P5. New dev-only `tools/dev_bridge.py` lets the browser UI talk to the engine on the cloud computer for screenshots. |
+| 2026-12-04 | §7: `export.done {path, lufs, true_peak_db}`; `export.start` takes `caption_style` | A batch makes many files, so each finished file now sends `export.file` (path + QC) and the batch ends with one `export.done` (§7.1). `caption_style` waits for the full Review screen (rest of P4); v0.1 keeps the job's caption settings. |
+| 2026-12-04 | §3 / §4.9: every job ends with RENDER | **Jobs started by the app stop after PREVIEW.** Sam keeps or deletes clips in Review first; RENDER runs through `export.start` on the kept clips only. The command line still renders at the end (§7.1). |
+| 2026-12-04 | §4.8 (row above, 2026-12-03): the 540p proxy waits for P4 | **App first** brings the Review screen now, so PREVIEW makes the proxy for app jobs (540 px high, `[in − 10 s, out + 10 s]`, same encoder chain as RENDER). |
+| 2026-12-04 | §7.1 / §14: the `cuda` pack = cuBLAS + cuDNN, first-launch setup about 2.9 GB | **cuBLAS only.** Measured on the CTranslate2 4.9.0 Windows wheel: `ctranslate2.dll` loads only `nvcuda.dll` + `cublas64_12.dll` (cudart is static) and has 0 cuDNN references; `cublas64_12.dll` needs only `cublasLt64_12.dll`. Setup ≈ 2.2 GB (Whisper 1.62 GB + 553 MB). GPU Whisper with this pack is checked on Sam's RTX 3070 (App first step 7). |
+| 2026-12-04 | §3: `engine.heartbeat` only while busy | **Every 5 s, idle too,** with the current job / batch and downloads. The app can then tell a hung engine from an idle one; the core restarts it after 60 s with no line. |
+| 2026-12-04 | §7: `job.paused {key, params}` | Full shape `{job_id, stage, key, params{need_gb, free_gb}}`, sent every 5 s while Whisper waits for video memory; the next `job.progress` clears it (§7.1). |
+| 2026-12-04 | §8 / §14: data in `%LOCALAPPDATA%\ClipForge` | **Data = `%LOCALAPPDATA%\com.tendigital.clipforge`** (Tauri's app-local-data, named after the app identifier). The per-user installer puts the program in `%LOCALAPPDATA%\ClipForge` (product name), so data there would sit inside the program folder, and the uninstaller's "delete app data" box removes `%LOCALAPPDATA%\<identifier>`. Checked by `engine/tests/unit/test_paths.py`. |
+| 2026-12-04 | §15 (row above): `build_engine.ps1` packs an embedded Python | **`tools/win/build_bundle.py`** (runs in CI): CPython 3.12.16 from python-build-standalone (no installer, no registry), the 31 hashed wheels of `engine/requirements-win.lock`, FFmpeg 8.1 `lgpl-shared` with renamed exes, YAMNet, fonts, profiles; `.pyc` compiled at build time (checked-hash), so nothing is written into the program folder at run time. `launch.json` is the one description of how to start it, read by the Rust core and by `smoke_bundle.py`. Measured: 5,693 files, 686 MB, longest install path 211 characters (limit 259, 20-letter user name). |
+| 2026-12-04 | §14: CSP without `style-src` / `font-src`; asset scope `%LOCALAPPDATA%\ClipForge\cache` | Added for the UI shell: `style-src 'self' 'unsafe-inline'` (React `style={…}` attributes), `font-src 'self' data:` and `img-src … data: blob:` (assets Vite inlines as `data:` URLs, pictures made in the page), `media-src … blob:`. Still no remote origin. Asset scope follows the data folder: `$APPLOCALDATA/cache/**`. The owner review loads the built UI under this CSP and checks for violations (App first step 6). |
+| 2026-12-04 | §14: FFmpeg LGPL-2.1+ | The BtbN `lgpl-shared` build is configured with `--enable-version3`, so it is **LGPL-3.0+**. The smoke test fails the build if `--enable-gpl` or `--enable-nonfree` ever shows up. |
+| 2026-12-04 | — (new rule) | **Every pinned dependency is at least 14 days old when it is locked**, so a bad release has time to be found and yanked first. Python: `uv pip compile --exclude-newer 2026-11-20T23:59:59Z` (header of `engine/requirements-win.lock`). Rust: `tools/win/lock_age.py` reads each crate's publish time from the crates.io index; 29 crates were moved back to their last version before the cut-off; toolchain 1.97.0 (`rust-toolchain.toml`). npm: `app/package-lock.json` is resolved from scratch with `npm install --before=2026-11-20T23:59:59Z --package-lock-only` (`npm update` does not move a package back); 6 packages moved back (`@types/estree`, `enhanced-resolve`, `postcss`, `source-map-js`, `tinybench`, `tinyexec`); `lock_age.py` checks this lock too. **One exception:** `pin-project-lite` 0.2.19 (published 2026-12-02): a soundness fix, and its maintainer yanked every 0.2.7–0.2.18 (tokio and hyper need ≥ 0.2.11). The 0.2.18 → 0.2.19 diff was read: macro code only, no build script, no dependencies, no file / process / network calls. |
+| 2026-12-04 | §3: restart rules | The Rust core restarts the engine after an unexpected exit or a 60-s silence (Job Object terminated first, so no ffmpeg is left behind); exit code 0 or 2 is not restarted; 3 deaths within 60 s → it stops and the UI's Restart button calls `engine_restart`. Engine stderr goes to `logs\app-YYYYMMDD.log` (UTC, 7 days). |
+| 2026-12-04 | §7: `labels.set` takes KEEP / DELETE | **`NONE` added = un-keep.** docs/03 §9 says Enter keeps / un-keeps; the app sent DELETE to un-keep, so an un-ticked clip was deleted and counted as a DELETE label. `NONE` makes it a candidate again and removes its label (found driving Review against the real engine). |
+| 2026-12-04 | §3 / §7: `queue_position` 1 = next / now (engine) | **0 = runs now, n = n-th in line**, as the UI, the mock and `job.status` already counted. With 1 on an idle lane the app showed a running export as "Waits for the current scan". A clip's first `export.progress` now comes before its loudness passes, so its row never sits on "Queued" while it is being made. |
+| 2026-12-04 | §12: layout C = `boxblur` + `eq` | **`avgblur` (two passes per plane) + `lutyuv` (31 of 255 off the luma).** `boxblur` and `eq` are GPL-only in FFmpeg's configure, so the shipped LGPL build has neither: the first Windows smoke test failed on `boxblur`, and `eq` was not on its list. Same look: PSNR 47 dB against the P2 chain on a VOD #1 frame. `tests/unit/test_ffmpeg_lgpl.py` fails on any GPL-only filter in the engine; the smoke list adds `alimiter`, `avgblur`, `lutyuv`. |
+| 2026-12-04 | §12: test encode timeout 60 s per encoder | **20 s**, each probe logged before and after. On the GPU-less Windows runner `system.hardware` gave no reply in 300 s (4 hardware encoders × 60 s + kill waits). A child that outlives its kill is no longer waited for. |

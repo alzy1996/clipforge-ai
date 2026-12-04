@@ -167,6 +167,7 @@ def validate(p: dict[str, Any]) -> list[str]:
                  "laugh_max_extend_s", "out_search_s", "speech_max_extend_s"),
         "words": ("speech_skip", "speech_hop_min"),
         "director": ("keep_base", "keep_gain", "drop_factor"),
+        "preview": ("proxy_height", "proxy_mbps", "pad_s", "audio_kbps"),
     }
     for sec, keys in need.items():
         blk = t if sec == "" else t.get(sec, {})

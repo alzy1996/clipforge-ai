@@ -69,6 +69,7 @@
       "uppercase_en": true, "strip_chars": ".,;:…،؛",
       "colors": {"text": "#FFFFFF", "current": "#FFD60A", "outline": "#000000"}
     },
+    "preview": {"proxy_height": 540, "proxy_mbps": 2.0, "pad_s": 10, "audio_kbps": 128},
     "render": {
       "bitrate_mbps": {"720": [5, 7.5], "1080": [8, 12], "1440": [16, 24], "2160": [35, 53]},
       "maxrate_x": 1.5, "bufsize_x": 2.0, "gop_s": 2.0,

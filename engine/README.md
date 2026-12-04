@@ -27,7 +27,7 @@ a child process and talks JSON lines over stdin/stdout (`docs/02` §7). Phase 2 
 | `clipforge clips <job_id>` | List a job's clips |
 | `clipforge label <job_id> "KEEP 1 2 4 · DELETE 3 5"` | Store Sam's verdict line |
 
-`--data-dir` picks the data folder (default `%LOCALAPPDATA%\ClipForge`, Linux `~/.local/share/ClipForge`).
+`--data-dir` picks the data folder (default `%LOCALAPPDATA%\com.tendigital.clipforge` = the app's own data folder; Linux `~/.local/share/ClipForge`). The Windows program itself installs to `%LOCALAPPDATA%\ClipForge` (docs/02 §8).
 
 ## Protocol mode
 `python -m clipforge_engine --data-dir <folder>` reads one JSON command per line on stdin and writes
