@@ -34,10 +34,11 @@ import time
 from pathlib import Path
 
 #: Every filter in the engine's graphs (see.py, hear.py, preview.py, render.py, media.py,
-#: captions_ass.py, encoders.py). A missing one fails that stage on the user's PC.
-FILTERS = {"amix", "aformat", "anull", "aresample", "ass", "asplit", "boxblur", "color", "crop", "ebur128",
-           "format", "fps", "overlay", "pad", "scale", "setsar", "showinfo", "split", "unsharp", "volume",
-           "vstack"}
+#: captions_ass.py, encoders.py). A missing one fails that stage on the user's PC. GPL-only filters
+#: (boxblur, eq …) are never in an LGPL build: tests/unit/test_ffmpeg_lgpl.py keeps them out of the engine.
+FILTERS = {"aformat", "alimiter", "amix", "anull", "aresample", "ass", "asplit", "avgblur", "color", "crop",
+           "ebur128", "format", "fps", "lutyuv", "overlay", "pad", "scale", "setsar", "showinfo", "split",
+           "unsharp", "volume", "vstack"}
 #: aac for every export + the four H.264 encoders the profile tries (libx264 is GPL: never shipped).
 ENCODERS = {"aac", "h264_nvenc", "h264_amf", "h264_qsv", "h264_mf"}
 #: What OBS / ShadowPlay / Game Bar record.
@@ -161,6 +162,7 @@ class Smoke:
             self.problem(f"libass: Arabic check failed {res['arabic']}")
 
     def check_engine(self, data_dir: Path) -> None:
+        problems_before = len(self.report["problems"])
         cmd = [self.python, *self.launch["args"], self.launch["data_dir_flag"], str(data_dir)]
         flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW, as the app starts it
         t0 = time.time()
@@ -238,6 +240,9 @@ class Smoke:
             self.problem(f"engine exit code {code} after stdin EOF (want 0)")
         if "Traceback" in stderr:
             self.problem("traceback on engine stderr:\n" + stderr[-2000:])
+        elif len(self.report["problems"]) > problems_before and stderr.strip():
+            # The engine logs each step to stderr (e.g. every encoder probe): show where it stopped.
+            print("engine stderr (last 4000 characters):\n" + stderr[-4000:], flush=True)
 
     def pyc_state(self) -> dict[str, tuple[int, int]]:
         root = self.bundle / "python"

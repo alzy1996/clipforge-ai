@@ -69,7 +69,12 @@ class CancelToken:
             out, err = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             self._kill(p)
-            out, err = p.communicate()
+            try:
+                p.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                # Still not gone after the kill (stuck in a driver call), or a grandchild holds the
+                # pipes: stop waiting so the caller gets its timeout, not a hang.
+                _log.warning("child %s still running after kill; no longer waiting", p.pid)
             raise
         finally:
             self.release(p)

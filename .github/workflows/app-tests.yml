@@ -59,8 +59,11 @@ jobs:
             app/src-tauri/target
           key: cargo-linux-${{ hashFiles('app/src-tauri/Cargo.lock', 'app/src-tauri/rust-toolchain.toml') }}
           restore-keys: cargo-linux-
-      - name: Placeholder UI (generate_context! embeds ../dist; the ui job builds the real one)
-        run: mkdir -p ../dist && printf '<!doctype html><title>ClipForge</title>\n' > ../dist/index.html
+      - name: Placeholders (generate_context! embeds ../dist; tauri-build needs the engine-dist resource folder)
+        run: |
+          mkdir -p ../dist engine-dist
+          printf '<!doctype html><title>ClipForge</title>\n' > ../dist/index.html
+          printf 'placeholder: windows-build puts the engine bundle here\n' > engine-dist/PLACEHOLDER.txt
       - run: cargo test --locked
       - name: Type check for Windows (Job Object code, CREATE_NO_WINDOW)
         run: cargo check --locked --target x86_64-pc-windows-msvc

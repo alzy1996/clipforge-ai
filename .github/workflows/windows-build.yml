@@ -97,11 +97,15 @@ jobs:
           mkdir -p "$(cygpath -u "$RUNNER_TEMP")/out"
           python tools/win/smoke_bundle.py --bundle "$BUNDLE" --report "$RUNNER_TEMP/out/smoke.json"
 
+      # From here on every step runs after a failed one too (!cancelled), so one paid Windows run shows
+      # every problem. The job still fails, and the pre-release at the end needs all of them to pass.
       - name: Test tools (GPL ffmpeg makes the synthetic test media; pytest from the hashed lock)
+        if: ${{ !cancelled() }}
         run: |
           python tools/win/build_bundle.py --test-ffmpeg "$RUNNER_TEMP/testffmpeg"
           python -m pip install --no-deps --require-hashes --only-binary :all: --target "$RUNNER_TEMP/testdeps" -r tools/win/requirements-test.lock
       - name: Engine unit tests on the bundled Python and wheels
+        if: ${{ !cancelled() }}
         working-directory: engine
         env:
           PYTHONPATH: ${{ runner.temp }}\testdeps
@@ -112,12 +116,14 @@ jobs:
           ../app/src-tauri/engine-dist/python/python.exe -X utf8 -m pytest -q
 
       - name: Rust toolchain (app/src-tauri/rust-toolchain.toml)
+        if: ${{ !cancelled() }}
         working-directory: app/src-tauri
         run: |
           ch=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
           rustup toolchain install "$ch" --profile minimal --target x86_64-pc-windows-msvc
           rustc --version
       - name: Cargo cache
+        if: ${{ !cancelled() }}
         uses: actions/cache@v4
         with:
           path: |
@@ -131,18 +137,22 @@ jobs:
           key: cargo-win-${{ hashFiles('app/src-tauri/Cargo.lock', 'app/src-tauri/rust-toolchain.toml') }}
           restore-keys: cargo-win-
       - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
         with:
           node-version: "22.23.5"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - name: npm ci
+        if: ${{ !cancelled() }}
         working-directory: app
         run: npm ci
       - name: Build the installer (tauri build, NSIS, unsigned; Cargo.lock as committed)
+        if: ${{ !cancelled() }}
         working-directory: app
         run: npx tauri build --ci -- --locked
 
       - name: Collect
+        if: ${{ !cancelled() }}
         run: |
           out="$(cygpath -u "$RUNNER_TEMP")/out"
           cp app/src-tauri/target/release/bundle/nsis/*-setup.exe "$out/"
@@ -150,12 +160,14 @@ jobs:
           cd "$out" && sha256sum *-setup.exe BUNDLE.json smoke.json > SHA256SUMS.txt && cat SHA256SUMS.txt
           ls -l "$out"
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: clipforge-windows-${{ github.run_number }}
           path: ${{ runner.temp }}/out
           retention-days: 14
           if-no-files-found: error
       - name: Private pre-release (the repository is private, so the release is too)
+        if: ${{ success() }} # only when every check above passed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

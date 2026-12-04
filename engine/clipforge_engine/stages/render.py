@@ -159,9 +159,17 @@ def video_chain(fmt: str, layout: str, w: int, h: int, crop_x: float, v: dict[st
         bh = int(v["c_blur_h"])
         bw = even(bh * ow / oh)
         r = int(v["c_blur_radius"])
+        rc = max(1, r // 2)
+        dark = round(255 * float(v["c_darken"]))
+        # LGPL filters only: the shipped ffmpeg has no --enable-gpl, and boxblur + eq are GPL-only (P2 used them;
+        # the Windows smoke test caught it). Two box passes per plane = boxblur power 2 (luma r, chroma r/2);
+        # lutyuv takes `c_darken` of full scale off the luma. 8-bit first, so 0..255 holds for 10-bit HEVC too.
+        # Measured against the P2 chain on VOD #1: PSNR 47 dB (same look).
+        blur = (f"avgblur=sizeX={r}:planes=1,avgblur=sizeX={r}:planes=1,"
+                f"avgblur=sizeX={rc}:planes=6,avgblur=sizeX={rc}:planes=6")
         return (f"[0:v:0]split=2[bg][fg];"
-                f"[bg]scale=-2:{bh},crop={bw}:{bh},boxblur=luma_radius={r}:luma_power=2:chroma_radius={max(1, r // 2)}"
-                f":chroma_power=2,scale={ow}:{oh},eq=brightness=-{v['c_darken']}[b];"
+                f"[bg]scale=-2:{bh},crop={bw}:{bh},format=yuv420p,{blur},scale={ow}:{oh},"
+                f"lutyuv=y='clip(val-{dark},0,255)'[b];"
                 f"[fg]scale={ow}:{fg_h}:flags=lanczos[f];[b][f]overlay=0:{(oh - fg_h) // 2},setsar=1[vb]"), ow, oh
     cw = min(even(h * ow / oh), even(w))
     x = min(max(0, int(round((crop_x * w - cw / 2) / 2.0)) * 2), even(w) - cw)   # even, may be 0 (even() floors at 2)

@@ -9,23 +9,35 @@ so the test runs once, not per job.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from . import hardware, log, media
+from .errors import Cancelled
 from .paths import Paths
 from .procs import CancelToken
 from .util import atomic_write_json
 
 _log = log.get("encoders")
+#: A working encoder does the 1-s test in about a second, start-up included. A driver that hangs (an
+#: encoder without its GPU, a VM) must not hold the hardware check for minutes: 4 × 60 s did on CI.
+PROBE_TIMEOUT_S = 20
 
 
 def test_encode(name: str, token: CancelToken) -> bool:
     args = media.ffmpeg_base() + ["-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=1",
                                   "-c:v", name, "-pix_fmt", "yuv420p", "-f", "null", "-"]
+    t0 = time.monotonic()
+    _log.info("test encode %s ...", name)  # logged first, so a hang shows which encoder it was
     try:
-        return token.run(args, timeout=60).returncode == 0
-    except Exception:  # noqa: BLE001 — a crashing encoder is simply not usable
-        return False
+        ok = token.run(args, timeout=PROBE_TIMEOUT_S).returncode == 0
+    except Cancelled:
+        raise
+    except Exception as e:  # noqa: BLE001 — a crashing or hanging encoder is simply not usable
+        _log.info("test encode %s: %s", name, type(e).__name__)
+        ok = False
+    _log.info("test encode %s: %s in %.1f s", name, "ok" if ok else "failed", time.monotonic() - t0)
+    return ok
 
 
 def build_key(token: CancelToken) -> str:
