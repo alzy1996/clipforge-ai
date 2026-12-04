@@ -334,7 +334,7 @@ export interface ClipPreviewReply {
 /** `labels.set {clip_id, verdict}` */
 export interface LabelsSetReply {
   clip_id: string;
-  verdict: "KEEP" | "DELETE";
+  verdict: "KEEP" | "DELETE" | "NONE";
 }
 
 /** `export.start {clip_ids, formats, layout, out_dir}` */
@@ -385,7 +385,7 @@ export interface CommandMap {
   "job.list": [{ limit?: number }, JobListReply];
   "clips.list": [{ job_id: string }, ClipsListReply];
   "clip.preview": [{ clip_id: string }, ClipPreviewReply];
-  "labels.set": [{ clip_id: string; verdict: "KEEP" | "DELETE" }, LabelsSetReply];
+  "labels.set": [{ clip_id: string; verdict: "KEEP" | "DELETE" | "NONE" }, LabelsSetReply];
   "export.start": [{ clip_ids: string[]; formats: Format[]; layout: Layout916; out_dir: string }, ExportStartReply];
   "export.cancel": [{ batch_id: string }, ExportCancelReply];
   "settings.get": [{ key: string }, SettingsGetReply];

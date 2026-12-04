@@ -50,7 +50,7 @@ describe("MockTransport (the fake engine)", () => {
     expect(jobs.find((j) => j.job_id === JOB_IDS.vod1)).toMatchObject({ status: "done", vod_name: expect.any(String) });
   });
 
-  it("lists clips with id, thumb_path, proxy_path and proxy_t0_s; labels.set takes KEEP / DELETE", async () => {
+  it("lists clips with id, thumb_path, proxy_path and proxy_t0_s; labels.set takes KEEP / DELETE / NONE", async () => {
     const { c } = await connect();
     const { clips } = await c.call("clips.list", { job_id: JOB_IDS.vod1 });
     expect(clips.length).toBeGreaterThan(0);
@@ -68,6 +68,9 @@ describe("MockTransport (the fake engine)", () => {
     await c.call("labels.set", { clip_id: target.id, verdict: "KEEP" });
     const again = await c.call("clips.list", { job_id: JOB_IDS.vod1 });
     expect(again.clips.find((x) => x.id === target.id)?.status).toBe("kept");
+    await expect(c.call("labels.set", { clip_id: target.id, verdict: "NONE" })).resolves.toMatchObject({ verdict: "NONE" });
+    const unkept = await c.call("clips.list", { job_id: JOB_IDS.vod1 });
+    expect(unkept.clips.find((x) => x.id === target.id)?.status).toBe("candidate");
   });
 
   it("makes a preview whose proxy covers the clip with 10 s either side", async () => {

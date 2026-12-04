@@ -15,7 +15,7 @@ import {
   type PointerEvent as RPointerEvent,
   type ReactNode,
 } from "react";
-import { Button, CodeLine, DelayedSpinner, Icon, IconButton, useDelayed } from "../components/ui";
+import { Button, CodeLine, DelayedSpinner, Icon, IconButton, noMouseFocus, useDelayed } from "../components/ui";
 import { engine } from "../engine";
 import { EngineErr } from "../engine/client";
 import type { ClipPreviewReply, ClipRow } from "../engine/types";
@@ -214,16 +214,17 @@ export const Player = forwardRef<
 
       <div className="flex flex-wrap items-center gap-2">
         <div dir="ltr" className="flex items-center gap-1">
-          <IconButton icon={SkipBack} label={t("action.prevClip")} disabled={!canPrev} onClick={onPrev} />
+          <IconButton icon={SkipBack} label={t("action.prevClip")} disabled={!canPrev} onClick={onPrev} {...noMouseFocus} />
           <IconButton
             icon={playing ? Pause : Play}
             label={t(playing ? "action.pause" : "action.play")}
             play
             disabled={!ready}
             onClick={toggle}
+            {...noMouseFocus}
             aria-keyshortcuts="Space"
           />
-          <IconButton icon={SkipForward} label={t("action.nextClip")} disabled={!canNext} onClick={onNext} />
+          <IconButton icon={SkipForward} label={t("action.nextClip")} disabled={!canNext} onClick={onNext} {...noMouseFocus} />
         </div>
         <span className="t-tc ltr px-2 text-text-2">{t("player.time", { cur: fmtTimecode(cur), total: fmtTimecode(len) })}</span>
         <div className="flex-1" />

@@ -11,6 +11,14 @@ export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
 }
 
+/**
+ * Spread on a button whose action also has a keyboard shortcut (Review: keep, delete, play, next…).
+ * A mouse click then leaves focus where it was, so the next Enter / Space goes to the shortcut, which
+ * acts on the selected clip, not to the button clicked last (it may belong to another clip). Tab still
+ * reaches the button.
+ */
+export const noMouseFocus = { onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault() };
+
 export function Icon({
   as: C,
   size = 20,

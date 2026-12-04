@@ -668,8 +668,9 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
     },
     "labels.set": (a) => {
       const c = findClip(a.clip_id);
-      if (a.verdict !== "KEEP" && a.verdict !== "DELETE") return fail("BAD_ARGS", "err.bad_args", { arg: "verdict" });
-      c.status = a.verdict === "KEEP" ? "kept" : "deleted";
+      if (a.verdict !== "KEEP" && a.verdict !== "DELETE" && a.verdict !== "NONE") return fail("BAD_ARGS", "err.bad_args", { arg: "verdict" });
+      // NONE = un-keep: a candidate again, no label (docs/02 §7.1).
+      c.status = a.verdict === "KEEP" ? "kept" : a.verdict === "DELETE" ? "deleted" : "candidate";
       c.updated_by = "user";
       c.updated_at = nowIso();
       return { clip_id: c.id, verdict: a.verdict };

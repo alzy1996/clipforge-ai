@@ -4,7 +4,7 @@
  */
 import { Check, Circle, Diamond, Flag, Film, Undo2 } from "lucide-react";
 import { memo } from "react";
-import { Button, Icon, cx } from "../components/ui";
+import { Button, Icon, cx, noMouseFocus } from "../components/ui";
 import { engine } from "../engine";
 import type { ClipRow } from "../engine/types";
 import { fmtClock, fmtLength } from "../i18n/format";
@@ -55,6 +55,7 @@ export const ClipCard = memo(function ClipCard({
           <button
             type="button"
             className="keep"
+            {...noMouseFocus}
             aria-pressed={kept}
             aria-label={kept ? t("action.kept") : t("action.keep")}
             title={kept ? t("action.kept") : t("action.keep")}
@@ -75,6 +76,7 @@ export const ClipCard = memo(function ClipCard({
               className="h-8 px-2.5 text-[13px]"
               icon={Undo2}
               tabIndex={-1}
+              {...noMouseFocus}
               onClick={(e) => {
                 e.stopPropagation();
                 onRestore(clip);

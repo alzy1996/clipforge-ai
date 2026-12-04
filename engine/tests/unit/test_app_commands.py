@@ -156,6 +156,27 @@ def test_vod_remove_is_busy_while_queued_then_forgets_rows_keeps_labels(core, tm
     assert vod_file.exists()                                                # the recording is never touched
 
 
+def test_label_none_unkeeps_without_leaving_a_delete(core, tmp_path):
+    """Un-ticking a kept clip (Enter / the tick, docs/03 §9) is NONE: back to a candidate, no label row."""
+    vid = _fake_vod(core, tmp_path, "v_l", "sha256:ll")
+    job_id = core.create_job(vid, formats=["16x9"])
+    _clip(core, job_id, "c_l", 1, 1.0, 5.0)
+
+    def state():
+        status = core.store.one("SELECT status FROM clips WHERE id='c_l'")["status"]
+        return status, [r["verdict"] for r in core.store.all("SELECT verdict FROM labels")]
+
+    assert core.set_label("c_l", "KEEP") == {"clip_id": "c_l", "verdict": "KEEP"}
+    assert state() == ("kept", ["KEEP"])
+    assert core.set_label("c_l", "NONE") == {"clip_id": "c_l", "verdict": "NONE"}
+    assert state() == ("candidate", [])
+    core.set_label("c_l", "DELETE")
+    assert state() == ("deleted", ["DELETE"])
+    with pytest.raises(EngineError) as e:
+        core.set_label("c_l", "MAYBE")
+    assert e.value.code == "BAD_ARGS"
+
+
 # --- exports: argument checks + queue cancel ---------------------------------------------------------
 def test_export_start_checks_arguments(core, tmp_path):
     vid = _fake_vod(core, tmp_path, "v_d", "sha256:dd")

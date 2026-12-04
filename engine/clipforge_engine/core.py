@@ -504,8 +504,10 @@ class Core:
         return {"zip_path": str(dst)}
 
     def set_label(self, clip_id: str, verdict: str, note: str | None = None) -> dict[str, Any]:
-        """Sam's KEEP / DELETE = ground truth for precision@10 (docs/02 §5)."""
-        if verdict not in ("KEEP", "DELETE"):
+        """Sam's KEEP / DELETE = ground truth for precision@10 (docs/02 §5). NONE = un-keep (docs/03 §9:
+        Enter toggles keep): the clip goes back to a candidate and no label is left, so a clip that was
+        only un-ticked never counts as a DELETE."""
+        if verdict not in ("KEEP", "DELETE", "NONE"):
             raise EngineError("BAD_ARGS", {"arg": "verdict"})
         clip = self.store.one("SELECT c.*, v.fingerprint FROM clips c JOIN jobs j ON j.id=c.job_id "
                               "JOIN vods v ON v.id=j.vod_id WHERE c.id=?", (clip_id,))
@@ -516,10 +518,12 @@ class Core:
         with self.store.tx() as c:
             c.execute("DELETE FROM labels WHERE vod_fingerprint=? AND ABS(t0_s-?)<0.01 AND ABS(t1_s-?)<0.01",
                       (clip["fingerprint"], t0, t1))
-            c.execute("INSERT INTO labels (vod_fingerprint, t0_s, t1_s, verdict, kind, note, created_at) "
-                      "VALUES (?,?,?,?,?,?,?)", (clip["fingerprint"], t0, t1, verdict,
-                                                 clip["kind"] if clip["kind"] in ("skill", "funny") else "other",
-                                                 note, utc_now()))
+            if verdict != "NONE":
+                c.execute("INSERT INTO labels (vod_fingerprint, t0_s, t1_s, verdict, kind, note, created_at) "
+                          "VALUES (?,?,?,?,?,?,?)", (clip["fingerprint"], t0, t1, verdict,
+                                                     clip["kind"] if clip["kind"] in ("skill", "funny") else "other",
+                                                     note, utc_now()))
+            status = {"KEEP": "kept", "DELETE": "deleted", "NONE": "candidate"}[verdict]
             c.execute("UPDATE clips SET status=?, updated_by='user', updated_at=? WHERE id=?",
-                      ("kept" if verdict == "KEEP" else "deleted", utc_now(), clip_id))
+                      (status, utc_now(), clip_id))
         return {"clip_id": clip_id, "verdict": verdict}

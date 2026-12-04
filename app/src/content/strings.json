@@ -274,7 +274,7 @@
     "review.rankLabel": "Rank {n}",
     "review.at": "at {t}",
     "review.cue": "{cue} at {t}",
-    "review.length": "{t} long",
+    "review.length": "length {t}",
     "review.exported": "Exported",
     "review.loadFailed": "Couldn't load the clips.",
     "review.pickClip": "Pick a clip from the list.",

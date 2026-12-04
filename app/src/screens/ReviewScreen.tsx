@@ -10,7 +10,7 @@
  */
 import { Check, Clapperboard, Info, RotateCcw, Trash, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Banner, Bdi, Button, CodeLine, Empty, Icon, IconButton, Segmented } from "../components/ui";
+import { Banner, Bdi, Button, CodeLine, Empty, Icon, IconButton, Segmented, noMouseFocus } from "../components/ui";
 import { devOnce, devValue } from "../dev/deepLink";
 import type { ClipRow, ClipStatus } from "../engine/types";
 import { baseName, fmtClock, fmtLength } from "../i18n/format";
@@ -182,19 +182,21 @@ export function ReviewScreen() {
     [visible, showDeleted, setStatus, commit, commitPending, toastShow, undo, restore],
   );
 
+  // Enter and the tick toggle keep (docs/03 §9). Un-keep sends NONE: the clip is a candidate again and
+  // no label is left. Deleting is its own action (Delete key or button, 5-s Undo).
   const keep = useCallback(
     async (c: ClipRow) => {
       if (c.status === "deleted") return restore(c);
-      if (isKept(c)) return del(c);
-      setStatus(c.id, "kept");
+      const unkeep = isKept(c);
+      setStatus(c.id, unkeep ? "candidate" : "kept");
       try {
-        await call("labels.set", { clip_id: c.id, verdict: "KEEP" });
+        await call("labels.set", { clip_id: c.id, verdict: unkeep ? "NONE" : "KEEP" });
       } catch (e) {
         setStatus(c.id, c.status);
         toastError(e);
       }
     },
-    [restore, del, setStatus],
+    [restore, setStatus],
   );
 
   const move = useCallback(
@@ -416,7 +418,7 @@ export function ReviewScreen() {
                 onNext={() => move(1)}
                 actions={
                   sel.status === "deleted" ? (
-                    <Button icon={Undo2} onClick={() => void restore(sel)}>
+                    <Button icon={Undo2} onClick={() => void restore(sel)} {...noMouseFocus}>
                       {t("action.restore")}
                     </Button>
                   ) : (
@@ -426,11 +428,12 @@ export function ReviewScreen() {
                         aria-pressed={isKept(sel)}
                         icon={Check}
                         onClick={() => void keep(sel)}
+                        {...noMouseFocus}
                         aria-keyshortcuts="Enter"
                       >
                         {isKept(sel) ? t("action.kept") : t("action.keep")}
                       </Button>
-                      <Button variant="ghost" icon={Trash} onClick={() => del(sel)} aria-keyshortcuts="Delete">
+                      <Button variant="ghost" icon={Trash} onClick={() => del(sel)} {...noMouseFocus} aria-keyshortcuts="Delete">
                         {t("action.delete")}
                       </Button>
                     </>
