@@ -7,7 +7,6 @@ import subprocess
 import sys
 import threading
 import time
-import warnings
 
 import pytest
 
@@ -182,9 +181,10 @@ print(f"{took[0][0]:.3f} {took[0][1]} {line.decode().strip()}", flush=True)
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows pipe behaviour")
 def test_std_input_queries_do_not_wait_for_the_protocol_read():
-    """The run-4 mechanism, measured: GetFileType(standard input) from a second thread while the main
-    thread waits in a read of the stdin pipe. Detached (stdio.py) it answers at once (NUL, a character
-    device) and the protocol still arrives on the private copy."""
+    """Detached (stdio.py), the standard input handle a second thread sees is NUL (a character device)
+    and answers at once while the main thread waits in a read of the protocol pipe, and the protocol
+    still arrives on the private copy. (Run 7 measured GetFileType on the plain pipe too: 0.00 s, so it
+    is not the call that waited in run 4; see docs/02, decision log.)"""
     def run(mode: str) -> tuple[float, int, str]:
         p = subprocess.Popen([sys.executable, "-I", "-c", WIN_STDIN_CHILD, str(ENGINE_DIR), mode],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -196,10 +196,6 @@ def test_std_input_queries_do_not_wait_for_the_protocol_read():
 
     took, kind, line = run("detached")
     assert (kind, line) == (2, "line") and took < 1.0, (took, kind, line)  # FILE_TYPE_CHAR
-    plain, plain_kind, _ = run("plain")
-    if plain < 2.0:  # what the fix is for; a note if Windows ever stops doing it, not a failure
-        warnings.warn(f"GetFileType on the stdin pipe answered in {plain:.2f} s during a pending read "
-                      f"(type {plain_kind}); docs/02 §3 expects it to wait for the read")
 
 
 def test_a_stuck_command_logs_every_thread_stack_once(caplog):
