@@ -7,6 +7,7 @@
 import type { LucideIcon } from "lucide-react";
 import { Ellipsis } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { menuPosition } from "./menuPosition";
 import { Icon, IconButton, cx } from "./ui";
 
 export interface MenuItem {
@@ -28,19 +29,18 @@ export function MenuButton({ label, items, disabled }: { label: string; items: M
     if (refocus) btn.current?.focus();
   };
 
-  // Place the menu next to the button, inside the window.
+  // Place the menu next to the button, inside the window (menuPosition.ts).
   useLayoutEffect(() => {
     if (!open || !btn.current) return;
-    const r = btn.current.getBoundingClientRect();
-    const rtl = getComputedStyle(btn.current).direction === "rtl";
-    const h = menu.current?.offsetHeight ?? 0;
-    const below = r.bottom + 4 + h <= window.innerHeight - 8;
-    setPos({
-      top: below ? r.bottom + 4 : undefined,
-      bottom: below ? undefined : window.innerHeight - r.top + 4,
-      left: rtl ? Math.max(8, r.left) : undefined,
-      right: rtl ? undefined : Math.max(8, window.innerWidth - r.right),
-    });
+    setPos(
+      menuPosition({
+        rect: btn.current.getBoundingClientRect(),
+        layoutWidth: btn.current.offsetWidth,
+        view: { width: window.innerWidth, height: window.innerHeight },
+        menuHeight: menu.current?.offsetHeight ?? 0,
+        rtl: getComputedStyle(btn.current).direction === "rtl",
+      }),
+    );
   }, [open]);
 
   useEffect(() => {
