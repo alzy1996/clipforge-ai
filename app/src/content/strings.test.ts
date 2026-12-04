@@ -85,7 +85,7 @@ describe("strings.json", () => {
   it("renders every message in both languages without leftover braces", () => {
     const params: Record<string, unknown> = {
       n: 3, ok: 2, done: 1, total: 4, size: "1.62 GB", pct: "42 %", t: "1:05", a: "0:10", b: "0:25", len: "0:15",
-      app_version: "0.1.0", engine_version: "0.2.0", protocol: 1, code: "INTERNAL", codec: "HEVC", need_gb: 4.6,
+      app_version: "0.1.0", app_protocol: 1, engine_version: "0.2.0", protocol: 1, code: "INTERNAL", codec: "HEVC", need_gb: 4.6,
       free_gb: 1.2, drive: "D:", what: "clip", path: "C:\\v.mp4", name: "x.zip", min: 8, height: 720, game: "Helldivers 2",
       length: "12:41", res: "1920×1080", fps: 60, h: 1, m: 5, time: "8:15 AM", cur: "0:01.00", cue: "Kill", lufs: "−14.0",
       tp: "−1.2", model: "whisper", file: "model.bin", arg: "path", id: "c_1", cmd: "vod.add",

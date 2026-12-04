@@ -56,7 +56,7 @@ export function hwRows(h: HardwareReply): HwRow[] {
 
   rows.push(
     !g
-      ? { id: "gpu", level: "fail", value: { key: "setup.gpu.none" }, reason: null }
+      ? { id: "gpu", level: "fail", value: { key: "setup.gpu.none" }, reason: { key: "setup.gpu.noneHint" } }
       : isNvidia(g)
         ? { id: "gpu", level: "ok", value: g.name, reason: { key: "setup.gpu.ok" } }
         : { id: "gpu", level: "warn", value: g.name, reason: { key: "setup.gpu.other" } },

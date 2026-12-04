@@ -2,7 +2,7 @@
  * App shell: boot (engine hello → language → setup or home), the top bar, the engine banner,
  * the current screen, and the global overlays. No router: the store says which screen is shown.
  */
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { ConfirmHost, EngineBanner, ToastHost } from "./components/Overlays";
 import { TopBar } from "./components/TopBar";
 import { devParams } from "./dev/deepLink";
@@ -58,7 +58,7 @@ async function boot(): Promise<void> {
     } else if (SCREENS.has(dev.screen as Screen)) {
       screen = dev.screen as Screen;
     }
-    if (screen === "settings" && dev.section) {
+    if (screen === "settings" && (dev.section === "output" || dev.section === "models" || dev.section === "about")) {
       useApp.setState({ settingsSection: dev.section as SettingsSection, settingsBack: "home" });
     }
   }
@@ -75,11 +75,20 @@ function useBoot() {
 }
 
 function Frame({ minimal, children }: { minimal?: boolean; children: ReactNode }) {
+  // While the engine is stopped or restarting, only the banner's Restart works: the screen below
+  // is dimmed and inert, so nothing can be started that cannot run (owner review).
+  const down = useApp((s) => s.booted && (s.engine.state === "stopped" || s.engine.state === "starting"));
+  const main = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (main.current) main.current.inert = down;
+  }, [down]);
   return (
     <div className="flex h-full flex-col">
       <TopBar minimal={minimal} />
       <EngineBanner />
-      <main className="relative min-h-0 flex-1">{children}</main>
+      <main ref={main} className={down ? "relative min-h-0 flex-1 opacity-50" : "relative min-h-0 flex-1"}>
+        {children}
+      </main>
     </div>
   );
 }

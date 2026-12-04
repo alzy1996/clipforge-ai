@@ -32,6 +32,10 @@ import { gameKey } from "./HomeScreen";
 const FORMATS: Format[] = ["16x9", "9x16"];
 const KIND_WORD = { skill: "Skill", funny: "Funny", mark: "Marked" } as const;
 
+type Pair = { clipId: string; format: Format };
+/** A file to do again: it failed, or it was saved but failed the sound check. */
+const isFailed = (r: ExportRow | undefined) => r?.state === "failed" || (r?.state === "saved" && r.file?.qc_pass === false);
+
 /** Game part of a file name: the profile title without spaces or symbols, "Clip" for any game (docs/02 §12). */
 function fileGame(gameId: string | null | undefined): string {
   const k = gameKey(gameId);
@@ -96,22 +100,25 @@ export function ExportScreen() {
 
   const rows = useMemo(() => Object.values(s?.rows ?? {}), [s?.rows]);
   const savedOk = rows.filter((r) => r.state === "saved" && r.file?.qc_pass !== false).length;
-  const failedCount = rows.filter((r) => r.state === "failed" || (r.state === "saved" && r.file?.qc_pass === false)).length;
 
-  const pending = useMemo(() => {
-    if (!d) return [] as { clipId: string; format: Format }[];
-    const out: { clipId: string; format: Format }[] = [];
-    // Left to do: files not saved yet, and saved files that failed the sound check (counted as failed).
-    for (const c of d.clips) {
-      for (const f of formatsV) {
+  // Left to do after a batch: files that failed (or failed the sound check) in any format, and files
+  // in the chosen formats that were never made (after a cancel, or a format added afterwards).
+  const { failedPairs, newPairs } = useMemo(() => {
+    const failed: Pair[] = [];
+    const fresh: Pair[] = [];
+    for (const c of d?.clips ?? []) {
+      for (const f of FORMATS) {
         const r = s?.rows[rowKey(c.id, f)];
-        if (!(r?.state === "saved" && r.file?.qc_pass !== false)) out.push({ clipId: c.id, format: f });
+        if (isFailed(r)) failed.push({ clipId: c.id, format: f });
+        else if (!r && formatsV.includes(f)) fresh.push({ clipId: c.id, format: f });
       }
     }
-    return out;
+    return { failedPairs: failed, newPairs: fresh };
   }, [d, formatsV, s?.rows]);
+  const failedCount = failedPairs.length;
+  const allDone = !failedCount && !newPairs.length;
 
-  const runExport = async (pairs: { clipId: string; format: Format }[]) => {
+  const runExport = async (pairs: Pair[]) => {
     if (!jobId || !pairs.length || !outV) return;
     setStarting(true);
     // One batch per format keeps clip_ids × formats exact when only some files are left.
@@ -194,13 +201,13 @@ export function ExportScreen() {
             </Button>
           }
         />
+        {/* docs/03 S5: Export stays in view but disabled; the empty state above already says why. */}
         <div className="flex items-center gap-3">
           <span title={t("review.keepOne")}>
             <Button variant="primary" icon={Upload} disabled>
               {t("export.start")}
             </Button>
           </span>
-          <span className="text-text-2">{t("review.keepOne")}</span>
         </div>
       </Page>
     );
@@ -210,7 +217,6 @@ export function ExportScreen() {
   const totalFiles = active.reduce((a, b) => a + b.filesTotal, 0);
   const doneFiles = active.reduce((a, b) => a + b.filesDone, 0);
   const overall = totalFiles ? active.reduce((a, b) => a + b.overallPct * b.filesTotal, 0) / totalFiles : 0;
-  const queuePos = Math.max(1, ...active.map((b) => b.queuePos));
   const finished = !running && rows.length > 0;
   // "Show in folder" selects the first file written (Explorer opens inside the folder).
   const firstFile =
@@ -328,7 +334,7 @@ export function ExportScreen() {
               {allQueued ? (
                 <p className="flex items-center gap-2 text-text-2">
                   <Spinner size={16} />
-                  {t("export.waiting", { n: queuePos })}
+                  {t("export.waiting")}
                 </p>
               ) : (
                 <>
@@ -353,6 +359,15 @@ export function ExportScreen() {
           </>
         ) : finished ? (
           <>
+            {/* "Export again" makes every file again, so it sits at the far start, away from the main button. */}
+            {allDone ? (
+              <>
+                <Button variant="ghost" icon={RotateCcw} busy={starting} disabled={!formatsV.length} onClick={exportAll}>
+                  {t("export.again")}
+                </Button>
+                <span className="h-6 w-px flex-none bg-line" aria-hidden="true" />
+              </>
+            ) : null}
             <div className="grid min-w-0 flex-1 gap-0.5">
               {savedOk ? (
                 <p className="flex items-center gap-2 font-semibold">
@@ -368,17 +383,22 @@ export function ExportScreen() {
                 </p>
               ) : null}
             </div>
-            {pending.length && pending.length < d.clips.length * formatsV.length ? (
-              <Button icon={Upload} busy={starting} onClick={() => void runExport(pending)}>
-                {t("action.export", { n: pending.length })}
+            {/* One way to finish the rest: the footer button (the rows keep their own Retry). */}
+            {newPairs.length ? (
+              <Button variant="primary" icon={Upload} busy={starting} onClick={() => void runExport([...failedPairs, ...newPairs])}>
+                {t("action.export", { n: failedPairs.length + newPairs.length })}
               </Button>
-            ) : (
-              <Button variant="ghost" icon={RotateCcw} busy={starting} disabled={!formatsV.length} onClick={exportAll}>
-                {t("export.again")}
+            ) : failedCount ? (
+              <Button variant="primary" icon={RotateCcw} busy={starting} onClick={() => void runExport(failedPairs)}>
+                {t("export.retryFailed", { n: failedCount })}
               </Button>
-            )}
+            ) : null}
             {firstFile || s?.outDir ? (
-              <Button variant="primary" icon={FolderOpen} onClick={() => void showInFolder(firstFile ?? s?.outDir ?? outV)}>
+              <Button
+                variant={allDone ? "primary" : "default"}
+                icon={FolderOpen}
+                onClick={() => void showInFolder(firstFile ?? s?.outDir ?? outV)}
+              >
                 {t("action.showInFolder")}
               </Button>
             ) : null}
@@ -441,7 +461,7 @@ function ExportClipRow({
 function FileStatus({ format, row, busy, onRetry }: { format: Format; row: ExportRow | undefined; busy: boolean; onRetry: () => void }) {
   const { t, tx } = useT();
   const chip = <span className="chip ltr h-6 min-w-[48px] justify-center px-2 font-semibold text-text">{t(`format.${format}`)}</span>;
-  let body: ReactNode = <span className="t-meta text-text-3">–</span>;
+  let body: ReactNode = <span className="t-meta text-text-3">{t("export.file.notExported")}</span>;
   if (row?.state === "queued") body = <span className="t-meta text-text-2">{t("export.queued")}</span>;
   else if (row?.state === "running") {
     // The engine reports a file as it starts and once it is saved, with no percent in between
@@ -456,18 +476,32 @@ function FileStatus({ format, row, busy, onRetry }: { format: Format; row: Expor
     const qcOk = row.file.qc_pass !== false;
     body = (
       <span className="grid gap-0.5">
-        <span className={cx("flex items-center gap-1.5 font-semibold", qcOk ? "text-ok" : "text-warn")}>
+        {/* The status stays on one line; when space runs out, Retry moves under it instead. */}
+        <span className={cx("flex flex-wrap items-center gap-x-1.5 gap-y-1 font-semibold", qcOk ? "text-ok" : "text-warn")}>
           <Icon as={qcOk ? CircleCheck : TriangleExclamationPoint} size={16} />
-          {qcOk ? t("export.file.saved") : t("export.file.qcFail")}
+          <span className="whitespace-nowrap">{qcOk ? t("export.file.saved") : t("export.file.qcFail")}</span>
           {!qcOk ? (
-            <Button className="ms-1 h-8 px-2.5 text-[13px]" icon={RotateCcw} disabled={busy} onClick={onRetry}>
+            <Button className="ms-1" icon={RotateCcw} disabled={busy} onClick={onRetry}>
               {t("action.retry")}
             </Button>
           ) : null}
         </span>
+        {/* Each measure is one unit ("−11.6 LUFS"), kept left to right inside Arabic too. */}
         {row.file.lufs !== null && row.file.true_peak_db !== null ? (
           <span className="t-meta num text-text-2">
-            {t("export.file.loudness", { lufs: fmtSigned1(row.file.lufs), tp: fmtSigned1(row.file.true_peak_db) })}
+            {t("export.file.loudness", {
+              lufs: t("unit.lufs", { n: fmtSigned1(row.file.lufs) }),
+              tp: t("unit.dbtp", { n: fmtSigned1(row.file.true_peak_db) }),
+            })}
+          </span>
+        ) : null}
+        {/* The engine's own targets (export.file), shown under a failed sound check (plan §1). */}
+        {!qcOk && row.file.target_lufs != null && row.file.tp_max_db != null ? (
+          <span className="t-meta num text-text-2">
+            {t("export.file.target", {
+              lufs: t("unit.lufs", { n: fmtSigned1(row.file.target_lufs) }),
+              tp: t("unit.dbtp", { n: fmtSigned1(row.file.tp_max_db) }),
+            })}
           </span>
         ) : null}
         <span className="t-meta text-text-3">{t(`export.captions.${row.file.captions}`)}</span>
@@ -479,7 +513,7 @@ function FileStatus({ format, row, busy, onRetry }: { format: Format; row: Expor
         <span className="flex items-center gap-1.5 font-semibold text-error-text">
           <Icon as={CircleX} size={16} />
           {t("export.file.failed")}
-          <Button className="ms-1 h-8 px-2.5 text-[13px]" icon={RotateCcw} disabled={busy} onClick={onRetry}>
+          <Button className="ms-1" icon={RotateCcw} disabled={busy} onClick={onRetry}>
             {t("action.retry")}
           </Button>
         </span>
@@ -503,7 +537,7 @@ function FileStatus({ format, row, busy, onRetry }: { format: Format; row: Expor
 function Page({ children }: { children: ReactNode }) {
   return (
     <div className="h-full overflow-auto">
-      <div className="mx-auto grid max-w-[960px] gap-4 px-4 pb-10 pt-6">{children}</div>
+      <div className="mx-auto grid max-w-[960px] gap-4 px-4 pb-10 pt-6 min-[1600px]:max-w-[1160px]">{children}</div>
     </div>
   );
 }

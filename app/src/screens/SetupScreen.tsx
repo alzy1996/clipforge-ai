@@ -48,7 +48,7 @@ export function SetupScreen() {
 
   return (
     <div className="h-full overflow-auto">
-      <div className="mx-auto grid max-w-[760px] gap-6 px-4 pb-10 pt-8">
+      <div className="mx-auto grid max-w-[760px] gap-6 px-4 pb-10 pt-8 min-[1600px]:max-w-[920px]">
         <header className="grid gap-1">
           <h1 className="t-title">{t("setup.title")}</h1>
           <p className="text-text-2">{t("setup.intro")}</p>
@@ -117,7 +117,7 @@ export function SetupScreen() {
               ) : null}
               <span className="flex-1" />
               <Button variant="primary" disabled={hw.loading} onClick={() => setStep(2)}>
-                {verdict === "noGpu" ? t("setup.continueCpu") : t("action.continue")}
+                {hw.error ? t("setup.continueAnyway") : verdict === "noGpu" ? t("setup.continueCpu") : t("action.continue")}
               </Button>
             </Footer>
           </section>
@@ -188,8 +188,16 @@ export function SetupScreen() {
   );
 }
 
+/**
+ * The step's buttons. Sticky at the bottom of the window on a solid panel, so Continue stays in view
+ * even when a warning banner makes the step taller than the window (1280×720, owner review SHOULD-FIX 2).
+ */
 function Footer({ children }: { children: ReactNode }) {
-  return <div className="divider-t mt-1 flex flex-wrap items-center gap-3 pt-4">{children}</div>;
+  return (
+    <div className="divider-t sticky bottom-0 z-[1] -mx-4 -mb-4 mt-1 flex flex-wrap items-center gap-3 rounded-b-panel bg-panel px-4 py-4">
+      {children}
+    </div>
+  );
 }
 
 function HardwareRows({ h }: { h: HardwareReply }) {

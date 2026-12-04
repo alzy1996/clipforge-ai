@@ -41,9 +41,12 @@ export const Player = forwardRef<
     canNext: boolean;
     onPrev: () => void;
     onNext: () => void;
+    /** At the start of the controls row, far from `actions` (Delete: Sam's rule keeps it away from Keep). */
+    lead?: ReactNode;
+    /** At the end of the controls row (Keep). */
     actions?: ReactNode;
   }
->(function Player({ clip, canPrev, canNext, onPrev, onNext, actions }, ref) {
+>(function Player({ clip, canPrev, canNext, onPrev, onNext, lead, actions }, ref) {
   const { t } = useT();
   const transport = engine().transport;
   const fake = transport.kind === "mock";
@@ -180,6 +183,7 @@ export const Player = forwardRef<
             <div className="frame-ov" role="alert">
               <Icon as={TriangleExclamationPoint} size={28} className="text-warn" />
               <p className="font-semibold">{t("review.player.failed")}</p>
+              <p className="max-w-[44ch] text-text-2">{t("review.player.failedHint")}</p>
               <CodeLine code={prev.error.code} />
               <Button icon={RotateCcw} onClick={() => setReload((x) => x + 1)}>
                 {t("review.player.rebuild")}
@@ -213,6 +217,12 @@ export const Player = forwardRef<
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        {lead ? (
+          <>
+            {lead}
+            <span className="mx-1 h-6 w-px flex-none bg-line" aria-hidden="true" />
+          </>
+        ) : null}
         <div dir="ltr" className="flex items-center gap-1">
           <IconButton icon={SkipBack} label={t("action.prevClip")} disabled={!canPrev} onClick={onPrev} {...noMouseFocus} />
           <IconButton

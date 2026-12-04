@@ -24,6 +24,8 @@ export interface Transport {
    * Never launches the file itself. Pass a file when there is one; a folder is shown inside its parent.
    */
   showInFolder(absPath: string): Promise<void>;
+  /** Optional: the folder that holds the app's and the engine's log files ("Show the logs folder"). */
+  logsFolder?(): Promise<string | null>;
   onFileDrop(cb: (paths: string[]) => void): () => void;
   /**
    * Optional: the OS drag is over the window (true) or left it (false).

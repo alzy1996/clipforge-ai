@@ -84,14 +84,17 @@ function signalValue(c: ClipRow, name: string, side: Side): number | null {
   return typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : null;
 }
 
-/** The strongest weighted signals for the clip's side (top `n`, biggest contribution first). */
+/**
+ * The strongest weighted signals for the clip's side (top `n`, biggest contribution first). A signal
+ * that shows as 0.00 added nothing, so it is never listed as a reason.
+ */
 export function topSignals(c: ClipRow, n = 3): SignalBar[] {
   const side = clipSide(c);
   const weights = c.signals?.weights?.[side] ?? {};
   const bars: SignalBar[] = [];
   for (const [name, weight] of Object.entries(weights)) {
     const value = signalValue(c, name, side);
-    if (value === null) continue;
+    if (value === null || Math.round(value * 100) === 0) continue;
     bars.push({ name, value, weight, contribution: weight * value });
   }
   return bars.sort((a, b) => b.contribution - a.contribution || b.value - a.value).slice(0, n);

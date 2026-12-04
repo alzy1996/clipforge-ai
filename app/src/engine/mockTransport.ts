@@ -14,6 +14,7 @@ import {
   clipsFor,
   fixture,
   makeVod,
+  mockArtIndex,
   overallPct,
 } from "./mockData";
 import { buildScenario, type MockJob, type Scenario } from "./mockScenarios";
@@ -414,6 +415,8 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
             lufs: Math.round(lufs * 10) / 10,
             true_peak_db: Math.round(tp * 10) / 10,
             qc_pass: !qcFail,
+            target_lufs: -14,
+            tp_max_db: -1,
             captions: vod?.mic_track == null ? "srt" : "burned",
           });
         }
@@ -466,6 +469,7 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
       mic_track: v.mic_track,
       warnings,
       existing,
+      thumb_path: v.thumb_path ?? null,
     };
   };
 
@@ -763,6 +767,8 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
     } else {
       later(0, pump);
     }
+    // A download already under way: slow and steady (0.3 % of the file a second, about 4.8 MB/s for
+    // whisper), so the screen shows a measured speed and time left while the bar barely moves.
     for (const name of scn.frozenModels ?? []) {
       const m = models.find((x) => x.name === name);
       if (!m) continue;
@@ -773,8 +779,12 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
           total_bytes: m.size_bytes,
           pct: Math.round((m.done_bytes / m.size_bytes) * 1000) / 10,
         });
+      const step = () => {
+        m.done_bytes = Math.min(m.size_bytes - 1, m.done_bytes + Math.round(m.size_bytes * 0.0012 * speed));
+        send();
+      };
       later(30, send);
-      modelTimers.set(name, every(400, send));
+      modelTimers.set(name, every(400, step));
     }
     every(HEARTBEAT_MS, () => {
       const item = current;
@@ -876,6 +886,9 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
     },
     mediaUrl(absPath: string) {
       const base = import.meta.env?.BASE_URL ?? "/";
+      // A recording's picture (cache\<hex>\poster.jpg): the same neutral art, picked by its fingerprint.
+      const poster = /cache[\\/]([0-9a-f]+)[\\/]poster\.jpg$/i.exec(absPath);
+      if (poster) return `${base}mock/thumb-${mockArtIndex(poster[1])}.svg`;
       const m = /(c_[0-9a-f]+)[\\/][^\\/]+$/i.exec(absPath);
       let art = 1;
       if (m) {
@@ -899,6 +912,9 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
     },
     async showInFolder(absPath: string) {
       console.info("[mock] show in folder", absPath);
+    },
+    async logsFolder() {
+      return `${DATA_ROOT}\\logs`;
     },
     onFileDrop: (cb) => drops.add(cb),
     simulateDrop(paths: string[]) {

@@ -109,6 +109,8 @@ describe("MockTransport (the fake engine)", () => {
     const r = await ok.c.call("vod.add", { path: MOCK_NEW_VOD_PATH });
     expect(r.vod_id).toMatch(/^v_/);
     expect(r.game.id).toBe("helldivers2");
+    // Like the engine: the recording's picture sits in its cache folder (docs/02 vod.add).
+    expect(r.thumb_path).toMatch(/[\\/]cache[\\/][0-9a-f]{64}[\\/]poster\.jpg$/);
     const bad = await connect({ scenario: "still-recording" });
     await expect(bad.c.call("vod.add", { path: MOCK_NEW_VOD_PATH })).rejects.toMatchObject({ code: "VOD_STILL_RECORDING" });
   });
@@ -175,5 +177,15 @@ describe("MockTransport (the fake engine)", () => {
     const t = createMockTransport({ latencyMs: 1 });
     open.push({ t, c: new EngineClient(t, { appVersion: "0.1.0", aliveTimeoutMs: 0 }) });
     expect(t.mediaUrl("C:\\data\\proxies\\nothing.jpg")).toMatch(/mock\/thumb-1\.svg$/);
+    expect(t.mediaUrl(`C:\\data\\cache\\${"ab".repeat(32)}\\poster.jpg`)).toMatch(/mock\/thumb-([1-9]|10)\.svg$/);
+  });
+
+  it("lists recordings with their picture, or null when there is none", async () => {
+    const { c } = await connect();
+    const { vods } = await c.call("vod.list", {});
+    expect(vods.length).toBeGreaterThan(1);
+    for (const v of vods) expect(v.thumb_path === null || /poster\.jpg$/.test(v.thumb_path), v.id).toBe(true);
+    expect(vods.some((v) => v.thumb_path === null)).toBe(true);
+    expect(vods.filter((v) => v.thumb_path).every((v) => v.thumb_path!.includes(v.fingerprint.split(":")[1]))).toBe(true);
   });
 });

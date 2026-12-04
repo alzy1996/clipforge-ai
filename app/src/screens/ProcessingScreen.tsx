@@ -28,7 +28,11 @@ import { useApp, type LiveJob } from "../state/store";
 import { useQuery } from "../state/useQuery";
 import { gameKey } from "./HomeScreen";
 
-type StageState = "waiting" | "running" | "done" | "skipped" | "failed" | "cancelled";
+/** notStarted: a stage after the one that failed or stopped; it will not run until Resume. */
+type StageState = "waiting" | "notStarted" | "running" | "done" | "skipped" | "failed" | "cancelled";
+
+/** Below this overall percentage the engine's estimate (elapsed × rest ÷ done) is still a guess. */
+const ETA_FROM_PCT = 10;
 
 interface Loaded {
   job: JobStatusReply;
@@ -48,6 +52,7 @@ function effectiveStatus(d: Loaded, live: LiveJob | undefined): JobStatus {
 
 const STAGE_ICON = {
   waiting: CircleDashed,
+  notStarted: CircleDashed,
   done: CircleCheck,
   skipped: CircleMinus,
   failed: CircleX,
@@ -160,7 +165,8 @@ export function ProcessingScreen() {
       return { state: "running", dur: null, pct: live?.stage === s && live.t > d.at ? (live.stagePct ?? null) : null };
     }
     if (fetched?.status === "skipped") return { state: "skipped", dur: null, pct: null };
-    return { state: "waiting", dur: null, pct: null };
+    const stopped = status === "failed" || status === "cancelled" || status === "interrupted";
+    return { state: stopped ? "notStarted" : "waiting", dur: null, pct: null };
   };
 
   const clipsFound = live?.done && live.t > d.at ? live.done.clips : d.clips;
@@ -171,7 +177,13 @@ export function ProcessingScreen() {
   // Real numbers only (docs/03 §7): no bar until the engine has sent an overall percentage.
   const showBar = (status === "running" || status === "paused" || status === "done") && overall !== null;
   // While paused for memory the banner below says what to do; the header does not repeat it.
-  const etaLine = status === "running" && !paused ? tx(etaMsg(live?.etaS)) : null;
+  // "Working out the time left…" until the estimate means something (an early "About 40 minutes" at 3 % is noise).
+  const etaLine =
+    status === "running" && !paused ? tx(etaMsg(overall !== null && overall >= ETA_FROM_PCT ? live?.etaS : null)) : null;
+  const zeroTips = [
+    ...(d.job.mode !== "both" ? ["proc.zero.tip1"] : []),
+    ...(d.vod?.mic_track == null ? ["proc.zero.tip2"] : []),
+  ];
 
   return (
     <Page>
@@ -237,7 +249,7 @@ export function ProcessingScreen() {
         <Banner
           tone={status === "interrupted" ? "warn" : "info"}
           actions={
-            <Button variant="primary" className="h-9" icon={RotateCcw} busy={busy} onClick={() => void resume()}>
+            <Button variant="primary" icon={RotateCcw} busy={busy} onClick={() => void resume()}>
               {t("action.resume")}
             </Button>
           }
@@ -249,10 +261,14 @@ export function ProcessingScreen() {
       {status === "done" && clipsFound === 0 ? (
         <section className="panel grid gap-3">
           <h2 className="t-section">{t("proc.zero.title")}</h2>
-          <ul className="grid list-disc gap-1 ps-5 text-text-2">
-            <li>{t("proc.zero.tip1")}</li>
-            <li>{t("proc.zero.tip2")}</li>
-          </ul>
+          {/* Only tips that apply: "Try Both" after a one-sided scan, the mic tip when no mic track was found. */}
+          {zeroTips.length ? (
+            <ul className="grid list-disc gap-1 ps-5 text-text-2">
+              {zeroTips.map((k) => (
+                <li key={k}>{t(k)}</li>
+              ))}
+            </ul>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             {d.vod ? (
               <Button variant="primary" icon={ScanSearch} onClick={() => d.vod && void openVod(d.vod.path)}>
@@ -285,13 +301,16 @@ export function ProcessingScreen() {
                     className={cx(
                       st.state === "done" && "text-ok",
                       st.state === "failed" && "text-error",
-                      (st.state === "waiting" || st.state === "skipped" || st.state === "cancelled") && "text-text-3",
+                      (st.state === "waiting" || st.state === "notStarted" || st.state === "skipped" || st.state === "cancelled") &&
+                        "text-text-3",
                     )}
                   />
                 )}
               </span>
               <div className="grid min-w-0">
-                <span className={cx("font-medium", st.state === "waiting" && "text-text-2")}>{t(`stage.${s}`)}</span>
+                <span className={cx("font-medium", (st.state === "waiting" || st.state === "notStarted") && "text-text-2")}>
+                  {t(`stage.${s}`)}
+                </span>
                 {hasKey(lineKey) ? <span className="t-meta text-text-2">{t(lineKey)}</span> : null}
               </div>
               <span
@@ -300,11 +319,12 @@ export function ProcessingScreen() {
                   st.state === "done" && "text-ok",
                   st.state === "failed" && "text-error-text",
                   st.state === "running" && "text-text",
-                  (st.state === "waiting" || st.state === "skipped" || st.state === "cancelled") && "text-text-3",
+                  (st.state === "waiting" || st.state === "notStarted" || st.state === "skipped" || st.state === "cancelled") &&
+                    "text-text-3",
                 )}
               >
                 {st.state === "done" && st.dur !== null ? (
-                  <span className="ltr">{fmtStageTime(st.dur)}</span>
+                  <StageTime sec={st.dur} />
                 ) : st.state === "running" ? (
                   paused ? (
                     t("status.paused")
@@ -356,7 +376,14 @@ export function ProcessingScreen() {
 function Page({ children }: { children: ReactNode }) {
   return (
     <div className="h-full overflow-auto">
-      <div className="mx-auto grid max-w-[760px] gap-4 px-4 pb-10 pt-6">{children}</div>
+      <div className="mx-auto grid max-w-[760px] gap-4 px-4 pb-10 pt-6 min-[1600px]:max-w-[920px]">{children}</div>
     </div>
   );
+}
+
+/** How long a finished stage took: "1:12" (LTR), or words for a sub-second stage ("under 1 s"). */
+function StageTime({ sec }: { sec: number }) {
+  const { tx } = useT();
+  const v = fmtStageTime(sec);
+  return typeof v === "string" ? <span className="ltr">{v}</span> : <>{tx(v)}</>;
 }

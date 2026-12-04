@@ -165,6 +165,8 @@ export interface VodAddReply {
   mic_track: number | null;
   warnings: string[];
   existing: boolean;
+  /** The recording's picture (320×180 JPEG, cache\<fingerprint>\poster.jpg), or null when ffmpeg could not make one. */
+  thumb_path: string | null;
 }
 
 /** A row of `vod.list` (fixture `vods[]`). */
@@ -192,6 +194,8 @@ export interface VodRow {
   created_at: string;
   updated_at: string;
   tracks: (Track & { codec?: string; channels?: number; rate?: number })[];
+  /** The recording's picture, as on `vod.add`; null when there is none yet. */
+  thumb_path: string | null;
 }
 
 export interface VodListReply {
@@ -470,6 +474,9 @@ export interface ExportFileEvent {
   lufs: number | null;
   true_peak_db: number | null;
   qc_pass: boolean;
+  /** The sound check's targets (game profile); null when the file failed before the check. */
+  target_lufs?: number | null;
+  tp_max_db?: number | null;
   captions: CaptionsOutcome;
   /** A file that failed: path is null and error says why. The batch goes on. */
   error?: WireError | null;

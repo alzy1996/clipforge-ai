@@ -8,7 +8,7 @@ import type { ExportFileEvent, Format, HelloReply, JobStatus, VodAddReply, WireE
 import type { Lang, Msg } from "../i18n/format";
 
 export type Screen = "boot" | "setup" | "home" | "processing" | "review" | "export" | "settings" | "reinstall";
-export type SettingsSection = "general" | "output" | "models" | "about";
+export type SettingsSection = "output" | "models" | "about";
 
 export interface EngineView {
   state: EngineState;
@@ -23,8 +23,8 @@ export interface Toast {
   id: number;
   tone: "info" | "ok" | "warn" | "error";
   msg: Msg | string;
-  /** A small detail line, e.g. "code: FFMPEG_FAILED". */
-  detail?: Msg;
+  /** A small detail on one line (middle ellipsis): a file name, or "code: FFMPEG_FAILED". */
+  detail?: Msg | string;
   action?: { label: Msg; run: () => void };
   ms: number;
 }
@@ -68,6 +68,10 @@ export interface LiveModel {
   pct: number;
   phase: "downloading" | "cancelling" | "done" | "failed" | "paused";
   error?: WireError;
+  /** Measured download speed (bytes/s, smoothed over the models.progress events); unset until measured. */
+  rateBps?: number;
+  /** Time left at that speed, seconds; unset until the speed is measured. */
+  etaS?: number;
 }
 
 export type ExportRowState = "queued" | "running" | "saved" | "failed";
@@ -185,7 +189,7 @@ export const useApp = create<State & Actions>()((set) => ({
   screen: "boot",
   jobId: null,
   settingsBack: "home",
-  settingsSection: "general",
+  settingsSection: "output",
   engine: { state: "starting", responsive: true, hello: null, exitCode: null, restarting: false },
   epoch: 0,
   booted: false,

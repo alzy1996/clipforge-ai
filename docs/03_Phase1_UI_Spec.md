@@ -131,9 +131,9 @@
 | Grid | 4 · 8 · 12 · 16 · 24 · 32 px |
 | Panel | radius 16 · padding 16 · gap between panels 12 |
 | Card | radius 12 · padding 8 |
-| Button | radius 10 · height **44 px primary** · 36 px secondary |
+| Button | radius 10 · height **44 px** for every text button (primary, secondary, ghost, in dialogs and rows) |
 | Input / select | radius 8 · height 36 · fill `--raised` · border `--line-input` |
-| Hit area | ≥ 36×36 px even for 16-px icons |
+| Hit area | ≥ 44×44 px even for 16-px icons (icon-only buttons are 44×44) |
 | Window | designed at 1920×1080 · minimum 1280×720 · Windows scaling handled by WebView2 |
 | Narrow (< 1440 px wide) | the right panel folds into a 48-px icon rail + a 320-px slide-over |
 
@@ -233,14 +233,14 @@ A side sheet, 480 px wide (it opens from the left in Arabic).
 
 - **Split:** main row 55 % · timeline 45 % (min 240 px), with a draggable, remembered divider.
 - **Clip cards:** 2 columns.
-  - Thumbnail 16:9 with a keep tick (20 px, 36-px hit area).
+  - Thumbnail 16:9 with a keep tick (20 px, 44-px hit area).
   - Kind icon + score (S_final × 100) + duration.
   - Title, 2 lines, `--text-2`.
   - Selected = 2-px `--playhead` border.
   - Deleted cards hide (Undo toast); "Show deleted" sits in the Sort menu.
 - **Preview:**
   - Plays the proxy MP4 with captions drawn live.
-  - **16:9 | 9:16** segmented (36 px) · CC toggle · prev / play / next.
+  - **16:9 | 9:16** segmented (44 px) · CC toggle · prev / play / next.
   - Timecode `mm:ss.cc / total`, tabular.
   - In 9:16 mode the crop box (or facecam box) is draggable; the position is saved per recording.
 - **Caption style:** font · size · text colour · highlight colour · outline · position. Changes show live in the preview.
@@ -382,7 +382,7 @@ Left nav sections:
 | `review.tabs` | All · Skill · Funny · Marked | الكل · مهارة · مضحكة · مُعلَّمة |
 | `review.why` | Why this clip? | لماذا هذا المقطع؟ |
 | `review.captionStyle` | Caption style | نمط النص |
-| `action.keep` · `action.delete` · `action.undo` | Keep · Delete · Undo | إبقاء · حذف · تراجع |
+| `action.keep` · `action.delete` · `action.undo` | Keep · Delete · Undo | احتفاظ · حذف · تراجع |
 | `action.export` | Export ({n}) | تصدير ({n}) |
 | `export.openFolder` | Open folder | فتح المجلد |
 | `action.cancel` · `action.resume` | Cancel · Resume | إلغاء · استئناف |

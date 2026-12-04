@@ -17,7 +17,7 @@ import { baseName, fmtClock, fmtLength } from "../i18n/format";
 import { useT } from "../i18n/useT";
 import { ClipCard, KIND_CLASS, KIND_ICON } from "../review/ClipCard";
 import { Player, PLAYER_FRAME_S, type PlayerHandle } from "../review/Player";
-import { WhyPanel } from "../review/WhyPanel";
+import { WhyLine, WhyPanel } from "../review/WhyPanel";
 import { clipIn, clipLength, clipSide, isKept } from "../review/why";
 import { call } from "../state/actions";
 import { toastError } from "../state/engineSync";
@@ -331,7 +331,7 @@ export function ReviewScreen() {
           <div className="grid gap-0.5 px-1">
             <div className="flex items-center justify-between gap-2">
               <h1 id="clips-h" className="t-section">
-                {t("review.clips", { n: q.data ? alive.length : "…" })}
+                {t("review.clips", { n: q.data ? clips.length : "…" })}
               </h1>
               {q.data ? <span className="t-meta num text-text-2">{t("review.kept", { n: keptCount })}</span> : null}
             </div>
@@ -343,7 +343,7 @@ export function ReviewScreen() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Segmented
-              label={t("review.clips", { n: alive.length })}
+              label={t("review.clips", { n: clips.length })}
               value={tab}
               onChange={setTab}
               options={(["all", "skill", "funny"] as Tab[]).map((k) => ({
@@ -378,7 +378,7 @@ export function ReviewScreen() {
           ) : (
             <div
               role="listbox"
-              aria-label={t("review.clips", { n: alive.length })}
+              aria-label={t("review.clips", { n: clips.length })}
               className="-m-1 grid min-h-0 grid-cols-2 content-start gap-2 overflow-y-auto p-1"
             >
               {visible.map((c) => (
@@ -416,37 +416,50 @@ export function ReviewScreen() {
                 canNext={idx >= 0 && idx < visible.length - 1}
                 onPrev={() => move(-1)}
                 onNext={() => move(1)}
+                lead={
+                  sel.status === "deleted" ? null : (
+                    <Button variant="ghost" icon={Trash} onClick={() => del(sel)} {...noMouseFocus} aria-keyshortcuts="Delete">
+                      {t("action.delete")}
+                    </Button>
+                  )
+                }
                 actions={
                   sel.status === "deleted" ? (
                     <Button icon={Undo2} onClick={() => void restore(sel)} {...noMouseFocus}>
                       {t("action.restore")}
                     </Button>
                   ) : (
-                    <>
-                      <Button
-                        className="btn-ok"
-                        aria-pressed={isKept(sel)}
-                        icon={Check}
-                        onClick={() => void keep(sel)}
-                        {...noMouseFocus}
-                        aria-keyshortcuts="Enter"
-                      >
-                        {isKept(sel) ? t("action.kept") : t("action.keep")}
-                      </Button>
-                      <Button variant="ghost" icon={Trash} onClick={() => del(sel)} {...noMouseFocus} aria-keyshortcuts="Delete">
-                        {t("action.delete")}
-                      </Button>
-                    </>
+                    <Button
+                      className="btn-ok"
+                      aria-pressed={isKept(sel)}
+                      icon={Check}
+                      onClick={() => void keep(sel)}
+                      {...noMouseFocus}
+                      aria-keyshortcuts="Enter"
+                    >
+                      {isKept(sel) ? t("action.kept") : t("action.keep")}
+                    </Button>
                   )
                 }
               />
+              {!wide ? <WhyLine clip={sel} open={whyOpen} onMore={() => setWhyOpen((o) => !o)} /> : null}
             </>
           ) : q.data ? (
-            <div className="grid flex-1 place-items-center text-text-2">
-              <Empty icon={Clapperboard} title={t("review.pickClip")} />
-            </div>
+            visible.length ? (
+              <div className="grid flex-1 place-items-center text-text-2">
+                <Empty icon={Clapperboard} title={t("review.pickClip")} />
+              </div>
+            ) : (
+              // The list says why it is empty; the preview stays quiet.
+              <div className="flex-1" />
+            )
           ) : (
-            <div className="skel flex-1" />
+            // Loading: the same shapes as the player, on the panel's raised colour so they show.
+            <div className="skel flex min-h-0 flex-1 flex-col gap-3 bg-transparent" role="status" aria-label={t("common.loading")}>
+              <b className="skel-block h-6 w-2/5" />
+              <i className="skel-block min-h-[120px] flex-1" />
+              <b className="skel-block h-11 w-3/5" />
+            </div>
           )}
           <KeysHint />
         </section>

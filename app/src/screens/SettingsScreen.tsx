@@ -1,22 +1,21 @@
 /**
- * S6 Settings, v0.1 (docs/04 §2): General (language) · Output (folder) · AI models (repair) ·
- * About (versions, export logs). Left nav, one section at a time.
+ * S6 Settings, v0.1 (docs/04 §2): Output (folder) · AI models (repair) · About (versions, export
+ * logs). Left nav, one section at a time. The language toggle lives only in the top bar.
  */
-import { ChevronLeft, Cpu, FileArchive, FolderOpen, Info, Languages, RotateCcw } from "lucide-react";
+import { ChevronLeft, Cpu, FileArchive, FolderOpen, Info, RotateCcw } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { ModelList, useModelViews } from "../components/ModelList";
-import { Banner, Button, CodeLine, Icon, Segmented, SkeletonRows, cx } from "../components/ui";
+import { ModelList, noneStarted, useModelViews } from "../components/ModelList";
+import { Banner, Button, CodeLine, Icon, SkeletonRows, cx } from "../components/ui";
 import { engine } from "../engine";
 import { SETTINGS_KEYS } from "../engine/types";
 import { errMsg } from "../i18n/i18n";
 import { useT } from "../i18n/useT";
-import { call, exportLogs, getSetting, setLang, setSetting } from "../state/actions";
+import { call, exportLogs, getSetting, setSetting } from "../state/actions";
 import { toastError } from "../state/engineSync";
 import { useApp, type SettingsSection } from "../state/store";
 import { useQuery } from "../state/useQuery";
 
 const SECTIONS: { id: SettingsSection; icon: typeof Info }[] = [
-  { id: "general", icon: Languages },
   { id: "output", icon: FolderOpen },
   { id: "models", icon: Cpu },
   { id: "about", icon: Info },
@@ -29,7 +28,7 @@ export function SettingsScreen() {
 
   return (
     <div className="h-full overflow-auto">
-      <div className="mx-auto grid max-w-[1040px] grid-cols-[220px_minmax(0,1fr)] items-start gap-6 px-4 pb-10 pt-6">
+      <div className="mx-auto grid max-w-[1040px] grid-cols-[220px_minmax(0,1fr)] items-start gap-6 px-4 pb-10 pt-6 min-[1600px]:max-w-[1160px]">
         <nav aria-label={t("settings.title")} className="sticky top-0 grid gap-1">
           <Button variant="ghost" icon={ChevronLeft} iconFlip className="mb-2 justify-self-start" onClick={closeSettings}>
             {t("action.back")}
@@ -53,7 +52,6 @@ export function SettingsScreen() {
           <h2 id="settings-h" className="t-section">
             {t(`settings.section.${section}`)}
           </h2>
-          {section === "general" ? <General /> : null}
           {section === "output" ? <Output /> : null}
           {section === "models" ? <Models /> : null}
           {section === "about" ? <About /> : null}
@@ -71,25 +69,6 @@ function Row({ title, hint, children, wide }: { title: ReactNode; hint?: ReactNo
         {hint ? <p className="text-text-2">{hint}</p> : null}
       </div>
       {children}
-    </div>
-  );
-}
-
-function General() {
-  const { t, lang } = useT();
-  return (
-    <div>
-      <Row title={t("settings.language")} hint={t("settings.languageHint")}>
-        <Segmented
-          label={t("settings.language")}
-          value={lang}
-          onChange={(l) => setLang(l)}
-          options={[
-            { value: "en", label: <span lang="en">{t("lang.en")}</span> },
-            { value: "ar", label: <span lang="ar">{t("lang.ar")}</span> },
-          ]}
-        />
-      </Row>
     </div>
   );
 }
@@ -134,7 +113,8 @@ function Output() {
           </Banner>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <p className="panel-2 min-h-11 min-w-0 flex-1 px-3 py-2.5 text-[13px]">
+            {/* The path is its own left-to-right block, so a wrapped second line starts at the left in Arabic too. */}
+            <p dir="ltr" className="panel-2 min-h-11 min-w-0 flex-1 px-3 py-2.5 text-start text-[13px]">
               <span className="path">{q.data?.value ?? ""}</span>
             </p>
             {q.data?.isDefault ? <span className="chip">{t("sheet.defaultTag")}</span> : null}
@@ -154,7 +134,8 @@ function Models() {
   const views = useModelViews(q.data?.models);
   return (
     <div className="grid gap-3 pt-1">
-      <p className="text-text-2">{t("settings.modelsHint")}</p>
+      {/* With nothing downloaded, the empty state below already says "downloaded once … offline". */}
+      {q.data && !noneStarted(views) ? <p className="text-text-2">{t("settings.modelsHint")}</p> : null}
       {q.loading ? (
         <SkeletonRows rows={2} thumb={false} height={64} />
       ) : q.error ? (
@@ -183,7 +164,6 @@ function About() {
   const facts: [string, string][] = [
     [t("settings.appVersion"), __APP_VERSION__],
     [t("settings.engineVersion"), hello?.engine_version ?? "–"],
-    [t("settings.protocol"), hello ? String(hello.protocol) : "–"],
   ];
   return (
     <div>

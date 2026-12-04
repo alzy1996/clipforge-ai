@@ -12,6 +12,7 @@
  * plugin-opener revealItemInDir (capability `opener:allow-reveal-item-in-dir` only: it opens
  * Explorer with the item selected and never runs anything; open_path is not granted).
  */
+import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -82,6 +83,8 @@ export function createTauriTransport(): Transport {
       return typeof r === "string" ? r : null;
     },
     showInFolder: (absPath) => revealItemInDir(absPath),
+    // The Rust core and the engine both write their logs to <app local data>\\logs (src-tauri/src/main.rs).
+    logsFolder: async () => join(await appLocalDataDir(), "logs"),
     onFileDrop: (cb) => drops.add(cb),
     onDragHover: (cb) => hovers.add(cb),
   };

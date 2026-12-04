@@ -126,7 +126,8 @@ export async function exportLogs(): Promise<void> {
     const r = await call("logs.export", {});
     S.getState().toastShow({
       tone: "ok",
-      msg: { key: "proc.logsSaved", params: { name: baseName(r.zip_path) } },
+      msg: { key: "proc.logsSaved" },
+      detail: baseName(r.zip_path),
       action: {
         label: { key: "action.showInFolder" },
         run: () => void showInFolder(r.zip_path),

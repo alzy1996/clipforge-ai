@@ -31,9 +31,9 @@ describe("time formatters", () => {
     expect(fmtTimecode(14.25)).toBe("0:14.25");
   });
 
-  it("fmtStageTime: a sub-second stage is <0:01, never 0:00", () => {
-    expect(fmtStageTime(0.075)).toBe("<0:01");
-    expect(fmtStageTime(0)).toBe("<0:01");
+  it("fmtStageTime: a sub-second stage is words (\"under 1 s\"), never 0:00 or <0:01", () => {
+    expect(fmtStageTime(0.075)).toEqual({ key: "proc.stage.underSec" });
+    expect(fmtStageTime(0)).toEqual({ key: "proc.stage.underSec" });
     expect(fmtStageTime(35.785)).toBe("0:35");
   });
 

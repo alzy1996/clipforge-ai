@@ -3,6 +3,7 @@
  * confirm dialogs for destructive actions only, and the engine banner (stopped / restarting /
  * not responding).
  */
+import { MiddleText } from "./MiddleText";
 import { CircleCheck, CircleX, Info, OctagonExclamationPoint, RotateCcw, TriangleExclamationPoint, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/useT";
@@ -38,7 +39,7 @@ export function ToastHost() {
           <Icon as={TOAST_ICON[toast.tone]} size={18} className={TOAST_COLOR[toast.tone]} />
           <div className="min-w-0">
             <p>{tx(toast.msg)}</p>
-            {toast.detail ? <p className="t-meta ltr text-text-3">{tx(toast.detail)}</p> : null}
+            {toast.detail ? <MiddleText text={tx(toast.detail)} className="t-meta text-text-3" /> : null}
           </div>
           {toast.action ? (
             <Button
@@ -93,7 +94,7 @@ export function ConfirmHost() {
           {tx(c.title)}
         </h2>
         {c.body ? (
-          <p id="dlg-body" className="text-text-2">
+          <p id="dlg-body" className="text-balance text-text-2">
             {tx(c.body)}
           </p>
         ) : null}
@@ -109,7 +110,6 @@ export function ConfirmHost() {
           </Button>
           <Button
             variant={c.danger ? "danger" : "primary"}
-            className={c.danger ? undefined : "h-9"}
             onClick={() => {
               close();
               c.onConfirm(checked);
@@ -137,7 +137,7 @@ export function EngineBanner() {
           tone="error"
           icon={OctagonExclamationPoint}
           actions={
-            <Button icon={RotateCcw} onClick={() => void restartEngine()}>
+            <Button variant="primary" icon={RotateCcw} onClick={() => void restartEngine()}>
               {t("action.restart")}
             </Button>
           }
