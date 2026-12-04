@@ -60,7 +60,7 @@ Every screen gets **loading / error / empty** states. Every screen and state is 
 | 2 | **Engine commands the app still needs:** `models.status / download / cancel` (with progress events), `clip.preview` (540p MP4 proxy), `export.start / cancel`, `vod.remove`, `logs.export`. Unit tests for each. | Tests pass; one full VOD #1 run through the protocol (not the command line) |
 | 3 | **Screens S1–S5 wired to the real engine** (VOD #1 on this cloud computer) | Screenshots of every screen + state, EN + AR |
 | 4 | **S0 Setup + S6 Settings:** downloads (resume + SHA-256), hardware check | Screenshots; the Whisper download tested here |
-| 5 | **Windows build in GitHub Actions** (`windows-latest`): embedded Python 3.12 + the engine, FFmpeg LGPL build (checked for libass + HarfBuzz + FriBidi + NVENC), caption fonts, the YAMNet sound model → NSIS installer → private GitHub release. The same CI also runs the engine tests on Windows plus a short synthetic-VOD run. | Green Windows CI + the installer file |
+| 5 | **Windows build in GitHub Actions** (`windows-2025`): portable Python 3.12 + the engine, FFmpeg LGPL build (checked: licence flags, NVENC / AMF / QSV / MF encoders, libass with Arabic shaping), caption fonts, the YAMNet sound model → NSIS installer → private GitHub release. The same CI runs the engine tests on Windows (synthetic VODs through the protocol) on the bundled Python. **As built:** `tools/win/build_bundle.py` + `smoke_bundle.py`, `.github/workflows/windows-build.yml` (docs/02 §15, §20). | Green Windows CI + the installer file |
 | 6 | **Owner review:** an independent reviewer judges the app as Sam would (APPROVED / FIXES / NOT APPROVED). Every must-fix gets fixed. | Review verdict + fixes |
 | 7 | **Sam installs on his RTX 3070** and runs VOD #1 → we measure speed, CUDA Whisper and NVENC, then fix what fails | Sam's ONE verdict line, or a test run over Remote Control |
 
@@ -78,14 +78,13 @@ Every screen gets **loading / error / empty** states. Every screen and state is 
   - `src/screens/`: Setup · Home · JobSheet · Processing · Review · Export · Settings
   - `src/components/`
   - `src-tauri/`: `Cargo.toml`, `tauri.conf.json`, `src/main.rs`, `src/engine.rs` (starts the engine; a Windows Job Object stops it with the app), `capabilities/`, `icons/`
-- `tools/fetch_sidecars.ps1`: FFmpeg LGPL build, pinned version + SHA-256
-- `tools/build_engine.ps1`: embedded Python 3.12 + the engine's wheels (Nuitka comes in P5)
+- ~~`tools/fetch_sidecars.ps1`, `tools/build_engine.ps1`~~ → **as built:** `tools/win/build_bundle.py` (portable CPython 3.12 + hashed wheels + FFmpeg LGPL, pinned + SHA-256; Nuitka comes in P5), `tools/win/smoke_bundle.py`, `tools/win/lock_age.py`
 - `tools/dev_bridge.py`: dev only; lets the browser UI talk to the engine on this cloud computer
 - `.github/workflows/windows-build.yml`
 
 **Changed**
 - `engine/clipforge_engine/`: `engine.py` (new commands), `core.py`, `stages/preview.py` (540p proxy), `models.py` (NVIDIA library pack), `hardware.py` (Windows checks), plus tests
-- `.github/workflows/engine-tests.yml`: adds a Windows test job
+- `.github/workflows/engine-tests.yml`: ~~adds a Windows test job~~ → **as built:** the Windows tests run inside `windows-build.yml` on the bundled Python, so Windows minutes are spent only on a `[win-build]` push
 - `docs/02` §19–§20, `HANDOFF_LATEST.md`
 
 ---

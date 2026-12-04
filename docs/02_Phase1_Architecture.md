@@ -54,18 +54,19 @@
                                             │ stdin / stdout · JSON lines · UTF-8
                                             │ engine runs inside a Windows Job Object
                                             ▼
-┌────────────────────── clipforge-engine.exe (Python 3.12 · Nuitka standalone) ──────┐
+┌──────── engine: portable CPython 3.12 · python -m clipforge_engine (Nuitka: P5) ───┐
 │  protocol loop · work queue (1 heavy task at a time) · SQLite (ONLY writer)        │
 │  INGEST → HEAR → SEE → PICK → WORDS → DIRECTOR → SNAP → PREVIEW ┊ REVIEW ┊ RENDER  │
 └──────┬──────────────────────────┬─────────────────────────────┬────────────────────┘
        │                          │                             │
  clipforge-ffmpeg.exe       whisper worker                clipforge-llm.exe
- clipforge-ffprobe.exe      (same engine exe,             (llama-server, Vulkan build)
+ clipforge-ffprobe.exe      (same engine Python,          (llama-server, Vulkan build)
  decode · frames · encode   --worker whisper;             127.0.0.1 · random port
  NVENC → AMF → QSV → MF     exits → VRAM freed)           + random API key · per job
                                                           · killed in finally
 
- %LOCALAPPDATA%\ClipForge\   clipforge.db · models\ · cache\<vod> · marks\ · logs\
+ %LOCALAPPDATA%\com.tendigital.clipforge\   data: clipforge.db · models\ · cache\<vod> · marks\ · logs\
+ %LOCALAPPDATA%\ClipForge\                  program: ClipForge.exe · engine\ (per-user install)
 ```
 
 How the PRD's 6 agents map to these stages (nothing is lost):
@@ -85,15 +86,15 @@ How the PRD's 6 agents map to these stages (nothing is lost):
 
 | Rule | How |
 |---|---|
-| App ↔ engine without HTTP | The Rust core starts the engine itself (`std::process::Command`, pipes) from the Nuitka standalone folder shipped as app resources — no Tauri shell plugin. JSON lines both ways (review fix B1). No other program can drive the engine. |
+| App ↔ engine without HTTP | The Rust core starts the engine itself (`std::process::Command`, pipes) from the engine bundle shipped as app resources (`<install>\engine\`, started the way its `launch.json` says: portable CPython 3.12 with `-I -u -X utf8 -m clipforge_engine --data-dir <data>`) — no Tauri shell plugin. JSON lines both ways (review fix B1). No other program can drive the engine. |
 | Engine can't outlive the app | Rust core creates a **Job Object** (`KILL_ON_JOB_CLOSE`), starts the engine with `CREATE_NO_WINDOW`, assigns it to the job **before** the `hello` handshake. The engine starts no child process before `hello` → no race. Every child the engine starts (ffmpeg, whisper worker, llama-server) inherits the job. App closes or crashes → all die. |
 | Second safety layer | stdin EOF (parent gone) → engine stops children and exits within 2 s. |
 | The app itself is NOT in the job | So a video player the user opens from ClipForge is not killed when ClipForge closes. |
 | stdout = protocol only | At start the engine keeps a private copy of fd 1 for the protocol and points fd 1 at stderr. Any stray `print` from a library goes to the log, never into the protocol. |
 | Logs | Engine → `logs\engine-YYYYMMDD.log` (7 days). Rust core captures engine stderr (Python tracebacks) into `logs\app-YYYYMMDD.log`. |
-| Hung engine | The engine sends `engine.heartbeat` every 5 s, idle too (§7.1). No line from the engine for 60 s → Rust core calls `TerminateJobObject` (the engine and all its children die together), creates a NEW Job Object, starts the engine again, and the job resumes (§13). 3 restarts within 60 s → the core stops trying and the app shows a Restart button. |
+| Hung engine | The engine sends `engine.heartbeat` every 5 s, idle too (§7.1). No line from the engine for 60 s → Rust core calls `TerminateJobObject` (the engine and all its children die together), creates a NEW Job Object, starts the engine again, and the job resumes (§13). 3 restarts within 60 s → the core stops trying and the app shows a Restart button. Exit code 0 (asked to stop) or 2 (start-up error, `engine.fatal`) is never restarted automatically. |
 | llama-server | Started only in DIRECTOR. `-m <model.gguf> --mmproj <mmproj.gguf> -ngl 99 --device <dGPU> --host 127.0.0.1 --port <free port> --api-key <random 32 bytes> -c 4096 --parallel 1`. `--device` names the discrete GPU from `--list-devices`, so an integrated GPU is never used (flag names checked against the pinned build in P3). Poll `/health` (timeout 120 s). `finally`: terminate → wait 5 s → kill. |
-| Whisper | `clipforge-engine.exe --worker whisper <task.json>` child process. Loads the model once, does all windows, writes JSON, exits → CUDA memory returned. |
+| Whisper | P3: `<engine python> -m clipforge_engine --worker whisper <task.json>` child process (v0.1 runs WORDS in-process). Loads the model once, does all windows, writes JSON, exits → CUDA memory returned. |
 | ffmpeg / ffprobe | One subprocess per operation, args as a list (never a shell string), `-nostdin -hide_banner`, progress read from ffmpeg's own pipe. Unique exe names (review fix B3). |
 | Work queue | **Heavy lane:** jobs + exports, one at a time (GPU). **Light lane:** proxy/thumbnail regeneration and words for a trim extension; runs between heavy steps. The UI shows the queue position. |
 | Cancel | Flag + terminate the current child process → stage marked `cancelled`, partial files deleted. |
@@ -528,7 +529,7 @@ The app uses these exact shapes. Real samples from VOD #1 are in `app/src/engine
 
 ## 8. Data model — SQLite + folders
 
-`%LOCALAPPDATA%\ClipForge\clipforge.db` · WAL · foreign keys ON · **engine = only writer**.
+`<data>\clipforge.db` (data folder: **Folders** below) · WAL · foreign keys ON · **engine = only writer**.
 - Migrations are numbered SQL files, run at start inside a transaction. The DB is backed up first with `VACUUM INTO 'clipforge-backup-v<N>.db'` — a consistent copy in WAL mode (a plain file copy can miss the `-wal` part).
 - Audit: top-level rows carry their own UTC ISO-8601 times (`created_at` / `updated_at` / `started_at` / `finished_at`). `events`, `segments` and `words` are job output and inherit the job's times. A user edit (trim, word fix, keep/delete, title) sets the clip's `updated_by = 'user'` and `updated_at`.
 
@@ -675,7 +676,11 @@ CREATE TABLE models (
 
 **Folders**
 ```
-%LOCALAPPDATA%\ClipForge\
+%LOCALAPPDATA%\ClipForge\                  the program (per-user install, no admin)
+├─ ClipForge.exe · uninstall.exe
+└─ engine\                         python\ · ffmpeg\ · models\yamnet\ · fonts\ · profiles\ · licenses\ · launch.json
+
+%LOCALAPPDATA%\com.tendigital.clipforge\    the data (Tauri app-local-data = --data-dir)
 ├─ clipforge.db (+ -wal, -shm)
 ├─ models\<name>\…                  ~4–5 GB at T1 · ~8 GB at T2 (approx — exact sizes + SHA-256 in the manifest)
 ├─ cache\<fingerprint>\
@@ -689,6 +694,7 @@ CREATE TABLE models (
 Exports → <Videos known folder>\ClipForge\<Game>\<VOD file name>\
           (FOLDERID_Videos — can be redirected, e.g. into OneDrive; see §13)
 ```
+- **Two folders on purpose:** an update replaces the program folder, never the data. The uninstaller's "Delete the application data" box removes exactly the data folder (`%LOCALAPPDATA%\<identifier>`); left unticked, models and jobs stay for a reinstall. `engine/tests/unit/test_paths.py` checks that the engine default, the Tauri identifier and the install mode agree.
 - **Cache rules:**
   - Kept 30 days (setting), with a "Clear cache" button in Settings.
   - Recorded VODs are never touched.
@@ -987,7 +993,7 @@ Videos\ClipForge\Helldivers 2\HELLDIVERS 2_04-12-2024_8-56-29-913\
 | HDR recording (BT.2020 PQ / HLG) | Detected in INGEST. Export tone-maps to BT.709 SDR (`zscale` + `tonemap`, or `libplacebo` — which one our LGPL build has is checked in P2). If neither exists → warning "HDR recording — colours may look washed out". |
 | Windows N / KN (no Media Feature Pack) | S0 checks for it: `h264_mf` and WebView2's H.264 playback need it. Missing → fail row with the install link. |
 | Videos folder redirected (e.g. OneDrive) | The export folder comes from the Windows known-folder API (`FOLDERID_Videos`), never a hard-coded path. Inside OneDrive → one-time warning (upload traffic, files-on-demand) + offer a local folder. |
-| Antivirus flags the engine | Nuitka **standalone folder** (fix B10) + signed MSIX; missing engine → "Repair install" message |
+| Antivirus flags the engine | v0.1 test builds: unsigned installer + plain CPython folder, so SmartScreen warns ("More info → Run anyway"). P5: signed build + Nuitka **standalone folder** (fix B10). Missing engine → "Repair install" message |
 | Model download cut | HTTP Range resume + SHA-256 check |
 
 ---
@@ -999,9 +1005,10 @@ Videos\ClipForge\Helldivers 2\HELLDIVERS 2_04-12-2024_8-56-29-913\
   - The engine opens no port.
   - llama-server binds 127.0.0.1 only, with a random port + random API key, and lives only during DIRECTOR.
 - **Tauri:**
-  - Minimal capabilities and a strict CSP: `default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost; media-src 'self' asset: http://asset.localhost`.
-  - The asset protocol is limited to `%LOCALAPPDATA%\ClipForge\cache\**`.
-  - No shell plugin: the Rust core starts the engine itself (`std::process`) from the bundled Nuitka folder.
+  - Strict CSP: `default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:`. No remote origin anywhere; scripts only from the app itself.
+  - Capabilities: `core:default`, `dialog:allow-open` (file pickers) and `opener:allow-reveal-item-in-dir` ("Show in folder" can only point at a file, never open or run it).
+  - The asset protocol is limited to `$APPLOCALDATA/cache/**` = `%LOCALAPPDATA%\com.tendigital.clipforge\cache\**` (thumbnails + proxies).
+  - No shell plugin: the Rust core starts the engine itself (`std::process`) from the bundled engine folder.
 - **Licence keys (P5):**
   - A free Cloudflare Worker signs an Ed25519 token after the store confirms the key. The app verifies it offline with the public key.
   - The private key lives only in the Worker's secret store, **never in the repo**.
@@ -1009,7 +1016,9 @@ Videos\ClipForge\Helldivers 2\HELLDIVERS 2_04-12-2024_8-56-29-913\
 
   | Component | Licence |
   |---|---|
-  | FFmpeg | LGPL-2.1+, separate exe, notice + source link. GPL build NOT used (no x264). |
+  | FFmpeg | LGPL-3.0+ (BtbN `lgpl-shared` 8.1 build: `--enable-version3`, no `--enable-gpl` / `--enable-nonfree`, checked by `tools/win/smoke_bundle.py`). Separate exes, LICENSE + SOURCE.txt in `engine\ffmpeg\`. GPL build NOT shipped (no x264); CI uses one only to make test media. |
+  | CPython 3.12 (python-build-standalone) | PSF-2.0, with its bundled libraries' licences (`engine\python\LICENSE.txt`) |
+  | Python packages (numpy, onnxruntime, OpenCV, PyAV, CTranslate2, …) | Each one's licence, listed in `engine\licenses\THIRD_PARTY_NOTICES.txt` (made from the wheels' metadata by `build_bundle.py`) |
   | faster-whisper / CTranslate2 | MIT |
   | Whisper weights | MIT |
   | YAMNet | Apache-2.0 |
@@ -1063,19 +1072,25 @@ clipforge-ai/
 │  │  ├─ screens/ Setup · Home · JobSheet · Processing · Review · Export · Settings
 │  │  └─ components/
 │  └─ src-tauri/
-│     ├─ src/ main.rs · engine.rs (std::process spawn + Job Object) · hotkey.rs · tray.rs
-│     ├─ binaries/                   git-ignored; filled by tools/fetch_sidecars.ps1
-│     ├─ installer-hooks.nsh         kills ONLY clipforge-*.exe (fix B3)
-│     └─ tauri.conf.json
+│     ├─ src/ main.rs · engine.rs (spawn from launch.json, watchdog, restarts) · winjob.rs (Job Object) · applog.rs · hotkey.rs + tray.rs (P4)
+│     ├─ capabilities/default.json   core + dialog open + reveal-in-folder, nothing else
+│     ├─ icons/                      our own icon (icon.svg → `tauri icon`)
+│     ├─ engine-dist/                git-ignored; made by tools/win/build_bundle.py → <install>\engine\
+│     ├─ Cargo.toml · Cargo.lock · rust-toolchain.toml
+│     └─ tauri.conf.json             no installer hooks: closing ClipForge.exe ends its Job Object, so engine + ffmpeg end too
 ├─ tools/
-│  ├─ fetch_sidecars.ps1             FFmpeg LGPL + llama.cpp Vulkan, pinned versions + SHA-256
-│  ├─ build_engine.ps1               Nuitka --standalone
+│  ├─ win/build_bundle.py            engine-dist: portable CPython 3.12 + hashed wheels + LGPL ffmpeg + YAMNet + fonts (all pinned, SHA-256)
+│  ├─ win/smoke_bundle.py            starts the bundle like the app; ffmpeg licence + encoders, YAMNet, OCR, libass, Arabic, no .pyc writes
+│  ├─ win/lock_age.py                Cargo.lock: every crate ≥ 14 days old (crates.io publish time)
+│  ├─ win/requirements-test.lock     pytest for the Windows CI run (never shipped)
+│  ├─ dev_bridge.py                  dev only: browser UI ⇄ engine over local HTTP (screenshots on the cloud box)
+│  ├─ fetch_sidecars.ps1             P3: llama.cpp Vulkan, pinned + SHA-256 · build_engine.ps1: P5 (Nuitka)
 │  ├─ yamnet_to_onnx.py              Google yamnet.h5 → yamnet.onnx (SHA-256 pinned, checked vs numpy)
 │  ├─ fetch_fonts.py                 caption fonts + OFL licences (SHA-256 pinned)
 │  └─ scoreboard/                    KEEP / DELETE review page (P2)
 └─ .github/workflows/
    ├─ engine-tests.yml               Linux unit tests on every push/PR
-   └─ windows-build.yml              P5
+   └─ windows-build.yml              bundle → smoke → engine tests on the bundled Python → NSIS installer → private pre-release ([win-build] in the commit message)
 ```
 
 ---
@@ -1227,3 +1242,9 @@ How it was measured:
 | 2026-12-04 | §7.1 / §14: the `cuda` pack = cuBLAS + cuDNN, first-launch setup about 2.9 GB | **cuBLAS only.** Measured on the CTranslate2 4.9.0 Windows wheel: `ctranslate2.dll` loads only `nvcuda.dll` + `cublas64_12.dll` (cudart is static) and has 0 cuDNN references; `cublas64_12.dll` needs only `cublasLt64_12.dll`. Setup ≈ 2.2 GB (Whisper 1.62 GB + 553 MB). GPU Whisper with this pack is checked on Sam's RTX 3070 (App first step 7). |
 | 2026-12-04 | §3: `engine.heartbeat` only while busy | **Every 5 s, idle too,** with the current job / batch and downloads. The app can then tell a hung engine from an idle one; the core restarts it after 60 s with no line. |
 | 2026-12-04 | §7: `job.paused {key, params}` | Full shape `{job_id, stage, key, params{need_gb, free_gb}}`, sent every 5 s while Whisper waits for video memory; the next `job.progress` clears it (§7.1). |
+| 2026-12-04 | §8 / §14: data in `%LOCALAPPDATA%\ClipForge` | **Data = `%LOCALAPPDATA%\com.tendigital.clipforge`** (Tauri's app-local-data, named after the app identifier). The per-user installer puts the program in `%LOCALAPPDATA%\ClipForge` (product name), so data there would sit inside the program folder, and the uninstaller's "delete app data" box removes `%LOCALAPPDATA%\<identifier>`. Checked by `engine/tests/unit/test_paths.py`. |
+| 2026-12-04 | §15 (row above): `build_engine.ps1` packs an embedded Python | **`tools/win/build_bundle.py`** (runs in CI): CPython 3.12.16 from python-build-standalone (no installer, no registry), the 31 hashed wheels of `engine/requirements-win.lock`, FFmpeg 8.1 `lgpl-shared` with renamed exes, YAMNet, fonts, profiles; `.pyc` compiled at build time (checked-hash), so nothing is written into the program folder at run time. `launch.json` is the one description of how to start it, read by the Rust core and by `smoke_bundle.py`. Measured: 5,693 files, 686 MB, longest install path 211 characters (limit 259, 20-letter user name). |
+| 2026-12-04 | §14: CSP without `style-src` / `font-src`; asset scope `%LOCALAPPDATA%\ClipForge\cache` | Added for the UI shell: `style-src 'self' 'unsafe-inline'` (React `style={…}` attributes), `font-src 'self' data:` and `img-src … data: blob:` (assets Vite inlines as `data:` URLs, pictures made in the page), `media-src … blob:`. Still no remote origin. Asset scope follows the data folder: `$APPLOCALDATA/cache/**`. The owner review loads the built UI under this CSP and checks for violations (App first step 6). |
+| 2026-12-04 | §14: FFmpeg LGPL-2.1+ | The BtbN `lgpl-shared` build is configured with `--enable-version3`, so it is **LGPL-3.0+**. The smoke test fails the build if `--enable-gpl` or `--enable-nonfree` ever shows up. |
+| 2026-12-04 | — (new rule) | **Every pinned dependency is at least 14 days old when it is locked**, so a bad release has time to be found and yanked first. Python: `uv pip compile --exclude-newer 2026-11-20T23:59:59Z` (header of `engine/requirements-win.lock`). Rust: `tools/win/lock_age.py` reads each crate's publish time from the crates.io index; 29 crates were moved back to their last version before the cut-off; toolchain 1.97.0 (`rust-toolchain.toml`). npm: the UI lock (App first step 1). **One exception:** `pin-project-lite` 0.2.19 (published 2026-12-02): a soundness fix, and its maintainer yanked every 0.2.7–0.2.18 (tokio and hyper need ≥ 0.2.11). The 0.2.18 → 0.2.19 diff was read: macro code only, no build script, no dependencies, no file / process / network calls. |
+| 2026-12-04 | §3: restart rules | The Rust core restarts the engine after an unexpected exit or a 60-s silence (Job Object terminated first, so no ffmpeg is left behind); exit code 0 or 2 is not restarted; 3 deaths within 60 s → it stops and the UI's Restart button calls `engine_restart`. Engine stderr goes to `logs\app-YYYYMMDD.log` (UTC, 7 days). |

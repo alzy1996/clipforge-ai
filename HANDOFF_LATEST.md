@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-04 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → building the v0.1 Windows app (`docs/04`, steps 1–2 in progress) · **AI credits spent:** 0
+**Updated:** 2026-12-04 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → building the v0.1 Windows app (`docs/04`: step 2 done, steps 1 + 5 in progress) · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -11,7 +11,7 @@
 | Phase 1 — architecture + UI spec (text only) | **APPROVED** 2026-12-03 (`docs/02`, `docs/03`) |
 | Phase 1 — clickable UI preview | LIVE (private artifact, link in §2) |
 | Phase 2 — Clip Brain v0 (command line) | **APPROVED** 2026-12-04. All 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC, **Sam: 10 / 10 KEEP** (pass mark ≥ 6 / 10). PR #1 merged. |
-| **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04 · step 2 **DONE** (engine commands + dev bridge, all unit-tested; VOD #1 run end to end through the app protocol) · **BUILDING:** step 1 (app shell), then step 3 (screens on the real engine) |
+| **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04 · step 2 **DONE** (engine commands + dev bridge, all unit-tested; VOD #1 run end to end through the app protocol) · step 5 **WRITTEN** (Rust shell, engine bundle + smoke test, Windows CI → private pre-release; Windows type-check clean, first CI run waits for the app shell) · **BUILDING:** step 1 (app shell), then step 3 (screens on the real engine) |
 | Phases 3–5 | NOT STARTED. New order (Sam, 2026-12-04): App first → P3 vision → the rest of P4 + P5 (`docs/01` §9). |
 
 ## 2. Links
@@ -92,7 +92,7 @@
 - **My frame check was wrong on 4:**
   - I called #4, #5, #9, #2 strong, and #6, #8, #10 (mostly running through fog) and #3 (dark, little motion) weak. Sam kept all 10.
   - So "running only = weak" is not a drop rule. DIRECTOR (P3) must agree with Sam's labels before it drops anything; VOD #1's 10 KEEP clips are its first test set (`docs/02` §20).
-- **Tests:** 241 engine unit tests pass. CI runs them on engine changes (fonts are fetched and cached in CI).
+- **Tests:** 278 engine unit tests pass (2026-12-04). CI runs them on engine changes (fonts are fetched and cached in CI).
 
 ## 6. Method that worked
 - **VOD #1 download:** Sam's WeTransfer link. The allow-list got `wetransfer.com` + `download.wetransfer.com` (Sam approved). The file is read-only at `/home/user/clipforge-vods/` (outside both repos; lost when the session ends).
@@ -107,6 +107,13 @@
   - Publish privately in ≤ 64 MB parts with the `db` + `user` capabilities; details are in the script's header.
   - `vod1_extra.json` holds the VOD #1 measured extras and page words.
 - **Browser UI on the real engine (dev only):** `engine/.venv/bin/python tools/dev_bridge.py --data-dir <data> --media-root <vod folder> --media-root <export folder> --pick-video <vod> --pick-folder <export folder>`. It runs the engine and serves `ws://127.0.0.1:8792/engine` + `/media` (Range) for the app's dev transport. Only the vite origins (`localhost:5173` / `:4173`) and Host `127.0.0.1` / `localhost` are let in.
+- **Windows build (step 5):**
+  - Folders: program `%LOCALAPPDATA%\ClipForge` (per-user NSIS), data `%LOCALAPPDATA%\com.tendigital.clipforge` (= Tauri identifier = engine `--data-dir`).
+  - `python3.12 tools/win/build_bundle.py --out <dir> --yamnet <yamnet dir> --fonts engine/assets/fonts` makes the bundle (works on Linux too: 5,693 files, 686 MB, about 25 s with a warm cache).
+  - `python3 tools/win/smoke_bundle.py --bundle <dir> --host-tools` tries the smoke test on Linux (the ffmpeg checks then fail on purpose: the host ffmpeg is GPL).
+  - Rust: `cd app/src-tauri && cargo check --target x86_64-pc-windows-msvc --locked` (needs `app/dist/index.html` and `engine-dist/launch.json` placeholders, both git-ignored).
+  - Pins: every dependency ≥ 14 days old. `python3 tools/win/lock_age.py app/src-tauri/Cargo.lock --cutoff <date> --allow pin-project-lite@0.2.19` (the one exception, `docs/02` §20).
+  - CI: a push whose commit message contains `[win-build]` runs `.github/workflows/windows-build.yml` → private pre-release `v0.1.0-test.<run>`.
 - **Earlier methods** (keyframe scan with passthrough, loudness test, YAMNet level check at −35 LUFS, OCR text-presence trigger): `docs/02` §18–§20.
 
 ## 7. Open issues
@@ -116,7 +123,7 @@
    - VOD #1's mic track (track 2) was silent, so Sam checks the recorder's separate-mic-track setting first.
 4. **720p sources look soft in 9:16** (×2.67). Layout C keeps more detail; the UI warns before export.
 5. **CUDA / NVENC paths are untested** (no GPU here). The first run on Sam's RTX 3070 measures them.
-6. **Windows LGPL ffmpeg build** must have libass + HarfBuzz + FriBidi. Checked when the sidecars are fetched (P4/P5).
+6. **Windows LGPL ffmpeg build** (BtbN 8.1 `lgpl-shared`): the smoke test checks its licence flags, the four hardware encoders, and renders Arabic through libass. First real check = the first Windows CI run. On a PC without NVIDIA / AMD / Intel encoders it needs Media Foundation (missing on Windows N without the Media Feature Pack).
 7. **VOD #1 file-name date** is ambiguous (04-12-2024). It only matters for MARK IT matching.
 8. **Before Phase 5:** payout platform (does it pay out to Oman?) and the brand name. **Phase 5:** an AMD / Intel test PC.
 9. **Artifact thumbnails:** none set. Sam can set one from each artifact's Share menu.
@@ -126,13 +133,15 @@
     - The installer is unsigned (SmartScreen warning).
     - First launch downloads about 2.2 GB, measured: Whisper 1,622 MB + cuBLAS 553 MB (2 DLLs kept). cuDNN is not needed: the CTranslate2 4.9.0 Windows build never loads it.
     - GitHub Actions minutes.
-    - The engine ships as embedded Python (Nuitka comes in P5).
+    - The engine ships as portable CPython 3.12 (Nuitka comes in P5).
+12. **Pin exception:** `pin-project-lite` 0.2.19 is 2 days old (soundness fix; all older 0.2.x yanked). Re-run `tools/win/lock_age.py` after 2026-12-16 and drop the `--allow`.
+13. **First Windows CI run** costs about 25–35 min × 2 (Windows rate). Report the minutes used after it.
 
 ## 8. Next steps
 1. ~~**Sam:** mark the 10 VOD #1 clips~~ **DONE** 2026-12-03: all 10 KEEP (on the page + pasted in chat; also stored in the job with `clipforge label`).
 2. **Sam:** send **VOD #2**: 20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed. The VOD #1 WeTransfer link expires **2026-12-06**.
 3. ~~**Sam:** APPROVED the App first plan~~ **DONE** 2026-12-04. (~~APPROVED Phase 2~~ done 2026-12-04 · ~~MERGE PR #1~~ done 2026-12-03.)
-4. **Claude (in progress):** App first steps 1–7 (`docs/04` §3). Step 2 done (contract: `docs/02` §7.1, real VOD #1 replies: `app/src/engine/fixtures/vod1_samples.json`). Step 1 app shell in progress. Then screens on the real engine with screenshots EN + AR, the Windows installer, owner review, and Sam's test on his RTX 3070.
+4. **Claude (in progress):** App first steps 1–7 (`docs/04` §3). Step 2 done (contract: `docs/02` §7.1, real VOD #1 replies: `app/src/engine/fixtures/vod1_samples.json`). Step 5 written (Rust shell + bundle + CI). Step 1 app shell in progress (UI agent, branch `ui-work`); once merged → first `[win-build]` run. Then screens on the real engine with screenshots EN + AR, owner review, and Sam's test on his RTX 3070.
 5. **Claude, on VOD #2:**
    - Run the full job and build scoreboard #2.
    - Measure funny precision against the pass mark (≥ 6/10 KEEP).
