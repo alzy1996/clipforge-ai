@@ -113,16 +113,29 @@ describe("MockTransport (the fake engine)", () => {
     await expect(bad.c.call("vod.add", { path: MOCK_NEW_VOD_PATH })).rejects.toMatchObject({ code: "VOD_STILL_RECORDING" });
   });
 
-  it("exports: progress, one export.file per file, then export.done", async () => {
+  it("exports: one export.progress as each file starts, one export.file per file, then export.done", async () => {
     const { c } = await connect();
     const { clips } = await c.call("clips.list", { job_id: JOB_IDS.vod1 });
     const ids = clips.filter((x) => x.status === "kept").slice(0, 2).map((x) => x.id);
     const files: EventMap["export.file"][] = [];
-    const off = c.on("export.file", (f) => files.push(f));
+    const order: string[] = [];
+    const offFile = c.on("export.file", (f) => {
+      files.push(f);
+      order.push(`file ${f.clip_id} ${f.format}`);
+    });
+    const starts: EventMap["export.progress"][] = [];
+    const offProgress = c.on("export.progress", (p) => {
+      starts.push(p);
+      order.push(`start ${p.clip_id} ${p.format}`);
+    });
     const done = waitFor(c, "export.done");
     const r = await c.call("export.start", { clip_ids: ids, formats: ["16x9", "9x16"], layout: "A", out_dir: "C:\\Out" });
     const d = await done;
-    off();
+    offFile();
+    offProgress();
+    expect(order).toEqual(files.flatMap((f) => [`start ${f.clip_id} ${f.format}`, `file ${f.clip_id} ${f.format}`]));
+    // like the engine: the files done so far, no percent inside a file
+    expect(starts.map((p) => [p.files_done, p.files_total, p.overall_pct])).toEqual([[0, 4, 0], [1, 4, 25], [2, 4, 50], [3, 4, 75]]);
     expect(d.batch_id).toBe(r.batch_id);
     expect(d.files_ok + d.files_failed).toBe(4);
     expect(files).toHaveLength(4);

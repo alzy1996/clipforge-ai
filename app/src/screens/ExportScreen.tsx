@@ -14,7 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Banner, Bar, Button, CodeLine, Empty, Icon, Segmented, Spinner, cx } from "../components/ui";
+import { Banner, Bar, Button, CodeLine, DelayedSpinner, Empty, Icon, Segmented, Spinner, cx } from "../components/ui";
 import { devOnce } from "../dev/deepLink";
 import { engine } from "../engine";
 import { SETTINGS_KEYS, type ClipRow, type Format, type Layout916 } from "../engine/types";
@@ -444,10 +444,12 @@ function FileStatus({ format, row, busy, onRetry }: { format: Format; row: Expor
   let body: ReactNode = <span className="t-meta text-text-3">–</span>;
   if (row?.state === "queued") body = <span className="t-meta text-text-2">{t("export.queued")}</span>;
   else if (row?.state === "running") {
+    // The engine reports a file as it starts and once it is saved, with no percent in between
+    // (docs/02 §7), so a running file shows a word, plus a spinner after 1 s (docs/03 §7: real numbers only).
     body = (
-      <span className="flex items-center gap-2">
-        <Bar pct={row.pct} small className="w-24" />
-        <span className="t-meta num ltr text-text">{fmtPct(row.pct)}</span>
+      <span className="t-meta flex min-h-6 items-center gap-2 text-text">
+        <DelayedSpinner size={16} />
+        {t("export.running")}
       </span>
     );
   } else if (row?.state === "saved" && row.file) {

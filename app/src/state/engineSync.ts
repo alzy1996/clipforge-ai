@@ -242,9 +242,9 @@ export function startEngineSync(client: EngineClient): () => void {
         const key = rowKey(e.clip_id, e.format);
         const rows = { ...s.rows };
         const r = rows[key];
-        const filePct = Math.max(0, Math.min(99, ((e.overall_pct * e.files_total) / 100 - e.files_done) * 100));
+        // One export.progress per file, as it starts (docs/02 §7): there is no percent inside a file.
         if (r && r.batchId === e.batch_id && (r.state === "queued" || r.state === "running")) {
-          rows[key] = { ...r, state: "running", pct: filePct };
+          rows[key] = { ...r, state: "running", pct: 0 };
         }
         return {
           rows,

@@ -349,7 +349,8 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
     return `${outDir}\\Helldivers2_${kind}_${String(c.rank ?? 0).padStart(2, "0")}_${mmss}_${fmt}.mp4`;
   };
 
-  const progress = (b: Batch, filePct: number) => {
+  // Like the engine (docs/02 §7): one export.progress as each file starts, no percent inside a file.
+  const progress = (b: Batch) => {
     const f = b.files[Math.min(b.done, b.files.length - 1)];
     event("export.progress", {
       batch_id: b.id,
@@ -357,7 +358,7 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
       format: f.format,
       files_done: b.done,
       files_total: b.files.length,
-      overall_pct: Math.round(((b.done + filePct / 100) / b.files.length) * 1000) / 10,
+      overall_pct: Math.round((b.done / b.files.length) * 1000) / 10,
     });
   };
 
@@ -378,13 +379,13 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
         release(b);
         return;
       }
+      if (filePct === 0) progress(b);
       if (scn.exportPlan === "freeze" && b.done === 2 && filePct >= 40) {
-        // Stays at this point (stable screenshots); progress repeats.
-        const id = every(400, () => (b.token === my ? progress(b, 40) : stopEvery(id)));
+        // Stays on this file (stable screenshots); its start event repeats.
+        const id = every(400, () => (b.token === my ? progress(b) : stopEvery(id)));
         return;
       }
       filePct = Math.min(100, filePct + (100 * tickMs * speed) / perFileMs);
-      progress(b, filePct);
       if (filePct >= 100) {
         const f = b.files[b.done];
         const qcFail = scn.exportPlan === "qc-fail" && b.done === 1;
