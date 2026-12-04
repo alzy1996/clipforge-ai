@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-use crate::applog::AppLog;
+use crate::applog::{engine_info_line, AppLog};
 #[cfg(windows)]
 use crate::winjob::Job;
 
@@ -383,6 +383,7 @@ fn pump_stderr(err: impl Read, log: &AppLog) {
         buf.clear();
         match r.read_until(b'\n', &mut buf) {
             Ok(0) | Err(_) => break,
+            Ok(_) if engine_info_line(&buf) => {} // already in the engine's own log
             Ok(_) => log.line("engine", &String::from_utf8_lossy(&buf)),
         }
     }
