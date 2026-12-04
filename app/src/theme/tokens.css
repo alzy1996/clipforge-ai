@@ -1,0 +1,55 @@
+/*
+ * Colour, type and motion tokens from docs/03 §3–§5 and §12.
+ * Measured from Sam's reference: bg, panel, panel-2, raised, btn, video, audio, captions, playhead.
+ * Every text pair the UI uses passes WCAG AA (docs/03 §3). Mapped into Tailwind in index.css.
+ */
+:root {
+  color-scheme: dark;
+
+  --bg: #141517;
+  --panel: #18191b;
+  --panel-2: #1d1e20;
+  --raised: #222627;
+  --selected: #26282d;
+  --line: #2e3036;
+  --line-input: #6b6e76;
+
+  --text: #f2f3f5;
+  --text-2: #b1b2b4;
+  --text-3: #969799;
+
+  --btn: #ffffff;
+  --btn-hover: #e4e5e8;
+
+  --video: #8a35e4;
+  --video-edge: #b07cf3;
+  --audio: #3393af;
+  --audio-text: #3ba0bd;
+  --captions: #1d9bc1;
+  --playhead: #fc7827;
+  --funny: #ffd60a;
+  --ok: #34c77b;
+  --warn: #f5b841;
+  --error: #f0524f;
+  --error-text: #f36a67;
+  --focus: #ffffff;
+
+  /* Latin (and every digit) from Inter, Arabic letters from Cairo (docs/03 §4). */
+  --font-ui: "Inter", "Cairo", system-ui, sans-serif;
+
+  --r-panel: 16px;
+  --r-card: 12px;
+  --r-btn: 10px;
+  --r-input: 8px;
+
+  --dur-fast: 150ms;
+  --dur: 200ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+  }
+}
