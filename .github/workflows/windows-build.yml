@@ -94,7 +94,7 @@ jobs:
         run: python tools/win/build_bundle.py --out "$BUNDLE" --yamnet "$RUNNER_TEMP/assets/yamnet" --fonts "$RUNNER_TEMP/assets/fonts"
       - name: Smoke test the bundle the way the app starts it (launch.json)
         run: |
-          mkdir -p "$RUNNER_TEMP/out"
+          mkdir -p "$(cygpath -u "$RUNNER_TEMP")/out"
           python tools/win/smoke_bundle.py --bundle "$BUNDLE" --report "$RUNNER_TEMP/out/smoke.json"
 
       - name: Test tools (GPL ffmpeg makes the synthetic test media; pytest from the hashed lock)
@@ -144,7 +144,7 @@ jobs:
 
       - name: Collect
         run: |
-          out="$RUNNER_TEMP/out"
+          out="$(cygpath -u "$RUNNER_TEMP")/out"
           cp app/src-tauri/target/release/bundle/nsis/*-setup.exe "$out/"
           cp "$BUNDLE/BUNDLE.json" "$out/BUNDLE.json"
           cd "$out" && sha256sum *-setup.exe BUNDLE.json smoke.json > SHA256SUMS.txt && cat SHA256SUMS.txt
@@ -159,15 +159,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"
           tag="v0.1.0-test.${{ github.run_number }}"
           {
             echo "Test build of \`${GITHUB_SHA::7}\` from \`${GITHUB_REF_NAME}\`. Not signed: Windows SmartScreen says"
             echo "\"Windows protected your PC\" - choose More info, then Run anyway."
             echo
             echo '```'
-            cat "$RUNNER_TEMP/out/SHA256SUMS.txt"
+            cat "$T/out/SHA256SUMS.txt"
             echo '```'
-          } > "$RUNNER_TEMP/notes.md"
+          } > "$T/notes.md"
           gh release create "$tag" --prerelease --target "$GITHUB_SHA" \
-            --title "ClipForge 0.1.0 test ${{ github.run_number }}" --notes-file "$RUNNER_TEMP/notes.md" \
-            "$RUNNER_TEMP"/out/*
+            --title "ClipForge 0.1.0 test ${{ github.run_number }}" --notes-file "$T/notes.md" \
+            "$T"/out/*
