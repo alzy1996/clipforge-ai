@@ -3,11 +3,11 @@
 - stdout: the engine writes the protocol to a private copy of fd 1 and points fd 1 at stderr, so a
   stray print from any library lands in the log, never in the protocol.
 - stdin: the engine reads the protocol from a private copy of fd 0 and points fd 0 (and, on Windows,
-  the process's standard input handle) at NUL. On Windows a synchronous read that is waiting on a pipe
-  holds that pipe: every other call on it waits until the read returns, and the start-up code of a
-  DLL's C runtime asks for the type of the standard input handle. So the first `import numpy` on a
-  command thread waited for the app's next command (Windows CI run 4: `system.hardware` no reply in
-  300 s, `vod.add` no reply in 20 s). Child processes now inherit NUL, never the protocol pipe.
+  the process's standard input handle) at NUL. Windows CI run 4: while the main thread waited in a
+  read of the stdin pipe, the first commands to load numpy on their thread never answered
+  (`system.hardware` no reply in 300 s, `vod.add` none in 20 s); with this module they do (run 7).
+  Which call waited on the pipe is not known yet: `GetFileType` on it does not (measured in run 7).
+  Child processes now inherit NUL, never the protocol pipe.
 
 Call `protect_protocol()` first, before any thread starts or any library loads.
 """
