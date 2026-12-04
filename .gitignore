@@ -76,3 +76,8 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# --- Windows build (tools/win/build_bundle.py) ---
+/app/src-tauri/engine-dist/
+/app/src-tauri/gen/
+/.wincache/
