@@ -42,8 +42,12 @@ jobs:
         working-directory: app/src-tauri
     steps:
       - uses: actions/checkout@v4
-      - name: WebKitGTK and friends (Tauri's Linux backend)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.1-dev librsvg2-dev
+      - name: WebKitGTK and friends (Tauri's Linux backend); llvm for llvm-rc
+        # The Windows type check compiles the app's Windows resource file (icon, version) with llvm-rc
+        # (embed-resource, via tauri-build); Ubuntu's `llvm` package puts it on PATH.
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.1-dev librsvg2-dev llvm
+          command -v llvm-rc
       - name: Rust toolchain (rust-toolchain.toml)
         run: |
           ch=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
