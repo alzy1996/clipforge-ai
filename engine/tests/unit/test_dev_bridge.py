@@ -125,9 +125,10 @@ class WsClient:
 def test_round_trip_restart_and_media(bridge):
     port, media = bridge
     ws = WsClient(port)
-    ws.until(lambda m: m.get("_bridge") == "started")
+    # Like the Tauri core: no "started" for the engine this connection found, so the app says hello once.
     ws.send({"v": 1, "id": "t1", "cmd": "hello", "args": {"app_version": "test"}})
-    assert ws.until(lambda m: m.get("id") == "t1")["ok"] is True
+    first = ws.until(lambda m: m.get("id") == "t1" or "_bridge" in m)
+    assert first.get("id") == "t1" and first["ok"] is True, first
 
     ws.send({"_bridge": "restart"})
     assert ws.until(lambda m: m.get("_bridge") == "exit")["code"] == 0
