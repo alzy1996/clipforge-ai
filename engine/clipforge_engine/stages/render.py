@@ -227,6 +227,8 @@ def render_rows(ctx, rows: list[dict[str, Any]], formats: list[str], layout: str
     ar_check: dict[str, Any] | None = None
     summary: dict[str, Any] = {"encoder": enc, "layout": layout, "folder": str(folder), "clips": []}
     for r in rows:
+        if on_start and formats:
+            on_start(r, formats[0])  # the row's first file starts with its loudness passes (seconds)
         t_in, t_out = common.final_span(r)
         n_frames = max(1, round((t_out - t_in) * rate))
         dur = n_frames / rate
@@ -248,8 +250,8 @@ def render_rows(ctx, rows: list[dict[str, Any]], formats: list[str], layout: str
         clip_sum: dict[str, Any] = {"clip_id": r["id"], "rank": r["rank"], "kind": r["kind"], "in": t_in, "out": t_out,
                                     "frames": n_frames, "audio": audio, "lang": lang, "words": len(words),
                                     "captions": captions, "exports": []}
-        for fmt in formats:
-            if on_start:
+        for i, fmt in enumerate(formats):
+            if on_start and i:
                 on_start(r, fmt)
             chain, ow, oh = video_chain(fmt, layout, w, h, float(vert.get("crop_x", 0.5)), rcfg["vertical"])
             key = "169" if fmt == "16x9" else f"916_{layout}"

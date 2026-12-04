@@ -244,10 +244,12 @@ class Core:
         return self.store.one("SELECT * FROM jobs WHERE id=?", (job_id,))
 
     def enqueue(self, job_id: str, kind: str = "job") -> int:
-        """Put a job (or an export batch) on the heavy lane. Returns its queue position (1 = next/now)."""
+        """Put a job (or an export batch) on the heavy lane. Returns its queue position, counted like
+        `job.status`: 0 = the lane was idle and it starts now, n = n-th in line (the UI shows "queued"
+        only for n > 0)."""
         with self._qlock:
             self._queue.append((kind, job_id))
-            pos = len(self._queue) + (1 if self._current else 0)
+            pos = len(self._queue) - (0 if self._current else 1)
             if not self._worker or not self._worker.is_alive():
                 self._worker = threading.Thread(target=self._work, name="heavy-lane", daemon=True)
                 self._worker.start()

@@ -96,7 +96,7 @@ How the PRD's 6 agents map to these stages (nothing is lost):
 | llama-server | Started only in DIRECTOR. `-m <model.gguf> --mmproj <mmproj.gguf> -ngl 99 --device <dGPU> --host 127.0.0.1 --port <free port> --api-key <random 32 bytes> -c 4096 --parallel 1`. `--device` names the discrete GPU from `--list-devices`, so an integrated GPU is never used (flag names checked against the pinned build in P3). Poll `/health` (timeout 120 s). `finally`: terminate → wait 5 s → kill. |
 | Whisper | P3: `<engine python> -m clipforge_engine --worker whisper <task.json>` child process (v0.1 runs WORDS in-process). Loads the model once, does all windows, writes JSON, exits → CUDA memory returned. |
 | ffmpeg / ffprobe | One subprocess per operation, args as a list (never a shell string), `-nostdin -hide_banner`, progress read from ffmpeg's own pipe. Unique exe names (review fix B3). |
-| Work queue | **Heavy lane:** jobs + exports, one at a time (GPU). **Light lane:** proxy/thumbnail regeneration and words for a trim extension; runs between heavy steps. The UI shows the queue position. |
+| Work queue | **Heavy lane:** jobs + exports, one at a time (GPU). **Light lane:** proxy/thumbnail regeneration and words for a trim extension; runs between heavy steps. The UI shows the queue position: `queue_position` (from `job.start`, `job.resume`, `job.status`, `export.start`) is 0 when the item runs now and n when it is n-th in line; the UI shows "queued" only for n > 0. |
 | Cancel | Flag + terminate the current child process → stage marked `cancelled`, partial files deleted. |
 | Resume | Each stage writes its artifact to `tmp\` then renames it into place (atomic) and records a `stage_runs` row. On restart, finished stages with a valid artifact are skipped. |
 | User files | VODs are **read-only**. The engine never writes, moves or renames them. |
@@ -450,7 +450,7 @@ The four lines are, in order: a command from the app, a success reply, an error 
 | `models.status` · `models.download` · `models.cancel` | → model list · progress via events (exact shapes: §7.1) |
 | `vod.add` | `{path}` → `{vod_id, probe, game{id,source,confidence}, tracks[{index,role,lufs}], warnings[keys]}` |
 | `vod.list` · `vod.remove` | `{vod_id, delete_cache}` |
-| `job.start` | `{vod_id, mode, formats, game_id?, mic_track?, caption_lang}` → `{job_id}` |
+| `job.start` | `{vod_id, mode, formats, game_id?, mic_track?, caption_lang}` → `{job_id, queue_position}` |
 | `job.cancel` · `job.resume` · `job.status` | `{job_id}` |
 | `clips.list` | `{job_id, filter?}` → `[clip]` |
 | `clip.update` | `{clip_id, user_in_s?, user_out_s?, keep?, title?, captions_on?, words[{i, text?, hidden?}]?}` → `{clip}` |
@@ -496,7 +496,7 @@ The app uses these exact shapes. Real samples from VOD #1 are in `app/src/engine
 | `logs.export` | → `{zip_path}` (a zip of the log folder in `<data>\exports\`; the user decides where to send it) |
 
 **Export events:**
-- `export.progress {batch_id, clip_id, format, files_done, files_total, overall_pct}`
+- `export.progress {batch_id, clip_id, format, files_done, files_total, overall_pct}`: as each file starts (a clip's first file starts with its loudness passes, so its row shows a progress bar from the first second, not "queued")
 - `export.file {batch_id, clip_id, format, path, lufs, true_peak_db, qc_pass, captions: "burned"\|"srt"\|"none"}`, one per file. A file that failed has `path: null` and `error {code, key, params}`; the batch goes on with the next file.
 - `export.done {batch_id, out_dir, files_ok, files_failed}`, once per batch
 - `export.failed {batch_id, code, key, params}`, when the batch stops
@@ -1249,3 +1249,4 @@ How it was measured:
 | 2026-12-04 | — (new rule) | **Every pinned dependency is at least 14 days old when it is locked**, so a bad release has time to be found and yanked first. Python: `uv pip compile --exclude-newer 2026-11-20T23:59:59Z` (header of `engine/requirements-win.lock`). Rust: `tools/win/lock_age.py` reads each crate's publish time from the crates.io index; 29 crates were moved back to their last version before the cut-off; toolchain 1.97.0 (`rust-toolchain.toml`). npm: `app/package-lock.json` is resolved from scratch with `npm install --before=2026-11-20T23:59:59Z --package-lock-only` (`npm update` does not move a package back); 6 packages moved back (`@types/estree`, `enhanced-resolve`, `postcss`, `source-map-js`, `tinybench`, `tinyexec`); `lock_age.py` checks this lock too. **One exception:** `pin-project-lite` 0.2.19 (published 2026-12-02): a soundness fix, and its maintainer yanked every 0.2.7–0.2.18 (tokio and hyper need ≥ 0.2.11). The 0.2.18 → 0.2.19 diff was read: macro code only, no build script, no dependencies, no file / process / network calls. |
 | 2026-12-04 | §3: restart rules | The Rust core restarts the engine after an unexpected exit or a 60-s silence (Job Object terminated first, so no ffmpeg is left behind); exit code 0 or 2 is not restarted; 3 deaths within 60 s → it stops and the UI's Restart button calls `engine_restart`. Engine stderr goes to `logs\app-YYYYMMDD.log` (UTC, 7 days). |
 | 2026-12-04 | §7: `labels.set` takes KEEP / DELETE | **`NONE` added = un-keep.** docs/03 §9 says Enter keeps / un-keeps; the app sent DELETE to un-keep, so an un-ticked clip was deleted and counted as a DELETE label. `NONE` makes it a candidate again and removes its label (found driving Review against the real engine). |
+| 2026-12-04 | §3 / §7: `queue_position` 1 = next / now (engine) | **0 = runs now, n = n-th in line**, as the UI, the mock and `job.status` already counted. With 1 on an idle lane the app showed a running export as "Waits for the current scan". A clip's first `export.progress` now comes before its loudness passes, so its row never sits on "Queued" while it is being made. |

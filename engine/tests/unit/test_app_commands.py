@@ -206,12 +206,41 @@ def test_export_cancel_while_queued(ev_core, tmp_path):
         core._worker.start()
     try:
         r = core.start_export(["c_e"], ["16x9"], "A", str(tmp_path / "out"))
-        assert r["queue_position"] == 2
+        assert r["queue_position"] == 1                                      # first in line
         assert core.cancel_export(r["batch_id"]) == {"batch_id": r["batch_id"], "status": "cancelled"}
         assert ev.of("export.failed")[-1] == {"batch_id": r["batch_id"], "code": "CANCELLED",
                                               "key": "err.cancelled", "params": {}}
         with pytest.raises(EngineError):
             core.cancel_export(r["batch_id"])
+    finally:
+        gate.set()
+        core._current, core._current_kind = None, None
+
+
+def test_queue_position_counts_the_items_ahead(ev_core, tmp_path):
+    """0 = the lane was idle and the item starts now, n = n-th in line, the same count job.status gives.
+    The UI marks a scan or an export "queued" only for n > 0: a 1 for an idle lane showed a running
+    export as "waits for the current scan"."""
+    core, _ = ev_core
+    vid = _fake_vod(core, tmp_path, "v_q", "sha256:qq")
+    job_id = core.create_job(vid, formats=["16x9"])
+    _clip(core, job_id, "c_q", 1, 1.0, 5.0)
+    gate = threading.Event()
+    with core._qlock:
+        core._worker = threading.Thread(target=gate.wait)                    # a worker that never pops
+        core._worker.start()
+    out = str(tmp_path / "out")
+    try:
+        first = core.start_export(["c_q"], ["16x9"], "A", out)
+        assert first["queue_position"] == 0                                  # idle lane: starts now
+        core._current, core._current_kind = ("j_busy", CancelToken()), "job"  # now the lane is busy
+        second = core.start_export(["c_q"], ["16x9"], "A", out)
+        assert second["queue_position"] == 2                                 # behind `first`
+        scan = core.start_job(vod_id=vid, formats=["16x9"])
+        assert scan["queue_position"] == 3 == core.job_status(scan["job_id"])["queue_position"]
+        assert core.cancel_job(scan["job_id"])["status"] == "cancelled"
+        for b in (first, second):
+            assert core.cancel_export(b["batch_id"])["status"] == "cancelled"
     finally:
         gate.set()
         core._current, core._current_kind = None, None
@@ -472,10 +501,13 @@ def test_export_cancel_mid_file_leaves_no_half_file(ev_core, hd2_like_vod, tmp_p
     out = tmp_path / "exports"
     r = core.start_export(["c_c1"], ["16x9"], "A", str(out))
     ev.wait_for("export.progress", 60)
-    time.sleep(0.3)
+    # The progress comes before the file's loudness passes: wait until the encode is writing its .part.
+    deadline = time.monotonic() + 60
+    while not list(out.glob("*.part")) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert list(out.glob("*.part")), "the encode never started"
     assert core.cancel_export(r["batch_id"])["status"] in ("cancelling", "cancelled")
     failed = ev.wait_for("export.failed", 60)
     assert failed["code"] == "CANCELLED"
     assert not list(out.glob("*.mp4")) and not list(out.glob("*.part"))
-    st = core.store.one("SELECT status FROM exports")
-    assert st is None or st["status"] == "cancelled"
+    assert core.store.one("SELECT status FROM exports")["status"] == "cancelled"
