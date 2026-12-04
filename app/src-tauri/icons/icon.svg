@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- ClipForge app icon (original): clip in/out brackets + play mark, UI tokens --bg / --text / --playhead -->
+  <rect x="40" y="40" width="944" height="944" rx="212" fill="#141517"/>
+  <rect x="40" y="40" width="944" height="944" rx="212" fill="none" stroke="#2e3036" stroke-width="14"/>
+  <path d="M342 262 H236 V762 H342" fill="none" stroke="#f2f3f5" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M682 262 H788 V762 H682" fill="none" stroke="#f2f3f5" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M446 372 L628 512 L446 652 Z" fill="#fc7827" stroke="#fc7827" stroke-width="44" stroke-linejoin="round"/>
+</svg>

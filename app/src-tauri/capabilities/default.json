@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: Tauri core (events, window), the open-file / open-folder picker, and Show in folder. Nothing else: no file-system, shell or HTTP access from the page; open_path is not granted (it can launch files), only reveal_item_in_dir.",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open", "opener:allow-reveal-item-in-dir"]
+}

@@ -1,0 +1,6 @@
+# The Rust release the shell is built and checked with (here and in .github/workflows/windows-build.yml).
+# Pins follow the 14-day rule (docs/02 §20); change it together with a fresh Cargo.lock check.
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"
+targets = ["x86_64-pc-windows-msvc"]
