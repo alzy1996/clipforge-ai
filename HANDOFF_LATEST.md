@@ -24,7 +24,11 @@
 - **Installer (private pre-release, test build):** https://github.com/alzy1996/clipforge-ai/releases/tag/v0.1.0-test.11 (built from `9e7eb2d`, with the owner-review fixes)
   - `ClipForge_0.1.0_x64-setup.exe`, 188 MiB (197,414,948 bytes), SHA-256 `8a5d1dbb2c8368a5b66367fa2d96d251fe6b54fdbd5b5f2aab268677a82e8728`. Unsigned: Windows SmartScreen warns ("More info" → "Run anyway").
   - **Use only test.11.** `v0.1.0-test.7` is the older build from before the owner review.
-- **UI preview (private artifact):** https://claude.ai/artifact/E6fRjVgtHQiVNxhPEHjK86
+- **Clickable demo of the v0.1 app (private artifact, no install):** https://claude.ai/artifact/Fo5a1tXQsQ2wNyYRJN7RpQ (published 2026-12-04, built from the same code as PR #3's head)
+  - The real app UI (every screen, EN + AR) on the fake engine, which starts from VOD #1's real engine replies. The marks in it are sample marks, not Sam's. Pictures are our neutral art and the player runs on a fake clock (no video). Nothing is saved: a reload starts over.
+  - Below 1280 px wide the whole window scales down to fit (best on a laptop; on a phone, turn it sideways). Scanning a new recording needs the Windows app (GPU).
+  - Rebuild + republish: §6.
+- **UI preview (private artifact, older):** https://claude.ai/artifact/E6fRjVgtHQiVNxhPEHjK86
 - **VOD #1 scoreboard (private artifact, KEEP / DELETE):** https://claude.ai/artifact/L2572qFCDdSCGGHeKCDwhw
   - Marks save in its database: collection `labels`, documents `c01`…`c10` = `{rank, clip_id, verdict: keep|delete, reasons[], at}`.
   - Sam's 10 marks (all KEEP, 2026-12-03) are saved there, so they outlive this session's scratch data.
@@ -135,6 +139,7 @@
 - **Browser UI on the real engine (dev only):** `engine/.venv/bin/python tools/dev_bridge.py --data-dir <data> --media-root <vod folder> --media-root <export folder> --pick-video <vod> --pick-folder <export folder>` serves `ws://127.0.0.1:8792/engine` + `/media` (Range) for the app's dev transport; then `cd app && npm run dev` (vite on :5173, or `npx vite preview --port 4173` on a build) and drive it with headless Chromium. A fresh `--data-dir` without models shows S0.
   - Pass `--python` as an **absolute** path (the engine starts inside the data folder, so a relative path fails).
   - A data folder that has the models but no `setup.done` still opens S0: click "Continue on CPU" → "Continue" → "Start" to reach Home. The UI language is saved by the engine, so it survives a new browser.
+- **Browser demo link (§2):** `cd app && npm run build:demo` builds the fake-engine app into `app/dist-demo/` (git-ignored) and writes `clipforge-demo.html`. Publish that page with every file the script lists (`assets/…`, `mock/…`, same relative paths; never `dist-demo/index.html`) to the same artifact URL, so Sam's link stays the same. Check it first in headless Chromium at 1280×800 and at a narrow size, EN + AR.
 - **Windows build (step 5):**
   - `python3.12 tools/win/build_bundle.py --out <dir> --yamnet <yamnet dir> --fonts engine/assets/fonts` makes the bundle (works on Linux too).
   - `python3 tools/win/smoke_bundle.py --bundle <dir> --host-tools` tries the smoke test on Linux (the ffmpeg checks then fail on purpose: the host ffmpeg is GPL).
