@@ -14,8 +14,10 @@ and ffmpeg so the checks themselves can be tried; the bundle's Windows binaries 
    - the engine's RapidOCR set-up reads a HUD-like line;
    - libass draws every caption font at the stored size factors (±3 %) and Arabic joined,
      right-to-left and in highlight order (captions_ass.calibrate + verify_arabic).
-3. Engine over the protocol: hello / system.hardware / models.status / job.list answer ok, a
-   heartbeat arrives, stdin EOF ends it with exit code 0, and stderr shows no traceback.
+3. Engine over the protocol: hello / system.hardware / models.status / job.list answer ok (each one
+   with nothing more sent until its reply, as the app does), system.hardware names an H.264 encoder
+   that passed its test encode with the export arguments, a heartbeat arrives, stdin EOF ends it with
+   exit code 0, and stderr shows no traceback.
 4. .pyc: the run writes no new or changed .pyc, so the pre-compiled files are valid and used.
 """
 
@@ -232,6 +234,11 @@ class Smoke:
               flush=True)
         if hw is not None:
             print(f"hardware {json.dumps(hw)[:400]}", flush=True)
+            if not hw.get("encoders"):
+                self.problem("system.hardware: no H.264 encoder passed its test encode with the export arguments")
+        for line in stderr.splitlines():
+            if "test encode" in line:  # one line per encoder tried, with ffmpeg's reason when it failed
+                print(f"  {line.strip()[-240:]}", flush=True)
         if not isinstance(ms, dict) or not isinstance(ms.get("models"), list):
             self.problem(f"models.status: unexpected reply {ms}")
         if not seen["events"].get("engine.heartbeat"):

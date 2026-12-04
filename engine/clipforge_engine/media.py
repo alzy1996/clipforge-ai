@@ -159,7 +159,7 @@ def decode_with_loudness(path: str, token: CancelToken, audio_index: int, start:
 
 def version_line() -> str:
     try:
-        r = subprocess.run([find_tool("ffmpeg"), "-hide_banner", "-version"], capture_output=True, timeout=20)
+        r = CancelToken().run([find_tool("ffmpeg"), "-hide_banner", "-version"], timeout=20)
         return r.stdout.decode("utf-8", "replace").splitlines()[0]
     except (OSError, subprocess.TimeoutExpired, EngineError, IndexError):
         return ""

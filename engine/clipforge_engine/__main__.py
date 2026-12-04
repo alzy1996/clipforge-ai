@@ -1,7 +1,7 @@
 """Engine entry: `python -m clipforge_engine` (the app starts this, docs/02 §3).
 
-stdout = protocol only: at start the engine keeps a private copy of fd 1 for the protocol and
-points fd 1 at stderr, so a stray print from any library lands in the log, never in the protocol.
+The protocol runs on private copies of fd 0 and fd 1 (stdio.py): a stray print from any library
+lands in the log, and nothing else in the process can touch the pipe the app writes commands to.
 """
 
 from __future__ import annotations
@@ -18,14 +18,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--log-level", default="INFO")
     opts = ap.parse_args(argv)
 
-    # 1) Protect the protocol channel before anything can print.
-    proto_fd = os.dup(1)
-    os.dup2(2, 1)
-    sys.stdout = sys.stderr
-    if sys.platform == "win32":
-        import msvcrt
-        msvcrt.setmode(proto_fd, os.O_BINARY)
-        msvcrt.setmode(0, os.O_BINARY)
+    # 1) Protect the protocol channels before anything can print, load a DLL or start a thread.
+    from .stdio import protect_protocol
+    in_fd, out_fd = protect_protocol()
 
     from . import log, protocol
     from .core import Core
@@ -33,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     from .errors import EngineError
     from .paths import Paths
 
-    writer = protocol.Writer(proto_fd)
+    writer = protocol.Writer(out_fd)
     try:
         paths = Paths.make(opts.data_dir, opts.profiles_dir)
         log.setup(paths.logs, getattr(__import__("logging"), opts.log_level.upper(), 20))
@@ -45,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     engine = Engine(core, writer)
     try:
-        engine.serve(sys.stdin.buffer)
+        engine.serve(os.fdopen(in_fd, "rb"))
     finally:
         engine.stopping.set()
         core.shutdown(timeout=2.0)

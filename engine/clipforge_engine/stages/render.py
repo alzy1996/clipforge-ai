@@ -229,7 +229,7 @@ def render_rows(ctx, rows: list[dict[str, Any]], formats: list[str], layout: str
     folder.mkdir(parents=True, exist_ok=True)
     work = ctx.tmp
     CAP.copy_fonts(ctx.paths.fonts_dir, work / "fonts")
-    enc = encoders.choose(ctx.paths, list(rcfg["encoders"]), ctx.token)
+    enc = encoders.choose(ctx.paths, rcfg, ctx.token)
     plan = audio_plan(ctx)
     vert = ctx.profile.get("vertical", {})
     ar_check: dict[str, Any] | None = None

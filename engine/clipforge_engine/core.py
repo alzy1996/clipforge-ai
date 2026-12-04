@@ -120,7 +120,7 @@ class Core:
         try:
             from . import encoders
             prof = self.profiles.get("generic")
-            enc = encoders.choose(self.paths, list(prof.tuning["render"]["encoders"]), CancelToken())
+            enc = encoders.choose(self.paths, prof.tuning["render"], CancelToken())
         except Exception as e:  # noqa: BLE001 — no encoder / no ffmpeg shows as an empty list, never a crash
             _log.warning("encoder check failed: %s", e)
         return hardware.summary(self.paths.root, enc)

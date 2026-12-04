@@ -2,12 +2,15 @@
 
 Order from profile `tuning.render.encoders`: h264_nvenc → h264_amf → h264_qsv → h264_mf → libx264
 (libx264 = dev / CI fallback; the shipped LGPL build has no libx264). The first one that passes a
-1-s test encode is used. The result is cached in <data>/encoders.json per ffmpeg build + GPU driver,
-so the test runs once, not per job.
+1-s test encode with the same video arguments an export uses is chosen: a test with only `-c:v <name>`
+passed h264_mf, and then every export failed on an option it does not take (Windows CI run 4). The
+result is cached in <data>/encoders.json per ffmpeg build + NVIDIA driver + test arguments, so the
+test runs once, not per job.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from typing import Any
@@ -20,17 +23,31 @@ from .util import atomic_write_json
 
 _log = log.get("encoders")
 #: A working encoder does the 1-s test in about a second, start-up included. A driver that hangs (an
-#: encoder without its GPU, a VM) must not hold the hardware check for minutes: 4 × 60 s did on CI.
+#: encoder without its GPU, a VM) must not hold the hardware check for minutes.
 PROBE_TIMEOUT_S = 20
+#: The test encode: 1 s of black at this size, frame rate and bitrate.
+PROBE_SIZE, PROBE_FPS, PROBE_BPS = "640x360", 30.0, 2_000_000
+
+#: H.264 High profile, as each encoder spells it. h264_mf has no profile option of its own, so
+#: FFmpeg's generic one applies: it takes only a number (AV_PROFILE_H264_HIGH = 100) and rejects
+#: "high" (Windows CI run 4). Without it the Media Foundation encoder writes Baseline.
+PROFILE_HIGH = {"h264_mf": "100"}
 
 
-def test_encode(name: str, token: CancelToken) -> bool:
-    args = media.ffmpeg_base() + ["-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=1",
-                                  "-c:v", name, "-pix_fmt", "yuv420p", "-f", "null", "-"]
+def probe_args(name: str, cfg: dict[str, Any]) -> list[str]:
+    """The 1-s test encode of `name`, with the video arguments an export uses (video_args)."""
+    return media.ffmpeg_base() + ["-v", "error", "-f", "lavfi", "-i", f"color=black:s={PROBE_SIZE}:r={PROBE_FPS:g}:d=1",
+                                  *video_args(name, PROBE_BPS, PROBE_FPS, cfg), "-f", "null", "-"]
+
+
+def probe(name: str, cfg: dict[str, Any], token: CancelToken) -> bool:
     t0 = time.monotonic()
     _log.info("test encode %s ...", name)  # logged first, so a hang shows which encoder it was
     try:
-        ok = token.run(args, timeout=PROBE_TIMEOUT_S).returncode == 0
+        r = token.run(probe_args(name, cfg), timeout=PROBE_TIMEOUT_S)
+        ok = r.returncode == 0
+        if not ok:
+            _log.info("test encode %s: %s", name, r.stderr.decode("utf-8", "replace").strip()[-300:])
     except Cancelled:
         raise
     except Exception as e:  # noqa: BLE001 — a crashing or hanging encoder is simply not usable
@@ -40,16 +57,19 @@ def test_encode(name: str, token: CancelToken) -> bool:
     return ok
 
 
-def build_key(token: CancelToken) -> str:
+def build_key(order: list[str], cfg: dict[str, Any], token: CancelToken) -> str:
     r = token.run(media.ffmpeg_base() + ["-version"], timeout=30)
     first = r.stdout.decode("utf-8", "replace").splitlines()[0] if r.returncode == 0 else "?"
     drivers = ",".join(sorted({g.get("driver", "") for g in hardware.nvidia_gpus()}))
-    return f"{first}|nvidia:{drivers}"
+    tested = json.dumps([video_args(n, PROBE_BPS, PROBE_FPS, cfg) for n in order])
+    return f"{first}|nvidia:{drivers}|args:{hashlib.sha256(tested.encode()).hexdigest()[:16]}"
 
 
-def choose(paths: Paths, order: list[str], token: CancelToken) -> str:
+def choose(paths: Paths, cfg: dict[str, Any], token: CancelToken) -> str:
+    """The encoder for renders and proxies. `cfg` = the profile's `tuning.render` (encoder order included)."""
+    order = list(cfg["encoders"])
     cache = paths.root / "encoders.json"
-    key = build_key(token)
+    key = build_key(order, cfg, token)
     try:
         c = json.loads(cache.read_text(encoding="utf-8"))
         if c.get("key") == key and c.get("order") == order and c.get("encoder"):
@@ -59,7 +79,7 @@ def choose(paths: Paths, order: list[str], token: CancelToken) -> str:
     tested: dict[str, bool] = {}
     chosen = None
     for name in order:
-        tested[name] = test_encode(name, token)
+        tested[name] = probe(name, cfg, token)
         if tested[name]:
             chosen = name
             break
@@ -90,5 +110,5 @@ def video_args(name: str, bps: int, fps: float, cfg: dict[str, Any]) -> list[str
         "h264_mf": ["-rate_control", "cbr", "-b:v", str(bps)],
         "libx264": ["-preset", cfg["x264_preset"], *rate],
     }[name]
-    return ["-c:v", name, *per, "-profile:v", "high", "-pix_fmt", "yuv420p", "-g", str(gop),
+    return ["-c:v", name, *per, "-profile:v", PROFILE_HIGH.get(name, "high"), "-pix_fmt", "yuv420p", "-g", str(gop),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]

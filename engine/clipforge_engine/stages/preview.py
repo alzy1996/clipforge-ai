@@ -73,7 +73,7 @@ def make_proxy(ctx, r: dict[str, Any]) -> dict[str, Any]:
     a, b = max(0.0, t_in - float(tun["pad_s"])), min(duration, t_out + float(tun["pad_s"]))
     rate = common.fps(ctx)
     height = int(tun["proxy_height"])
-    enc = encoders.choose(ctx.paths, list(rcfg["encoders"]), ctx.token)
+    enc = encoders.choose(ctx.paths, rcfg, ctx.token)
     cfg = {**rcfg, "gop_s": 1.0}
     bps = int(float(tun["proxy_mbps"]) * 1_000_000)
     plan = render.audio_plan(ctx)
