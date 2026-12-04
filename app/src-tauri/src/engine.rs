@@ -39,7 +39,8 @@ const MAX_DEATHS: usize = 3;
 const STOP_GRACE: Duration = Duration::from_secs(5);
 /// App exit: same, shorter.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
-/// Exit code given to processes we kill.
+/// Exit code given to processes we kill (Job Object; elsewhere a plain kill).
+#[cfg(windows)]
 const KILLED: u32 = 0xC1F0;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;

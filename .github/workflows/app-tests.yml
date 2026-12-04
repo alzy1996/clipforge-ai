@@ -1,0 +1,89 @@
+name: app-tests
+
+# The desktop app on Linux, on every push that touches it: the UI (tsc, vitest, vite build), the
+# Tauri shell (cargo test, plus a type check for Windows so a 2x-billed Windows build is not the
+# first place a Windows-only line fails) and the 14-day pin rule for both locks (docs/02 §20).
+on:
+  push:
+    paths: ["app/**", "tools/win/lock_age.py", ".github/workflows/app-tests.yml"]
+  pull_request:
+    paths: ["app/**", "tools/win/lock_age.py", ".github/workflows/app-tests.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    name: UI (tsc, vitest, vite build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: vite build (what tauri build runs first)
+        run: npm run build
+
+  shell:
+    name: Tauri shell (cargo test; Windows type check)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebKitGTK and friends (Tauri's Linux backend)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.1-dev librsvg2-dev
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          ch=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$ch" --profile minimal --target x86_64-pc-windows-msvc
+          rustc --version
+      - name: Cargo cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/src-tauri/target
+          key: cargo-linux-${{ hashFiles('app/src-tauri/Cargo.lock', 'app/src-tauri/rust-toolchain.toml') }}
+          restore-keys: cargo-linux-
+      - name: Placeholder UI (generate_context! embeds ../dist; the ui job builds the real one)
+        run: mkdir -p ../dist && printf '<!doctype html><title>ClipForge</title>\n' > ../dist/index.html
+      - run: cargo test --locked
+      - name: Type check for Windows (Job Object code, CREATE_NO_WINDOW)
+        run: cargo check --locked --target x86_64-pc-windows-msvc
+
+  pins:
+    name: Every locked package at least 14 days old when locked
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the date of the commit that last changed each lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cargo.lock and package-lock.json against the day 14 days before their last change
+        run: |
+          check() {
+            locked=$(git log -1 --format=%cI -- "$1")
+            cutoff=$(python -c "import sys,datetime as d; t=d.datetime.fromisoformat(sys.argv[1]); print((t.astimezone(d.timezone.utc)-d.timedelta(days=14)).strftime('%Y-%m-%dT23:59:59Z'))" "$locked")
+            echo "$1 last changed $locked"
+            python tools/win/lock_age.py "$@" --cutoff "$cutoff"
+          }
+          # The one recorded exception (docs/02 §20): a soundness fix, all older 0.2.x yanked.
+          check app/src-tauri/Cargo.lock --allow pin-project-lite@0.2.19
+          check app/package-lock.json
