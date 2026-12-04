@@ -112,7 +112,7 @@
   - `python3.12 tools/win/build_bundle.py --out <dir> --yamnet <yamnet dir> --fonts engine/assets/fonts` makes the bundle (works on Linux too: 5,693 files, 686 MB, about 25 s with a warm cache).
   - `python3 tools/win/smoke_bundle.py --bundle <dir> --host-tools` tries the smoke test on Linux (the ffmpeg checks then fail on purpose: the host ffmpeg is GPL).
   - Rust: `cd app/src-tauri && cargo check --target x86_64-pc-windows-msvc --locked` (needs `app/dist/index.html` and `engine-dist/launch.json` placeholders, both git-ignored).
-  - Pins: every dependency ≥ 14 days old. `python3 tools/win/lock_age.py app/src-tauri/Cargo.lock --cutoff <date> --allow pin-project-lite@0.2.19` (the one exception, `docs/02` §20).
+  - Pins: every dependency ≥ 14 days old. `python3 tools/win/lock_age.py app/src-tauri/Cargo.lock --cutoff <date> --allow pin-project-lite@0.2.19` (the one exception, `docs/02` §20) and `python3 tools/win/lock_age.py app/package-lock.json --cutoff <date>`. A new npm lock: move the old one away, then `npm install --before=<date> --package-lock-only`.
   - CI: a push whose commit message contains `[win-build]` runs `.github/workflows/windows-build.yml` → private pre-release `v0.1.0-test.<run>`.
 - **Earlier methods** (keyframe scan with passthrough, loudness test, YAMNet level check at −35 LUFS, OCR text-presence trigger): `docs/02` §18–§20.
 
