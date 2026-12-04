@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-03 · **Phase:** 1 **APPROVED** (Sam, 2026-12-03) · Phase 2 "Clip Brain v0" **BUILT** (all 9 steps) · Sam's verdict on VOD #1: **10 / 10 KEEP** · PR #1 **merged into `main`** (Sam's MERGE, 2026-12-03) → waiting for VOD #2 + APPROVED · **AI credits spent:** 0
+**Updated:** 2026-12-04 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · Next: **"App first"** v0.1 Windows app, plan in `docs/04` → waiting for Sam's APPROVED · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -10,12 +10,13 @@
 | PRD review v1 | DONE (`docs/01`) |
 | Phase 1 — architecture + UI spec (text only) | **APPROVED** 2026-12-03 (`docs/02`, `docs/03`) |
 | Phase 1 — clickable UI preview | LIVE (private artifact, link in §2) |
-| Phase 2 — Clip Brain v0 (command line) | **BUILT** — all 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC, **Sam: 10 / 10 KEEP** (pass mark ≥ 6 / 10). Waiting for VOD #2 + APPROVED. |
-| Phases 3–5 | NOT STARTED: P3 vision · P4 Windows desktop app · P5 installer + selling (`docs/01` §9). P3 starts only after Sam's APPROVED for P2. |
+| Phase 2 — Clip Brain v0 (command line) | **APPROVED** 2026-12-04. All 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC, **Sam: 10 / 10 KEEP** (pass mark ≥ 6 / 10). PR #1 merged. |
+| **App first** — v0.1 Windows app + installer (`docs/04`) | **PLAN** written, waiting for Sam's APPROVED |
+| Phases 3–5 | NOT STARTED. New order (Sam, 2026-12-04): App first → P3 vision → the rest of P4 + P5 (`docs/01` §9). |
 
 ## 2. Links
 - **Repo (private):** https://github.com/alzy1996/clipforge-ai
-- **Work branch:** `claude/sweet-babbage-wxpqth` (restarts from `main` for the next phase, with a new draft PR)
+- **Work branch:** `claude/sweet-babbage-wxpqth`, restarted from `main` after PR #1. App first work goes here, with its own draft PR.
 - **PR #1:** https://github.com/alzy1996/clipforge-ai/pull/1 (Phase 1 docs + Phase 2 engine): **merged into `main`** with a merge commit (all 12 step commits kept) on Sam's one-word **MERGE**, 2026-12-03
 - **UI preview (private artifact):** https://claude.ai/artifact/E6fRjVgtHQiVNxhPEHjK86
 - **VOD #1 scoreboard (private artifact, KEEP / DELETE):** https://claude.ai/artifact/L2572qFCDdSCGGHeKCDwhw
@@ -119,16 +120,23 @@
 8. **Before Phase 5:** payout platform (does it pay out to Oman?) and the brand name. **Phase 5:** an AMD / Intel test PC.
 9. **Artifact thumbnails:** none set. Sam can set one from each artifact's Share menu.
 10. **Verify list** still open in `docs/02`: hotkey swallow · NVIDIA redistribution terms · Qwen3-VL VRAM · AMD/Intel free-VRAM counter · llama-server `--device` flags · `zscale` / `libplacebo` in the LGPL build.
+11. **App first risks** (`docs/04` §5):
+    - No Windows PC or GPU here.
+    - The installer is unsigned (SmartScreen warning).
+    - First launch downloads about 2.9 GB, measured: Whisper 1,622 MB + cuBLAS 553 MB + cuDNN 698 MB.
+    - GitHub Actions minutes.
+    - The engine ships as embedded Python (Nuitka comes in P5).
 
 ## 8. Next steps
 1. ~~**Sam:** mark the 10 VOD #1 clips~~ **DONE** 2026-12-03: all 10 KEEP (on the page + pasted in chat; also stored in the job with `clipforge label`).
 2. **Sam:** send **VOD #2**: 20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed. The VOD #1 WeTransfer link expires **2026-12-06**.
-3. **Sam:** reply **APPROVED** (Phase 2) when happy. (~~MERGE PR #1~~ done 2026-12-03.)
-4. **Claude, on VOD #2:**
+3. **Sam:** reply **APPROVED** for the App first plan (`docs/04`). (~~APPROVED Phase 2~~ done 2026-12-04 · ~~MERGE PR #1~~ done 2026-12-03.)
+4. **Claude, after that APPROVED:** App first steps 1–7 (`docs/04` §3). Screenshots EN + AR, then the Windows installer, owner review, and Sam's test on his RTX 3070.
+5. **Claude, on VOD #2:**
    - Run the full job and build scoreboard #2.
    - Measure funny precision against the pass mark (≥ 6/10 KEEP).
    - Run the first real caption test (EN / AR).
-5. **Phase 3** (after APPROVED): kill feed + gamer tag + game ID + DIRECTOR (vision check; first test: it keeps all 10 VOD #1 clips) + MARK IT reader + weight tuning from Sam's labels. Pass mark: ≥ 7 / 10 KEEP (skill + funny) and ≤ 15 min per 3-h VOD on an 8 GB GPU (`docs/01` §9).
+6. **Phase 3** (after App first): kill feed + gamer tag + game ID + DIRECTOR (vision check; first test: it keeps all 10 VOD #1 clips) + MARK IT reader + weight tuning from Sam's labels. Pass mark: ≥ 7 / 10 KEEP (skill + funny) and ≤ 15 min per 3-h VOD on an 8 GB GPU (`docs/01` §9).
 
 ## 9. Re-attach in a new session
 - **VOD #1:** the WeTransfer link from the chat (expires 2026-12-06), or send the file again.

@@ -1109,7 +1109,7 @@ How it was measured:
 
 ## 19. Phase 2 plan — "Clip Brain v0" (command line, no UI)
 
-**Status (2026-12-03): all 9 steps built. Sam's verdict on VOD #1: 10 / 10 KEEP.** Waiting for VOD #2 and APPROVED.
+**Status: all 9 steps built. Sam's verdict on VOD #1: 10 / 10 KEEP (2026-12-03). APPROVED by Sam on 2026-12-04**, who picked "App first" as the next step (`docs/04`). VOD #2 is still wanted for the funny + caption test.
 
 | # | Build step | State |
 |---|---|---|
@@ -1182,3 +1182,4 @@ How it was measured:
 | 2026-12-03 | §12: encoder order ends at `h264_mf` | `libx264` added last, for dev / CI only (the shipped LGPL build has none). This cloud box has no GPU, so every P2 render here used `libx264`. |
 | 2026-12-03 | §12: bundled caption fonts (source not stated) | Static instances from `fonts.gstatic.com` (libass can't reliably pick a weight inside a variable font), fetched by `tools/fetch_fonts.py`, size + SHA-256 pinned, OFL files included. Line width is measured with HarfBuzz (`uharfbuzz` 0.57.0). |
 | 2026-12-03 | §18 frame check: "#3, #6, #8, #10 are weak; the vision check (DIRECTOR, P3) is meant to drop running-only clips" | **Sam kept all 10, those 4 included.** "Running only = weak" was my reading, not Sam's taste. DIRECTOR's `keep: false` must agree with Sam's labels before it can drop anything: VOD #1's 10 KEEP clips are its first test set, and it must not drop any of them. |
+| 2026-12-04 | §15: `tools/build_engine.ps1` = Nuitka `--standalone`; `windows-build.yml` in P5 | **App first** (Sam, `docs/04`): `windows-build.yml` comes now. `build_engine.ps1` first packs an embedded Python 3.12 + the engine; Nuitka (code protection) stays in P5. New dev-only `tools/dev_bridge.py` lets the browser UI talk to the engine on the cloud computer for screenshots. |
