@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-04 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → v0.1 Windows app (`docs/04`): steps 1–5 **DONE** (first installer: private pre-release `v0.1.0-test.7`), step 6 owner review **IN PROGRESS**, step 7 Sam's test next · PR #2 merged by Sam · **AI credits spent:** 0
+**Updated:** 2026-12-04 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → v0.1 Windows app (`docs/04`): steps 1–6 **DONE** (test installer: private pre-release `v0.1.0-test.11`, owner-review fixes in), step 7 Sam's install test **NEXT** (waiting for Sam's GO) · PR #2 merged by Sam · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -11,7 +11,7 @@
 | Phase 1 — architecture + UI spec (text only) | **APPROVED** 2026-12-03 (`docs/02`, `docs/03`) |
 | Phase 1 — clickable UI preview | LIVE (private artifact, link in §2) |
 | Phase 2 — Clip Brain v0 (command line) | **APPROVED** 2026-12-04. All 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC, **Sam: 10 / 10 KEEP** (pass mark ≥ 6 / 10). PR #1 merged. |
-| **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04. Steps 1–3 (shell, engine commands, S1–S5 on the real engine) merged with PR #2. Step 4 (S0 + S6 on the real engine) **DONE**. Step 5 **DONE**: windows-build 7 green → private pre-release `v0.1.0-test.7`. Step 6 owner review **IN PROGRESS**. Step 7 (Sam installs on his RTX 3070) after step 6. |
+| **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04. Steps 1–3 (shell, engine commands, S1–S5 on the real engine) merged with PR #2. Step 4 (S0 + S6 on the real engine) **DONE**. Step 5 **DONE**: windows-build 7 green → private pre-release `v0.1.0-test.7`. Step 6 **DONE**: owner review verdict FIXES (8 must-fix, 18 should-fix), all 26 fixed and re-shot in EN + AR; windows-build 11 green → `v0.1.0-test.11`. Step 7 (Sam installs on his RTX 3070) **NEXT**. |
 | Phases 3–5 | NOT STARTED. Order (Sam, 2026-12-04): App first → P3 vision → the rest of P4 + P5 (`docs/01` §9). |
 
 ## 2. Links
@@ -19,10 +19,11 @@
 - **Work branch:** `claude/sweet-babbage-wxpqth`.
 - **PR #1** (Phase 1 docs + Phase 2 engine): merged into `main` on Sam's **MERGE**, 2026-12-03.
 - **PR #2** (App first steps 1–3 + the Windows build pipeline): **merged by Sam on GitHub**, 2026-12-04 08:53 UTC, at `a6578f7` (before the Windows fix).
-- **PR #3 (draft, open):** https://github.com/alzy1996/clipforge-ai/pull/3: the Windows fix (`702b2d1`), build 7 results, and the rest of App first.
+- **PR #3 (draft, open):** https://github.com/alzy1996/clipforge-ai/pull/3: the Windows fix (`702b2d1`), builds 7 + 11, the owner-review fixes, and the rest of App first.
   - Same branch as PR #2. A force-push and a new branch were both refused, so the branch keeps `702b2d1` (the commit the installer was built from) and only adds commits on top. Its diff against `main` is exactly the new work.
-- **Installer (private pre-release, test build):** https://github.com/alzy1996/clipforge-ai/releases/tag/v0.1.0-test.7
-  - `ClipForge_0.1.0_x64-setup.exe`, 188 MiB, SHA-256 `3b164d6cbcc3a5ce7c507d25565577c59926042bfd6b9cd5ab04b4423125e919`. Unsigned: Windows SmartScreen warns ("More info" → "Run anyway").
+- **Installer (private pre-release, test build):** https://github.com/alzy1996/clipforge-ai/releases/tag/v0.1.0-test.11 (built from `9e7eb2d`, with the owner-review fixes)
+  - `ClipForge_0.1.0_x64-setup.exe`, 188 MiB (197,414,948 bytes), SHA-256 `8a5d1dbb2c8368a5b66367fa2d96d251fe6b54fdbd5b5f2aab268677a82e8728`. Unsigned: Windows SmartScreen warns ("More info" → "Run anyway").
+  - **Use only test.11.** `v0.1.0-test.7` is the older build from before the owner review.
 - **UI preview (private artifact):** https://claude.ai/artifact/E6fRjVgtHQiVNxhPEHjK86
 - **VOD #1 scoreboard (private artifact, KEEP / DELETE):** https://claude.ai/artifact/L2572qFCDdSCGGHeKCDwhw
   - Marks save in its database: collection `labels`, documents `c01`…`c10` = `{rank, clip_id, verdict: keep|delete, reasons[], at}`.
@@ -47,7 +48,8 @@
 
 **Architecture**
 - App ⇄ engine over stdin/stdout JSON lines (no web server). Protocol in `docs/02` §7.
-  - The engine reads commands from a private copy of fd 0 and writes replies to a private copy of fd 1 (`stdio.py`). fd 0 and the standard input handle point at NUL, fd 1 at stderr; children inherit NUL. Without this, the first commands to load numpy hung on Windows (run 4).
+  - The engine reads commands from a private copy of fd 0 and writes replies to a private copy of fd 1 (`stdio.py`). fd 0 and the standard input handle point at NUL, fd 1 at stderr; children inherit NUL. Without this, the first commands to load numpy hung on Windows (run 4). Measured in run 11: while a read of the pipe is pending, `PeekNamedPipe`, the C runtime's `fstat(0)` and numpy's first import on it all wait for that read.
+  - `vod.add` makes the recording's picture `cache/<fingerprint>/poster.jpg` (320×180, ~10 % in, most typical of 30 frames; `thumb_path` null when ffmpeg can't, never an error). `export.file` carries the sound check's own targets (`target_lufs`, `tp_max_db`).
   - A command running 120 s or more writes every thread's stack to the log once.
 - The engine is the only SQLite writer (WAL). One GPU stage at a time, each in its own process. Free-VRAM check before every GPU stage.
 - Pipeline: INGEST → HEAR → SEE → PICK → WORDS → (DIRECTOR, P3) → SNAP → PREVIEW → REVIEW → RENDER.
@@ -86,6 +88,7 @@
 - Tokens: bg `#141517` · panel `#18191B` · panel-2 `#1D1E20` · raised `#222627` · video `#8A35E4` · audio `#3393AF` · captions `#1D9BC1` · playhead `#FC7827` · button `#FFFFFF`.
 - Skill = orange `#FC7827`, funny = yellow `#FFD60A`.
 - Fonts: Inter (EN) / Cairo (AR) for the UI.
+- Owner-review rules now in the code and `docs/03`: every text button 44 px, icon buttons 44×44 · Delete never beside Keep (Review: Delete at the start of the row, Keep at the end) · no gradients (solid sticky footers) · one primary button · long file names cut in the middle · Arabic numbers kept with their units (no-break spaces) · AR terms التسميات التوضيحية · احتفاظ · مضحك.
 
 **Windows app (v0.1)**
 - Folders: program `%LOCALAPPDATA%\ClipForge` (per-user NSIS, no admin), data `%LOCALAPPDATA%\com.tendigital.clipforge`.
@@ -114,9 +117,11 @@
   - Run 3 (`0d797e5`): failed. The LGPL ffmpeg has no `boxblur` / `eq` (fixed: layout C).
   - Run 4 (`07f56f2`): failed. Engine hang on the stdin pipe + `h264_mf` profile (fixed in `702b2d1`).
   - **Run 7 (`702b2d1`): every step green.** Smoke OK (`system.hardware` answers: `h264_mf` test encode 0.2 s), 284 engine tests pass on the bundled Python, NSIS installer 188 MiB, pre-release `v0.1.0-test.7`.
-  - The run-4 hang's cause: two explanations were wrong (run 3's "4 encoders × 60 s"; run 4's `GetFileType`, measured 0.00 s in run 7). The fix is confirmed; which call waited is not measured yet.
-  - Windows job time: run 3 = 6 min 6 s · run 4 = 22 min 8 s · run 7 = 14 min 8 s (Windows minutes bill ×2).
-- **Tests:** 291 engine unit tests pass on Linux (2 Windows-only skip). CI runs them on every push; the Windows build runs them on the bundled Python.
+  - **Run 11 (`9e7eb2d`, owner-review fixes): every step green.** Smoke OK: hello 0.24 s, clean exit, `h264_mf` test encode 0.2 s (NVENC / AMF / QSV fail at once on the GPU-less runner), YAMNet hears white noise, OCR reads `MISSION 42`, libass fonts + Arabic gate OK, 0 `.pyc` written into the program folder. 288 engine tests pass on the bundled Python (10 skip: the stdin probe's Linux-only twin + 9 caption-render tests, see §7). NSIS installer 188 MiB, pre-release `v0.1.0-test.11`.
+  - **The run-4 hang, measured in run 11** (`stdio_probe.py`): with fd 0 as before `stdio.py`, `PeekNamedPipe` (5.27 s), the C runtime's `fstat(0)` (5.28 s) and numpy's first import (5.36 s) each waited until the pending read returned; `GetFileType` 0.0 s. With fd 0 as the engine has it now, none waits (numpy's import 0.08 s). Run 4's circle: the read waited for the smoke test's next line, the smoke test for `system.hardware`'s reply, and that command, in numpy's import, for the read. Two earlier explanations were wrong (run 3's "4 encoders × 60 s"; run 4's `GetFileType`).
+  - Windows job time: run 3 = 6 min 6 s · run 4 = 22 min 8 s · run 7 = 14 min 8 s · run 11 = 11 min 14 s (Windows minutes bill ×2).
+- **Owner review (step 6):** verdict FIXES, 8 must-fix + 18 should-fix, all fixed (report kept in scratch: `owner_review_v01.md`). Each item checked against the code and on screenshots in EN + AR at 1280×800, 1920×1080 and 1280×720. On the real engine through the dev bridge, Home shows VOD #1's picture (a combat frame, made in 0.3 s) in EN and AR.
+- **Tests:** 296 engine unit tests pass on Linux (2 Windows-only skip); app 57 vitest + typecheck + build; Rust 4. CI runs them on every push; the Windows build runs the engine tests on the bundled Python.
 
 ## 6. Method that worked
 - **VOD #1 download:** Sam's WeTransfer link. The allow-list got `wetransfer.com` + `download.wetransfer.com` (Sam approved). The file is read-only at `/home/user/clipforge-vods/` (outside both repos; lost when the session ends).
@@ -127,7 +132,9 @@
   - Sam's verdicts into the job: `clipforge --data-dir <data> label <job> "KEEP 1 2 4 · DELETE 3 5"` (VOD #1 job: `j_4968e5f1a9ef`, scratch data only).
 - **Measure, don't guess:** every number in `docs/02` §18 / §20 comes from a run, a probe script or rendered frames. Looking at real rendered frames found the Arabic word-order bug that the tests had missed. A Windows measurement disproved a mechanism I had written down as fact: write "not measured yet" until it is.
 - **Scoreboard:** `tools/scoreboard/prep_board.py` (read-only on the job) makes the preview copies, posters and `scoreboard.html`. Publish privately in ≤ 64 MB parts with the `db` + `user` capabilities; details in the script's header.
-- **Browser UI on the real engine (dev only):** `engine/.venv/bin/python tools/dev_bridge.py --data-dir <data> --media-root <vod folder> --media-root <export folder> --pick-video <vod> --pick-folder <export folder>` serves `ws://127.0.0.1:8792/engine` + `/media` (Range) for the app's dev transport; then `cd app && npm run dev` (vite on :5173) and drive it with headless Chromium. A fresh `--data-dir` without models shows S0.
+- **Browser UI on the real engine (dev only):** `engine/.venv/bin/python tools/dev_bridge.py --data-dir <data> --media-root <vod folder> --media-root <export folder> --pick-video <vod> --pick-folder <export folder>` serves `ws://127.0.0.1:8792/engine` + `/media` (Range) for the app's dev transport; then `cd app && npm run dev` (vite on :5173, or `npx vite preview --port 4173` on a build) and drive it with headless Chromium. A fresh `--data-dir` without models shows S0.
+  - Pass `--python` as an **absolute** path (the engine starts inside the data folder, so a relative path fails).
+  - A data folder that has the models but no `setup.done` still opens S0: click "Continue on CPU" → "Continue" → "Start" to reach Home. The UI language is saved by the engine, so it survives a new browser.
 - **Windows build (step 5):**
   - `python3.12 tools/win/build_bundle.py --out <dir> --yamnet <yamnet dir> --fonts engine/assets/fonts` makes the bundle (works on Linux too).
   - `python3 tools/win/smoke_bundle.py --bundle <dir> --host-tools` tries the smoke test on Linux (the ffmpeg checks then fail on purpose: the host ffmpeg is GPL).
@@ -142,8 +149,8 @@
 3. **VOD #2 with Sam's voice on its own mic track** is needed. Funny detection, captions and the Arabic caption test can't be judged on VOD #1. VOD #1's mic track (track 2) was silent, so Sam checks the recorder's separate-mic-track setting first.
 4. **720p sources look soft in 9:16** (×2.67). Layout C keeps more detail; the UI warns before export.
 5. **CUDA / NVENC paths are untested** (no GPU here or on the CI runner). Sam's RTX 3070 test (step 7) is the first real check.
-6. **The installed app's UI has not run on Windows yet:** CI builds the installer and smoke-tests the engine bundle, but nobody has clicked through the installed app (WebView2) on Windows. Step 7 covers it.
-7. **Which call waited on the stdin pipe in run 4** is not measured (the fix is confirmed). Next candidate: `PeekNamedPipe`, which a C runtime's `fstat(0)` calls on a pipe; measure it in the next `[win-build]` run.
+6. **The installed app's UI has not run on Windows yet:** CI builds the installer and smoke-tests the engine bundle, but nobody has clicked through the installed app (WebView2) on Windows, including the recording pictures (asset protocol, scope `$APPLOCALDATA/cache/**`) and "Show the logs folder". Step 7 covers it.
+7. **9 caption-render tests skip on Windows CI:** they look for the fonts in `engine/assets/fonts`, not in `CLIPFORGE_FONTS`, which the Windows job sets. The smoke test still checks libass + the Arabic gate there with the bundled fonts. Make those tests read `CLIPFORGE_FONTS` before the next `[win-build]` run. (Run 4's stdin hang is now measured: §5.)
 8. **VOD #1 file-name date** is ambiguous (04-12-2024). It only matters for MARK IT matching.
 9. **Before Phase 5:** payout platform (does it pay out to Oman?) and the brand name. **Phase 5:** an AMD / Intel test PC, code signing.
 10. **Artifact thumbnails:** none set. Sam can set one from each artifact's Share menu.
@@ -152,8 +159,8 @@
 13. **Windows N editions** need the Media Feature Pack for `h264_mf` when the PC has no NVIDIA / AMD / Intel encoder.
 
 ## 8. Next steps
-1. **Claude:** finish the owner review (step 6) and fix every must-fix; the next `[win-build]` run also measures the run-4 call (issue 7). Then a new test installer.
-2. **Sam (step 7):** install the reviewed test build on the RTX 3070 → one verdict line. (Build 7 is already downloadable from the pre-release link if Sam wants an early look.)
+1. **Sam (step 7), after Sam's GO:** install `v0.1.0-test.11` (link in §2) on the RTX 3070 and use it on a recording → one verdict line, e.g. `INSTALL OK` or `PROBLEM: <screen> – <what happened>`.
+2. **Claude, after Sam's verdict:** fix what step 7 finds (and §7 issue 7 in the same `[win-build]` run). Claude merges PR #3 only on Sam's one-word **MERGE**.
 3. **Sam:** send **VOD #2**: 20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed. The VOD #1 WeTransfer link expires **2026-12-06**.
 4. **Claude, on VOD #2:** run the full job and build scoreboard #2; measure funny precision against the pass mark (≥ 6 / 10 KEEP); run the first real caption test (EN / AR).
 5. **Phase 3** (after App first): kill feed + gamer tag + game ID + DIRECTOR (vision check; first test: it keeps all 10 VOD #1 clips) + MARK IT reader + weight tuning from Sam's labels. Pass mark: ≥ 7 / 10 KEEP (skill + funny) and ≤ 15 min per 3-h VOD on an 8 GB GPU (`docs/01` §9).

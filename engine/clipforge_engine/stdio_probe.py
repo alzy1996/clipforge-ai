@@ -2,7 +2,8 @@
 
 Windows CI run 4: while the engine's main thread waited in a read of its stdin pipe, the first commands to
 load numpy on their thread never answered. stdio.py fixed that (run 7), but run 7 also showed that
-`GetFileType` on the pipe does not wait, so the call that did is still unknown. This measures candidates:
+`GetFileType` on the pipe does not wait. This measures the candidates (run 11: `PeekNamedPipe`, `fstat(0)`
+and numpy's first import wait in "plain" mode, none of them in "detached"):
 
     python -m clipforge_engine.stdio_probe plain|detached <probe>
 
