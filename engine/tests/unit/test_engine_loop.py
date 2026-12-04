@@ -156,46 +156,38 @@ def test_children_get_nul_as_stdin_never_the_protocol_pipe(tmp_path):
             p.kill()
 
 
-WIN_STDIN_CHILD = r"""
-import ctypes, os, sys, threading, time
-from ctypes import wintypes
-sys.path.insert(0, sys.argv[1])
-from clipforge_engine.stdio import STD_INPUT_HANDLE, detach_stdin
-fd = detach_stdin() if sys.argv[2] == "detached" else 0
-k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-k32.GetStdHandle.argtypes, k32.GetStdHandle.restype = [wintypes.DWORD], wintypes.HANDLE
-k32.GetFileType.argtypes, k32.GetFileType.restype = [wintypes.HANDLE], wintypes.DWORD
-took = []
-def query():
-    time.sleep(0.5)  # the main thread is waiting in its read by now
-    t0 = time.monotonic()
-    kind = k32.GetFileType(k32.GetStdHandle(STD_INPUT_HANDLE))
-    took.append((time.monotonic() - t0, kind))
-t = threading.Thread(target=query)
-t.start()
-line = os.read(fd, 64)
-t.join(10)
-print(f"{took[0][0]:.3f} {took[0][1]} {line.decode().strip()}", flush=True)
-"""
+def stdio_probe(mode: str, name: str):
+    return subprocess.Popen([sys.executable, "-m", "clipforge_engine.stdio_probe", mode, name], cwd=ENGINE_DIR,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows pipe behaviour")
-def test_std_input_queries_do_not_wait_for_the_protocol_read():
-    """Detached (stdio.py), the standard input handle a second thread sees is NUL (a character device)
-    and answers at once while the main thread waits in a read of the protocol pipe, and the protocol
-    still arrives on the private copy. (Run 7 measured GetFileType on the plain pipe too: 0.00 s, so it
-    is not the call that waited in run 4; see docs/02, decision log.)"""
-    def run(mode: str) -> tuple[float, int, str]:
-        p = subprocess.Popen([sys.executable, "-I", "-c", WIN_STDIN_CHILD, str(ENGINE_DIR), mode],
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        time.sleep(3.0)
-        out, err = p.communicate(b"line\n", timeout=30)
-        assert p.returncode == 0, err.decode("utf-8", "replace")
-        took, kind, line = out.decode().split(" ", 2)
-        return float(took), int(kind), line.strip()
+def test_nothing_on_std_input_waits_for_the_protocol_read():
+    """Detached (stdio.py), no probe on the standard input waits while the main thread reads the protocol
+    pipe: not the handle's type (NUL, a character device), not PeekNamedPipe, not the C runtime's fstat(0),
+    not numpy's first import. And the protocol line still arrives on the private copy. (Which of them
+    waits with the plain pipe is measured by tools/win/smoke_bundle.py, not asserted: that is Windows'
+    behaviour, not ours.)"""
+    from clipforge_engine.stdio_probe import PROBES
+    runs = {name: stdio_probe("detached", name) for name in PROBES}
+    time.sleep(6.0)  # every probe has run by now, unless it waits for the read
+    for name, p in runs.items():
+        out, err = p.communicate(b"line\n", timeout=60)
+        assert p.returncode == 0, (name, err.decode("utf-8", "replace")[-2000:])
+        r = json.loads(out.decode("utf-8").strip().splitlines()[-1])
+        assert r["line"] == "line" and r["waited"] is False, r
+        if name == "GetFileType":
+            assert r["result"] == "type 2", r  # FILE_TYPE_CHAR: NUL, not the pipe (FILE_TYPE_PIPE = 3)
 
-    took, kind, line = run("detached")
-    assert (kind, line) == (2, "line") and took < 1.0, (took, kind, line)  # FILE_TYPE_CHAR
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Windows run is the test above")
+def test_stdio_probe_says_it_is_windows_only_elsewhere():
+    p = stdio_probe("detached", "GetFileType")
+    out, _ = p.communicate(b"line\n", timeout=30)
+    assert p.returncode == 2 and json.loads(out)["error"] == "Windows only"
+    p = stdio_probe("sideways", "GetFileType")
+    _, err = p.communicate(b"", timeout=30)
+    assert p.returncode == 2 and b"usage:" in err
 
 
 def test_a_stuck_command_logs_every_thread_stack_once(caplog):

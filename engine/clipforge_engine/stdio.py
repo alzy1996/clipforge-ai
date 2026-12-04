@@ -6,7 +6,8 @@
   the process's standard input handle) at NUL. Windows CI run 4: while the main thread waited in a
   read of the stdin pipe, the first commands to load numpy on their thread never answered
   (`system.hardware` no reply in 300 s, `vod.add` none in 20 s); with this module they do (run 7).
-  Which call waited on the pipe is not known yet: `GetFileType` on it does not (measured in run 7).
+  Which call waited on the pipe is not known yet: `GetFileType` on it does not (measured in run 7);
+  stdio_probe.py measures the other candidates in the Windows smoke test.
   Child processes now inherit NUL, never the protocol pipe.
 
 Call `protect_protocol()` first, before any thread starts or any library loads.

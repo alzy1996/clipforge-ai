@@ -19,6 +19,9 @@ and ffmpeg so the checks themselves can be tried; the bundle's Windows binaries 
    that passed its test encode with the export arguments, a heartbeat arrives, stdin EOF ends it with
    exit code 0, and stderr shows no traceback.
 4. .pyc: the run writes no new or changed .pyc, so the pre-compiled files are valid and used.
+5. stdin (Windows): which calls on the stdin pipe wait while the main thread reads it, with fd 0 as the
+   engine had it before stdio.py ("plain") and as it has it now ("detached"); printed for the docs/02
+   decision log. A call that waits in "detached" is a problem: the app's next command would hold it up.
 """
 
 from __future__ import annotations
@@ -48,6 +51,10 @@ DECODERS = {"h264", "hevc", "aac"}
 AV1_DECODERS = {"libdav1d", "av1"}
 CONF_NEED = {"--enable-version3", "--enable-libass"}
 CONF_DENY = {"--enable-gpl", "--enable-nonfree"}
+#: clipforge_engine.stdio_probe.PROBES (the bundle's Python runs them; this script may run on another one).
+STDIN_PROBES = ("GetFileType", "PeekNamedPipe", "fstat(0)", "import numpy")
+#: The probes start 0.5 s after their process does; the line that ends the read is written after this.
+STDIN_PAUSE_S = 6.0
 
 IN_ENGINE_CHECK = r"""
 import json, os, sys, time
@@ -251,6 +258,37 @@ class Smoke:
             # The engine logs each step to stderr (e.g. every encoder probe): show where it stopped.
             print("engine stderr (last 4000 characters):\n" + stderr[-4000:], flush=True)
 
+    def check_stdin(self) -> None:
+        """Item 5: one process per probe and mode, all started together, then one line to each."""
+        flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW, as the app starts the engine
+        runs = {(mode, name): subprocess.Popen(
+                    [self.python, "-I", "-X", "utf8", "-m", "clipforge_engine.stdio_probe", mode, name],
+                    env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    creationflags=flags)
+                for mode in ("plain", "detached") for name in STDIN_PROBES}
+        time.sleep(STDIN_PAUSE_S)
+        res: dict[str, dict] = {}
+        for (mode, name), p in runs.items():
+            try:
+                out, err = p.communicate(b"line\n", timeout=60)
+                r = json.loads(out.decode("utf-8", "replace").strip().splitlines()[-1])
+            except Exception as e:  # noqa: BLE001 — reported below as a problem
+                p.kill()
+                r = {"error": f"{type(e).__name__}: {e}"}
+            res[f"{mode} {name}"] = r
+        self.report["stdin"] = res
+        for mode, label in (("plain", "fd 0 as before stdio.py"), ("detached", "fd 0 as the engine has it now")):
+            parts = []
+            for name in STDIN_PROBES:
+                r = res[f"{mode} {name}"]
+                parts.append(f"{name} {r['probe_s']} s{' (WAITED for the read)' if r.get('waited') else ''}"
+                             if r.get("probe_s") is not None else f"{name} {r.get('error') or r.get('result')}")
+            print(f"stdin    {mode} ({label}): " + " · ".join(parts), flush=True)
+        for name in STDIN_PROBES:
+            r = res[f"detached {name}"]
+            if r.get("error") or r.get("waited") or r.get("line") != "line":
+                self.problem(f"stdin: {name} with the detached stdin: {r}")
+
     def pyc_state(self) -> dict[str, tuple[int, int]]:
         root = self.bundle / "python"
         return {str(p.relative_to(root)): (p.stat().st_size, p.stat().st_mtime_ns)
@@ -264,6 +302,8 @@ class Smoke:
             data = Path(tmp) / "data"
             data.mkdir()
             self.check_engine(data)
+        if sys.platform == "win32":
+            self.check_stdin()
         after = self.pyc_state()
         changed = sorted(k for k in after if before.get(k) != after[k])
         self.report["pyc"] = {"files": len(before), "new_or_changed": changed[:50]}
