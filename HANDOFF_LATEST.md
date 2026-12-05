@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-05 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → v0.1 Windows app (`docs/04`): steps 1–6 **DONE**; newest test installer `v0.1.0-test.16` (with the T2 editor), Sam's install test (step 7) still open · **Timeline + Montage v0.2 APPROVED** (2026-12-04, `docs/05`): T1 look test **OK** (Sam, 2026-12-04) · **T2 real timeline DONE** (2026-12-05), Sam said **ALL PHASES** (2026-12-05): T3 → T6 are built without stops, then T7 · **AI credits spent:** 0
+**Updated:** 2026-12-05 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → v0.1 Windows app (`docs/04`): steps 1–6 **DONE**; newest test installer `v0.1.0-test.16` (with the T2 editor), Sam's install test (step 7) still open · **Timeline + Montage v0.2 APPROVED** (2026-12-04, `docs/05`): T1 look test **OK** (Sam, 2026-12-04) · **T2 real timeline DONE** (2026-12-05), Sam said **ALL PHASES** (2026-12-05): T3 → T6 are built without stops, then T7 · **T3 DONE** (2026-12-05, `766bdb9`) · Sam (2026-12-05): **light checks only** (opens, exports, no crash, Arabic right, no data loss); no deep multi-lens reviews · updater built (needs Sam's `updates` environment secret + MERGE) · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -12,7 +12,7 @@
 | Phase 1 — clickable UI preview | LIVE (private artifact, link in §2) |
 | Phase 2 — Clip Brain v0 (command line) | **APPROVED** 2026-12-04. All 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC, **Sam: 10 / 10 KEEP** (pass mark ≥ 6 / 10). PR #1 merged. |
 | **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04. Steps 1–3 (shell, engine commands, S1–S5 on the real engine) merged with PR #2. Step 4 (S0 + S6 on the real engine) **DONE**. Step 5 **DONE**: windows-build 7 green → private pre-release `v0.1.0-test.7`. Step 6 **DONE**: owner review verdict FIXES (8 must-fix, 18 should-fix), all 26 fixed and re-shot in EN + AR; windows-build 11 green → `v0.1.0-test.11`; windows-build 16 green → `v0.1.0-test.16` (adds the T2 editor). Step 7 (install on a real Windows PC) **NEXT**. |
-| **Timeline + Montage v0.2** (`docs/05`) | **APPROVED** 2026-12-04. **T1** look test (static editor, fake data, EN + AR) **OK'd by Sam** 2026-12-04. **T2** real timeline **DONE** 2026-12-05 (spec `docs/05` §7): built, reviewed by 5 lenses (56 findings: 14 must, 25 should, 17 nit), every must + should fixed, 6 verification rounds (last: browser + real video both APPROVED), demo link updated. **Next:** Sam's T2 OK → T3 (transitions, text animations, inspector). |
+| **Timeline + Montage v0.2** (`docs/05`) | **APPROVED** 2026-12-04. **T1** look test (static editor, fake data, EN + AR) **OK'd by Sam** 2026-12-04. **T2** real timeline **DONE** 2026-12-05 (spec `docs/05` §7): built, reviewed by 5 lenses (56 findings: 14 must, 25 should, 17 nit), every must + should fixed, 6 verification rounds (last: browser + real video both APPROVED), demo link updated. **T3 DONE** 2026-12-05 (`766bdb9`): 27 transitions (GLSL = numpy = ffmpeg n8.1.3, 25 bit-exact), text animations, word-by-word captions, inspector, montage export (VOD #1 test: 1800/1800 frames, −13.9 LUFS, −1.3 dBTP both formats; sent to Sam directly, never on GitHub). Join gate green; open: blur/whip preview cost 4.2× crossfade on SwiftShader (measure on the RTX 3070 in T7). **Next:** T4 → T5 → T6 → T7 without stops. |
 | Phases 3–5 | NOT STARTED. Order (Sam, 2026-12-04): App first → P3 vision → the rest of P4 + P5 (`docs/01` §9). |
 
 ## 2. Links
@@ -186,6 +186,9 @@
 16. **Text Setting at 1280×800** is 47 px taller than the panel: the cut edge fades and a chevron scrolls to the rest (fits from a 900 px high window).
 
 ## 8. Next steps
+- **Now (Claude):** T4 (keyframes, zoom punch, speed ramps, effects, stickers, looks, crop) → T5 audio → T6 Auto Montage → T7 installer. Light checks only (Sam).
+- **Sam, updater:** GitHub → Settings → Environments → `updates` (deployment branches: `main` only) → secret `CLIPFORGE_UPDATE_SEED` (32+ chars, typed only there) → reply **MERGE**. Then Claude pins the pubkey from the first signed `main` build and asks for GO LIVE.
+- **Current installer:** v0.1.21 https://github.com/alzy1996/clipforge-ai/releases/download/v0.1.21/ClipForge_0.1.21_x64-setup.exe (keep the default install folder; a OneDrive folder is moved to `%LOCALAPPDATA%\ClipForge`).
 0. **Sam: try T2** on the demo link (§2) → **T2 OK** (Claude builds T3, then stops) or **ALL PHASES** (Claude builds T3 → T6 without stopping, then T7 installer for the RTX 3070), or `FIX: <what>`.
 1. **Sam (step 7), after Sam's GO:** install `v0.1.0-test.16` (link in §2) on the RTX 3070 and use it on a recording → one verdict line, e.g. `INSTALL OK` or `PROBLEM: <screen> – <what happened>`.
 2. **Claude, after Sam's verdict:** fix what step 7 finds (and §7 issue 7 in the same `[win-build]` run). Claude merges PR #3 only on Sam's one-word **MERGE**.

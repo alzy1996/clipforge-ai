@@ -60,7 +60,7 @@ Every screen gets **loading / error / empty** states. Every screen and state is 
 | 2 | **Engine commands the app still needs:** `models.status / download / cancel` (with progress events), `clip.preview` (540p MP4 proxy), `export.start / cancel`, `vod.remove`, `logs.export`. Unit tests for each. | Tests pass; one full VOD #1 run through the protocol (not the command line) |
 | 3 | **Screens S1–S5 wired to the real engine** (VOD #1 on this cloud computer) | Screenshots of every screen + state, EN + AR |
 | 4 | **S0 Setup + S6 Settings:** downloads (resume + SHA-256), hardware check | Screenshots; the Whisper download tested here |
-| 5 | **Windows build in GitHub Actions** (`windows-2025`): portable Python 3.12 + the engine, FFmpeg LGPL build (checked: licence flags, NVENC / AMF / QSV / MF encoders, libass with Arabic shaping), caption fonts, the YAMNet sound model → NSIS installer → private GitHub release. The same CI runs the engine tests on Windows (synthetic VODs through the protocol) on the bundled Python. **As built:** `tools/win/build_bundle.py` + `smoke_bundle.py`, `.github/workflows/windows-build.yml` (docs/02 §15, §20). | Green Windows CI + the installer file |
+| 5 | **Windows build in GitHub Actions** (`windows-2025`): portable Python 3.12 + the engine, FFmpeg LGPL build (checked: licence flags, NVENC / AMF / QSV / MF encoders, libass with Arabic shaping), caption fonts, the YAMNet sound model → NSIS installer → GitHub pre-release (public repo). The same CI runs the engine tests on Windows (synthetic VODs through the protocol) on the bundled Python. **As built:** `tools/win/build_bundle.py` + `smoke_bundle.py`, `.github/workflows/windows-build.yml` (docs/02 §15, §20). | Green Windows CI + the installer file |
 | 6 | **Owner review:** an independent reviewer judges the app as Sam would (APPROVED / FIXES / NOT APPROVED). Every must-fix gets fixed. | Review verdict + fixes |
 | 7 | **Sam installs on his RTX 3070** and runs VOD #1 → we measure speed, CUDA Whisper and NVENC, then fix what fails | Sam's ONE verdict line, or a test run over Remote Control |
 
@@ -116,7 +116,7 @@ Every screen gets **loading / error / empty** states. Every screen and state is 
 
 1. ~~Reply **APPROVED**~~ (done, 2026-12-04).
 2. **At step 7:**
-   - Download the installer from the private GitHub release (logged in to GitHub).
+   - Download the installer from the GitHub pre-release (public repo) (logged in to GitHub).
    - Install it and follow the Setup screen.
    - Run VOD #1, then send ONE verdict line. Or connect your PC with Remote Control and I run the test there.
 3. **Any time:** VOD #2, with your voice on its own mic track.
