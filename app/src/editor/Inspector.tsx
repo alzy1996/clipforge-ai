@@ -33,7 +33,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useCallback, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
 import { cx, noMouseFocus } from "../components/ui";
 import { fmtClock as fmtSec } from "../i18n/format";
 import { useT } from "../i18n/useT";
@@ -78,6 +78,12 @@ const ALIGNS: [TextAlign, LucideIcon, string][] = [
 ];
 
 /** The inspector for the current selection (see the file comment). */
+/** Number fields take typed numbers only: dragged words are refused and stay where they were (R7-2). */
+const refuseDrop = (e: DragEvent<HTMLInputElement>) => {
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "none";
+};
+
 export function Inspector() {
   const { t } = useT();
   const project = useEditor((s) => s.project) as Project;
@@ -295,6 +301,8 @@ function NumberField({
         id={id}
         type="text"
         inputMode="decimal"
+        onDragOver={refuseDrop}
+        onDrop={refuseDrop}
         dir="ltr"
         disabled={disabled}
         aria-label={disabled && reason ? `${label}. ${reason}` : label}
@@ -670,6 +678,8 @@ function LineHeightField({ value, min, max, onCommit }: { value: number | null; 
       <input
         type="text"
         inputMode="decimal"
+        onDragOver={refuseDrop}
+        onDrop={refuseDrop}
         dir="ltr"
         aria-label={t("editor.lineHeight")}
         placeholder={t("editor.auto")}

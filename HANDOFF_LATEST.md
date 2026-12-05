@@ -16,16 +16,17 @@
 | Phases 3–5 | NOT STARTED. Order (Sam, 2026-12-04): App first → P3 vision → the rest of P4 + P5 (`docs/01` §9). |
 
 ## 2. Links
-- **Repo (private):** https://github.com/alzy1996/clipforge-ai
+- **Repo (public since 2026-12-05, Sam made it public for the no-login download):** https://github.com/alzy1996/clipforge-ai
 - **Work branch:** `claude/sweet-babbage-wxpqth`.
 - **PR #1** (Phase 1 docs + Phase 2 engine): merged into `main` on Sam's **MERGE**, 2026-12-03.
 - **PR #2** (App first steps 1–3 + the Windows build pipeline): **merged by Sam on GitHub**, 2026-12-04 08:53 UTC, at `a6578f7` (before the Windows fix).
 - **PR #3 (draft, open):** https://github.com/alzy1996/clipforge-ai/pull/3: the Windows fix (`702b2d1`), builds 7 + 11, the owner-review fixes, the rest of App first, the browser demo build, **T1** (`2f9f26f`) and **T2** (the real timeline).
   - Same branch as PR #2. A force-push and a new branch were both refused, so the branch keeps `702b2d1` (the commit the installer was built from) and only adds commits on top. Its diff against `main` is exactly the new work.
-- **Installer (private pre-release, test build):** https://github.com/alzy1996/clipforge-ai/releases/tag/v0.1.0-test.16 (built from `ce81c76`: App first + the owner-review fixes + T1 + **the T2 editor**)
+- **Installer (pre-release, test build):** https://github.com/alzy1996/clipforge-ai/releases/tag/v0.1.0-test.16 (built from `ce81c76`: App first + the owner-review fixes + T1 + **the T2 editor**)
   - `ClipForge_0.1.0_x64-setup.exe`, 189 MiB (197,977,835 bytes), SHA-256 `67d25939359fbf2e06533400c93f9d419f9a786a954d148ad004e590091af47f`. Unsigned: Windows SmartScreen warns ("More info" → "Run anyway").
   - **Use only test.16.** `v0.1.0-test.11` (no editor) and `v0.1.0-test.7` are older.
-  - The repo is private: Sam downloads the file and passes it on (USB / Drive / WeTransfer). First open downloads the Whisper model once (1.6 GB, needs internet); then it works offline.
+  - **Direct download, no login** (repo public, checked 2026-12-05): https://github.com/alzy1996/clipforge-ai/releases/download/v0.1.0-test.16/ClipForge_0.1.0_x64-setup.exe. First open downloads the Whisper model once (1.6 GB, needs internet); then it works offline.
+  - This cloud session cannot install on a PC: no computer is connected. Sam installs it himself, or turns on Remote Control (Claude desktop app → Settings → Claude Code → Remote Control, share the Downloads folder) so a session can attach.
 - **Clickable demo of the app (private artifact, no install):** https://claude.ai/artifact/Fo5a1tXQsQ2wNyYRJN7RpQ (republished 2026-12-05 with T2, built from the same code as PR #3's head)
   - The real app UI (every screen, EN + AR) on the fake engine, which starts from VOD #1's real engine replies. The marks in it are sample marks, not Sam's. Pictures are our neutral art and the player runs on a fake clock (no video). The editor (T2) saves into the fake engine for the visit; a reload starts over.
   - Below 1280 px wide the whole window scales down to fit (best on a laptop; on a phone, turn it sideways). Scanning a new recording needs the Windows app (GPU).
@@ -41,7 +42,7 @@
 
 | Topic | Decision |
 |---|---|
-| Repo | Private `alzy1996/clipforge-ai`. Nothing in `alzy1996/10-digitals` (public). |
+| Repo | `alzy1996/clipforge-ai`, **public** since 2026-12-05 (Sam's choice, for the no-login installer download). Anything committed is visible to everyone: keep the never-commit list (§7) strict. Nothing in `alzy1996/10-digitals`. |
 | Name | "ClipForge" = codename only (name taken). Product name chosen before Phase 5, kept in one content file. |
 | Minimum spec | RTX 2070 Super class or newer · ≥ 8 GB VRAM · Windows 10/11 64-bit |
 | Test PC | RTX 3070 8 GB · Windows 11 (tier T1) |
@@ -139,7 +140,7 @@
 - **Tests:** 296 engine unit tests pass on Linux (2 Windows-only skip); app 57 vitest + typecheck + build; Rust 4. CI runs them on every push; the Windows build runs the engine tests on the bundled Python.
 
 **T2 (real timeline, 2026-12-05)**
-- **Review:** 5 independent lenses (logic, browser clicks EN + AR, real engine with VOD #1 video through the dev bridge, saving / data safety, T1 look + Arabic + accessibility) → 56 findings (14 must, 25 should, 17 nit). Three fixers, then 6 independent verification rounds (each: a browser lens EN + AR and a real-video lens on VOD #1), each round's findings fixed before the next. Round 6: **both lenses APPROVED**; its 2 actionable nits (a press up to 6 px outside a caption at the frame's edge did nothing; the first mouse drag in typed words was cancelled) fixed and re-run. All must + should fixed; small nits deferred (§7 item 14).
+- **Review:** 5 independent lenses (logic, browser clicks EN + AR, real engine with VOD #1 video through the dev bridge, saving / data safety, T1 look + Arabic + accessibility) → 56 findings (14 must, 25 should, 17 nit). Three fixers, then 6 independent verification rounds (each: a browser lens EN + AR and a real-video lens on VOD #1), each round's findings fixed before the next. Round 6: **both lenses APPROVED**; its 2 actionable nits (a press up to 6 px outside a caption at the frame's edge did nothing; the first mouse drag in typed words was cancelled) fixed and re-run. Round 7 (final replay): browser FIXES (1 must: a press on the typing box's edge ended typing; 2 should: a number field took dropped words, no move cursor beside the frame) → all 3 fixed and re-measured EN + AR (19 / 19 pass each); real video APPROVED. All must + should fixed; small nits deferred (§7 item 14).
 - **Preview pills (measured, 1280×800 + 1920×1080, EN + AR):** 100 grip drags 0 fails; pointer grazing the pills 0 fails; no page text selected by a picture drag; Delete hands focus to the next block.
 - **Logic fuzz:** 24,000 random actions through the real store: 0 rule breaks; undo / redo exact on all 9,988 changing actions.
 - **Real video (VOD #1 proxies):** paused frames match the playhead exactly (+0 frames); play drift after a cut median 0.058 s; save → reload → undo round-trips.
@@ -163,7 +164,7 @@
   - `python3 tools/win/smoke_bundle.py --bundle <dir> --host-tools` tries the smoke test on Linux (the ffmpeg checks then fail on purpose: the host ffmpeg is GPL).
   - Rust: `cd app/src-tauri && cargo check --target x86_64-pc-windows-msvc --locked` (needs `app/dist/index.html` and `engine-dist/launch.json` placeholders, both git-ignored).
   - Pins: every dependency ≥ 14 days old (`tools/win/lock_age.py`; one exception: `pin-project-lite@0.2.19`, `docs/02` §20).
-  - CI: a push whose head commit message contains `[win-build]` runs `.github/workflows/windows-build.yml` → private pre-release `v0.1.0-test.<run>`. Read a job's log with `gh api repos/alzy1996/clipforge-ai/actions/jobs/<job id>/logs`.
+  - CI: a push whose head commit message contains `[win-build]` runs `.github/workflows/windows-build.yml` → pre-release `v0.1.0-test.<run>` (public: the repo is public). Read a job's log with `gh api repos/alzy1996/clipforge-ai/actions/jobs/<job id>/logs`.
 - **Earlier methods** (keyframe scan with passthrough, loudness test, YAMNet level check at −35 LUFS, OCR text-presence trigger): `docs/02` §18–§20.
 
 ## 7. Open issues
@@ -180,7 +181,7 @@
 11. **Verify list** still open in `docs/02`: hotkey swallow · NVIDIA redistribution terms · Qwen3-VL VRAM · AMD/Intel free-VRAM counter · llama-server `--device` flags · `zscale` / `libplacebo` in the LGPL build.
 12. **Pin exception:** `pin-project-lite` 0.2.19 (soundness fix; all older 0.2.x yanked). Re-run `tools/win/lock_age.py` after 2026-12-16 and drop the `--allow`.
 13. **Windows N editions** need the Media Feature Pack for `h264_mf` when the PC has no NVIDIA / AMD / Intel encoder.
-14. **T2 deferred nits:** (a) after a cut the picture runs ~0.06 s behind the clock and jumps a little on Pause: tune `SYNC_S` on the real Windows app (no way to measure it here); (b) moving / trimming a timeline block from the keyboard needs its own spec (today: trim-to-playhead menu, cut / paste at the playhead). (c) small feel items: the words under a pill read clear ~0.4 s after the mouse leaves the preview (250 ms grace + fade); the next clip's trim start zone begins 7 px inside it; the dimmed poster reaches full dim at ~0.3 s; a `clip.preview.cancel` that arrives before its request registered stops nothing (never seen in a real run); the bottom corner handles of a text pushed into the frame's very corner are partly cut by the picture's 18 px rounded corner (the centre still grabs); at 1920×1080 a selected text that covers a whole small pill (aspect, tools) makes it reachable only after deselecting (Esc), as rule 6 says. (d) the press reach around a selected text is 7 px on its right / bottom side and ~8 px on its left / top (browser edge rounding; harmless).
+14. **T2 deferred nits:** (a) after a cut the picture runs ~0.06 s behind the clock and jumps a little on Pause: tune `SYNC_S` on the real Windows app (no way to measure it here); (b) moving / trimming a timeline block from the keyboard needs its own spec (today: trim-to-playhead menu, cut / paste at the playhead). (c) small feel items: the words under a pill read clear ~0.4 s after the mouse leaves the preview (250 ms grace + fade); the next clip's trim start zone begins 7 px inside it; the dimmed poster reaches full dim at ~0.3 s; a `clip.preview.cancel` that arrives before its request registered stops nothing (never seen in a real run); the bottom corner handles of a text pushed into the frame's very corner are partly cut by the picture's 18 px rounded corner (the centre still grabs); at 1920×1080 a selected text that covers a whole small pill (aspect, tools) makes it reachable only after deselecting (Esc), as rule 6 says. (d) the press reach around a selected text is 7 px on its right / bottom side and ~8 px on its left / top (browser edge rounding; harmless). (e) at 1280×720 in 9:16 the frame is 0.07–0.27 px taller than its panel (rounding), so the last fraction of a pixel of the bottom reach falls outside it; fix idea: floor the frame size.
 15. **Editor speed on first open:** the 540p proxies are built one at a time on demand (CPU here: up to ~94 s for one reply while 9 queue). Measure on the RTX 3070; T6 may pre-build them after a scan.
 16. **Text Setting at 1280×800** is 47 px taller than the panel: the cut edge fades and a chevron scrolls to the rest (fits from a 900 px high window).
 

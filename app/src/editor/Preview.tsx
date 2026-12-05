@@ -352,6 +352,7 @@ export function Preview() {
     const el = panel.current;
     if (!el) return;
     const gone = () => {
+      el.classList.remove("is-take");
       window.clearTimeout(leave.current);
       leave.current = window.setTimeout(() => {
         pointer.current = null;
@@ -466,7 +467,15 @@ export function Preview() {
       onPointerMove={(e) => {
         // A move the browser hit-tested here, not one a drag's pointer capture sends from anywhere.
         const target = e.target as Element;
-        pointerAt(e.clientX, e.clientY, e.currentTarget.contains(target) && !target.hasPointerCapture(e.pointerId));
+        const hit = e.currentTarget.contains(target) && !target.hasPointerCapture(e.pointerId);
+        pointerAt(e.clientX, e.clientY, hit);
+        // On the panel's own surface within a selected text's reach a press takes that text (above):
+        // the pointer shows the move shape there too (R7-3).
+        const take =
+          hit &&
+          !target.closest(".pv-text, .ed-glass, .pv-error, [role='menu']") &&
+          boxes.current.texts.some((tx) => tx.selected && within(e.clientX, e.clientY, tx));
+        e.currentTarget.classList.toggle("is-take", take);
       }}
       onFocus={look}
       onBlur={() => window.setTimeout(look)}
@@ -851,7 +860,17 @@ function TextLayer({
   };
 
   const onBoxDown = (e: PointerEvent<HTMLDivElement>, it: TextItem) => {
-    if (editing === it.id) return;
+    if (editing === it.id) {
+      // A press on the typing box's own edge (its 1-px border; the padding is the words': R7-1) keeps
+      // typing: the caret goes to the nearest place in the words instead of focus leaving them.
+      const words = e.currentTarget.querySelector<HTMLElement>(".pv-edit");
+      if (words && !words.contains(e.target as Node) && e.button === 0) {
+        e.preventDefault();
+        caretNear(words, e.clientX, e.clientY);
+        selectByDrag(words, e.pointerId);
+      }
+      return;
+    }
     // Focus stays where it was (Space keeps playing) and no words get highlighted.
     e.preventDefault();
     if (!press(e, it) || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -1262,4 +1281,61 @@ function VolumePill({ level, onChange, hidden }: { level: Level; onChange: (l: L
       <I as={Volume1} size={15} />
     </div>
   );
+}
+
+/** Where the caret would go in typed words for a point (kept inside the words' box first). */
+function caretAt(words: HTMLElement, x: number, y: number): { node: Node; offset: number } | null {
+  const r = words.getBoundingClientRect();
+  const px = Math.min(Math.max(x, r.left + 1), r.right - 1);
+  const py = Math.min(Math.max(y, r.top + 1), r.bottom - 1);
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  const pos = doc.caretPositionFromPoint?.(px, py);
+  if (pos) return words.contains(pos.offsetNode) ? { node: pos.offsetNode, offset: pos.offset } : null;
+  const range = doc.caretRangeFromPoint?.(px, py);
+  return range && words.contains(range.startContainer) ? { node: range.startContainer, offset: range.startOffset } : null;
+}
+
+/**
+ * After a press on the typing box's edge put the caret in (caretNear), a drag from there selects
+ * words up to the pointer, as a drag from inside the words does (R7-1).
+ */
+function selectByDrag(words: HTMLElement, pointerId: number): void {
+  const move = (ev: globalThis.PointerEvent) => {
+    if (ev.pointerId !== pointerId) return;
+    const to = caretAt(words, ev.clientX, ev.clientY);
+    const sel = window.getSelection();
+    if (to && sel && sel.rangeCount > 0) sel.extend(to.node, to.offset);
+  };
+  const up = (ev: globalThis.PointerEvent) => {
+    if (ev.pointerId !== pointerId) return;
+    window.removeEventListener("pointermove", move, true);
+    window.removeEventListener("pointerup", up, true);
+    window.removeEventListener("pointercancel", up, true);
+  };
+  window.addEventListener("pointermove", move, true);
+  window.addEventListener("pointerup", up, true);
+  window.addEventListener("pointercancel", up, true);
+}
+
+/**
+ * Puts the caret in typed words at the place nearest a point (the point is kept inside the words'
+ * box first): for a press on the typing box's edge, which is not part of the words (R7-1).
+ */
+function caretNear(words: HTMLElement, x: number, y: number): void {
+  const at = caretAt(words, x, y);
+  words.focus({ preventScroll: true });
+  const sel = window.getSelection();
+  if (!sel) return;
+  if (at) {
+    sel.collapse(at.node, at.offset);
+    return;
+  }
+  const end = document.createRange();
+  end.selectNodeContents(words);
+  end.collapse(false);
+  sel.removeAllRanges();
+  sel.addRange(end);
 }

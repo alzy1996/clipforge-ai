@@ -69,8 +69,14 @@
   backdrop-filter: blur(6px);
   border-color: rgba(255, 255, 255, 0.28);
 }
+/* While typing, the padding belongs to the editable words (.pv-edit), so a press anywhere inside
+   the glass box lands in them and places the caret, as in any text box (R7-1). */
 .pv-text.is-typing {
   cursor: text;
+  padding: 0;
+}
+.pv-text.is-typing .pv-edit {
+  padding: 0.1em 0.3em;
 }
 .pv-words {
   white-space: pre-wrap;
@@ -716,4 +722,9 @@
   font-weight: 700;
   text-decoration: underline;
   cursor: pointer;
+}
+/* The pointer is where a press takes a selected text, outside its own reach element (beside the
+   frame): the panel shows the move shape there too (R7-3). */
+.pv.is-take {
+  cursor: move;
 }
