@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-05 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → v0.1 Windows app (`docs/04`): steps 1–6 **DONE** (test installer `v0.1.0-test.11`), step 7 Sam's install test still open · **Timeline + Montage v0.2 APPROVED** (2026-12-04, `docs/05`): T1 look test **OK** (Sam, 2026-12-04) · **T2 real timeline DONE** (2026-12-05), waiting for Sam's **T2 OK** (or **ALL PHASES** = T3–T6 without stops) · **AI credits spent:** 0
+**Updated:** 2026-12-05 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → v0.1 Windows app (`docs/04`): steps 1–6 **DONE**; newest test installer `v0.1.0-test.16` (with the T2 editor), Sam's install test (step 7) still open · **Timeline + Montage v0.2 APPROVED** (2026-12-04, `docs/05`): T1 look test **OK** (Sam, 2026-12-04) · **T2 real timeline DONE** (2026-12-05), Sam said **ALL PHASES** (2026-12-05): T3 → T6 are built without stops, then T7 · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -11,7 +11,7 @@
 | Phase 1 — architecture + UI spec (text only) | **APPROVED** 2026-12-03 (`docs/02`, `docs/03`) |
 | Phase 1 — clickable UI preview | LIVE (private artifact, link in §2) |
 | Phase 2 — Clip Brain v0 (command line) | **APPROVED** 2026-12-04. All 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC, **Sam: 10 / 10 KEEP** (pass mark ≥ 6 / 10). PR #1 merged. |
-| **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04. Steps 1–3 (shell, engine commands, S1–S5 on the real engine) merged with PR #2. Step 4 (S0 + S6 on the real engine) **DONE**. Step 5 **DONE**: windows-build 7 green → private pre-release `v0.1.0-test.7`. Step 6 **DONE**: owner review verdict FIXES (8 must-fix, 18 should-fix), all 26 fixed and re-shot in EN + AR; windows-build 11 green → `v0.1.0-test.11`. Step 7 (Sam installs on his RTX 3070) **NEXT**. |
+| **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04. Steps 1–3 (shell, engine commands, S1–S5 on the real engine) merged with PR #2. Step 4 (S0 + S6 on the real engine) **DONE**. Step 5 **DONE**: windows-build 7 green → private pre-release `v0.1.0-test.7`. Step 6 **DONE**: owner review verdict FIXES (8 must-fix, 18 should-fix), all 26 fixed and re-shot in EN + AR; windows-build 11 green → `v0.1.0-test.11`; windows-build 16 green → `v0.1.0-test.16` (adds the T2 editor). Step 7 (install on a real Windows PC) **NEXT**. |
 | **Timeline + Montage v0.2** (`docs/05`) | **APPROVED** 2026-12-04. **T1** look test (static editor, fake data, EN + AR) **OK'd by Sam** 2026-12-04. **T2** real timeline **DONE** 2026-12-05 (spec `docs/05` §7): built, reviewed by 5 lenses (56 findings: 14 must, 25 should, 17 nit), every must + should fixed, 6 verification rounds (last: browser + real video both APPROVED), demo link updated. **Next:** Sam's T2 OK → T3 (transitions, text animations, inspector). |
 | Phases 3–5 | NOT STARTED. Order (Sam, 2026-12-04): App first → P3 vision → the rest of P4 + P5 (`docs/01` §9). |
 
@@ -22,9 +22,10 @@
 - **PR #2** (App first steps 1–3 + the Windows build pipeline): **merged by Sam on GitHub**, 2026-12-04 08:53 UTC, at `a6578f7` (before the Windows fix).
 - **PR #3 (draft, open):** https://github.com/alzy1996/clipforge-ai/pull/3: the Windows fix (`702b2d1`), builds 7 + 11, the owner-review fixes, the rest of App first, the browser demo build, **T1** (`2f9f26f`) and **T2** (the real timeline).
   - Same branch as PR #2. A force-push and a new branch were both refused, so the branch keeps `702b2d1` (the commit the installer was built from) and only adds commits on top. Its diff against `main` is exactly the new work.
-- **Installer (private pre-release, test build):** https://github.com/alzy1996/clipforge-ai/releases/tag/v0.1.0-test.11 (built from `9e7eb2d`, with the owner-review fixes)
-  - `ClipForge_0.1.0_x64-setup.exe`, 188 MiB (197,414,948 bytes), SHA-256 `8a5d1dbb2c8368a5b66367fa2d96d251fe6b54fdbd5b5f2aab268677a82e8728`. Unsigned: Windows SmartScreen warns ("More info" → "Run anyway").
-  - **Use only test.11.** `v0.1.0-test.7` is the older build from before the owner review.
+- **Installer (private pre-release, test build):** https://github.com/alzy1996/clipforge-ai/releases/tag/v0.1.0-test.16 (built from `ce81c76`: App first + the owner-review fixes + T1 + **the T2 editor**)
+  - `ClipForge_0.1.0_x64-setup.exe`, 189 MiB (197,977,835 bytes), SHA-256 `67d25939359fbf2e06533400c93f9d419f9a786a954d148ad004e590091af47f`. Unsigned: Windows SmartScreen warns ("More info" → "Run anyway").
+  - **Use only test.16.** `v0.1.0-test.11` (no editor) and `v0.1.0-test.7` are older.
+  - The repo is private: Sam downloads the file and passes it on (USB / Drive / WeTransfer). First open downloads the Whisper model once (1.6 GB, needs internet); then it works offline.
 - **Clickable demo of the app (private artifact, no install):** https://claude.ai/artifact/Fo5a1tXQsQ2wNyYRJN7RpQ (republished 2026-12-05 with T2, built from the same code as PR #3's head)
   - The real app UI (every screen, EN + AR) on the fake engine, which starts from VOD #1's real engine replies. The marks in it are sample marks, not Sam's. Pictures are our neutral art and the player runs on a fake clock (no video). The editor (T2) saves into the fake engine for the visit; a reload starts over.
   - Below 1280 px wide the whole window scales down to fit (best on a laptop; on a phone, turn it sideways). Scanning a new recording needs the Windows app (GPU).
@@ -131,6 +132,7 @@
   - Run 4 (`07f56f2`): failed. Engine hang on the stdin pipe + `h264_mf` profile (fixed in `702b2d1`).
   - **Run 7 (`702b2d1`): every step green.** Smoke OK (`system.hardware` answers: `h264_mf` test encode 0.2 s), 284 engine tests pass on the bundled Python, NSIS installer 188 MiB, pre-release `v0.1.0-test.7`.
   - **Run 11 (`9e7eb2d`, owner-review fixes): every step green.** Smoke OK: hello 0.24 s, clean exit, `h264_mf` test encode 0.2 s (NVENC / AMF / QSV fail at once on the GPU-less runner), YAMNet hears white noise, OCR reads `MISSION 42`, libass fonts + Arabic gate OK, 0 `.pyc` written into the program folder. 288 engine tests pass on the bundled Python (10 skip: the stdin probe's Linux-only twin + 9 caption-render tests, see §7). NSIS installer 188 MiB, pre-release `v0.1.0-test.11`.
+  - **Run 16 (`ce81c76`, T2 editor + caption tests on `CLIPFORGE_FONTS`): every step green** (13 min 9 s). Smoke OK: hello 0.17 s, `h264_mf` test encode 0.2 s, OCR `MISSION 42`, libass font drift 0.0 + Arabic OK. **342 engine tests pass on the bundled Python, 1 skip** (the 9 caption-render tests now run there). Installer 189 MiB, pre-release `v0.1.0-test.16`.
   - **The run-4 hang, measured in run 11** (`stdio_probe.py`): with fd 0 as before `stdio.py`, `PeekNamedPipe` (5.27 s), the C runtime's `fstat(0)` (5.28 s) and numpy's first import (5.36 s) each waited until the pending read returned; `GetFileType` 0.0 s. With fd 0 as the engine has it now, none waits (numpy's import 0.08 s). Run 4's circle: the read waited for the smoke test's next line, the smoke test for `system.hardware`'s reply, and that command, in numpy's import, for the read. Two earlier explanations were wrong (run 3's "4 encoders × 60 s"; run 4's `GetFileType`).
   - Windows job time: run 3 = 6 min 6 s · run 4 = 22 min 8 s · run 7 = 14 min 8 s · run 11 = 11 min 14 s (Windows minutes bill ×2).
 - **Owner review (step 6):** verdict FIXES, 8 must-fix + 18 should-fix, all fixed (report kept in scratch: `owner_review_v01.md`). Each item checked against the code and on screenshots in EN + AR at 1280×800, 1920×1080 and 1280×720. On the real engine through the dev bridge, Home shows VOD #1's picture (a combat frame, made in 0.3 s) in EN and AR.
@@ -184,7 +186,7 @@
 
 ## 8. Next steps
 0. **Sam: try T2** on the demo link (§2) → **T2 OK** (Claude builds T3, then stops) or **ALL PHASES** (Claude builds T3 → T6 without stopping, then T7 installer for the RTX 3070), or `FIX: <what>`.
-1. **Sam (step 7), after Sam's GO:** install `v0.1.0-test.11` (link in §2) on the RTX 3070 and use it on a recording → one verdict line, e.g. `INSTALL OK` or `PROBLEM: <screen> – <what happened>`.
+1. **Sam (step 7), after Sam's GO:** install `v0.1.0-test.16` (link in §2) on the RTX 3070 and use it on a recording → one verdict line, e.g. `INSTALL OK` or `PROBLEM: <screen> – <what happened>`.
 2. **Claude, after Sam's verdict:** fix what step 7 finds (and §7 issue 7 in the same `[win-build]` run). Claude merges PR #3 only on Sam's one-word **MERGE**.
 3. **Sam:** send **VOD #2**: 20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed. The VOD #1 WeTransfer link expires **2026-12-06**.
 4. **Claude, on VOD #2:** run the full job and build scoreboard #2; measure funny precision against the pass mark (≥ 6 / 10 KEEP); run the first real caption test (EN / AR).
