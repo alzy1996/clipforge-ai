@@ -1,7 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window: Tauri core (events, window), the open-file / open-folder picker, and Show in folder. Nothing else: no file-system, shell or HTTP access from the page; open_path is not granted (it can launch files), only reveal_item_in_dir.",
+  "description": "Main window: Tauri core (events, window), the open-file / open-folder picker, Show in folder, and updates. Nothing else: no file-system, shell or HTTP access from the page; open_path is not granted (it can launch files), only reveal_item_in_dir. Updates: check, download and install only (not download_and_install: app/src/updater/updater.ts stops the engine between download and install); no process permissions (on Windows the updater's installer restarts the app itself). The updater only installs a file signed for plugins.updater.pubkey.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open", "opener:allow-reveal-item-in-dir"]
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "opener:allow-reveal-item-in-dir",
+    "updater:allow-check",
+    "updater:allow-download",
+    "updater:allow-install"
+  ]
 }

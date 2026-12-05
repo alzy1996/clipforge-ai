@@ -8,7 +8,7 @@ import type { ExportFileEvent, Format, HelloReply, JobStatus, VodAddReply, WireE
 import type { Lang, Msg } from "../i18n/format";
 
 export type Screen = "boot" | "setup" | "home" | "processing" | "review" | "editor" | "export" | "settings" | "reinstall";
-export type SettingsSection = "output" | "models" | "about";
+export type SettingsSection = "output" | "models" | "updates" | "about";
 
 export interface EngineView {
   state: EngineState;

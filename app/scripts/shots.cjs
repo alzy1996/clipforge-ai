@@ -176,6 +176,8 @@ const SHOTS = [
   { id: "settings-models_no_gpu", q: { mock: "no-gpu", screen: "settings", section: "models" } },
   { id: "settings-models_none", q: { mock: "first-run", screen: "settings", section: "models" } },
   { id: "settings-models_load_failed", q: { mock: "default", screen: "settings", section: "models", fail: "models.status" } },
+  // This build has no update hook (updater/dev.ts: dev and demo builds only), so only "off" shows here.
+  { id: "settings-updates_off", q: { mock: "default", screen: "settings", section: "updates" } },
   { id: "settings-about", q: { mock: "default", screen: "settings", section: "about" } },
 
   // --- 1920×1080 pass ------------------------------------------------------------------------

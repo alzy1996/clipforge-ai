@@ -1,8 +1,9 @@
 /**
- * S6 Settings, v0.1 (docs/04 §2): Output (folder) · AI models (repair) · About (versions, export
- * logs). Left nav, one section at a time. The language toggle lives only in the top bar.
+ * S6 Settings, v0.1 (docs/04 §2): Output (folder) · AI models (repair) · Updates (docs/04
+ * "Updates": check, install) · About (versions, export logs). Left nav, one section at a time.
+ * The language toggle lives only in the top bar.
  */
-import { ChevronLeft, Cpu, FileArchive, FolderOpen, Info, RotateCcw } from "lucide-react";
+import { ChevronLeft, CircleArrowUp, Cpu, FileArchive, FolderOpen, Info, RotateCcw } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ModelList, noneStarted, useModelViews } from "../components/ModelList";
 import { Banner, Button, CodeLine, Icon, SkeletonRows, cx } from "../components/ui";
@@ -14,10 +15,12 @@ import { call, exportLogs, getSetting, setSetting } from "../state/actions";
 import { toastError } from "../state/engineSync";
 import { useApp, type SettingsSection } from "../state/store";
 import { useQuery } from "../state/useQuery";
+import { SettingsUpdates } from "../updater/UpdatesUi";
 
 const SECTIONS: { id: SettingsSection; icon: typeof Info }[] = [
   { id: "output", icon: FolderOpen },
   { id: "models", icon: Cpu },
+  { id: "updates", icon: CircleArrowUp },
   { id: "about", icon: Info },
 ];
 
@@ -54,6 +57,7 @@ export function SettingsScreen() {
           </h2>
           {section === "output" ? <Output /> : null}
           {section === "models" ? <Models /> : null}
+          {section === "updates" ? <SettingsUpdates /> : null}
           {section === "about" ? <About /> : null}
         </section>
       </div>

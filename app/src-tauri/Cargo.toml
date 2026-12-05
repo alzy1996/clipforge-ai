@@ -7,7 +7,8 @@ rust-version = "1.97"
 publish = false
 
 # Exact pins (=x.y.z), all released 14+ days before they were pinned; Cargo.lock pins the rest.
-# npm side must match major.minor: @tauri-apps/api 2.12.x, plugin-dialog 2.8.x, plugin-opener 2.7.x.
+# npm side must match major.minor: @tauri-apps/api 2.12.x, plugin-dialog 2.8.x, plugin-opener 2.7.x,
+# plugin-updater 2.14.x.
 [build-dependencies]
 tauri-build = { version = "=2.7.6", features = [] }
 
@@ -15,8 +16,18 @@ tauri-build = { version = "=2.7.6", features = [] }
 tauri = { version = "=2.12.7", features = ["protocol-asset"] }
 tauri-plugin-dialog = "=2.8.4"
 tauri-plugin-opener = "=2.7.3"
+# TLS through the OS (SChannel on Windows) instead of the default rustls + ring: ring's C code cannot
+# be type-checked for Windows on the Linux CI runner (no MSVC headers there). No "zip" feature: the
+# updater artifact is the NSIS setup.exe itself (createUpdaterArtifacts: true), never a .zip.
+tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls", "system-proxy"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+# Already in Cargo.lock through tauri-plugin-updater: the tests decode the updater pubkey with the
+# plugin's own minisign library.
+minisign-verify = "=0.3.0"
+base64 = "=0.23.1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

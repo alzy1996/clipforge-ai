@@ -1,7 +1,7 @@
 /**
  * Global feedback (docs/03 §7): one toast at a time (bottom centre, 4 s; with an action 5 s),
  * confirm dialogs for destructive actions only, and the engine banner (stopped / restarting /
- * not responding).
+ * not responding; while an update installs, its "restarts by itself" line instead).
  */
 import { MiddleText } from "./MiddleText";
 import { CircleCheck, CircleX, Info, OctagonExclamationPoint, RotateCcw, TriangleExclamationPoint, X } from "lucide-react";
@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/useT";
 import { restartEngine } from "../state/actions";
 import { useApp } from "../state/store";
+import { useUpdates } from "../updater/store";
 import { Banner, Button, Icon, IconButton, Spinner, cx } from "./ui";
 
 const TOAST_ICON = { ok: CircleCheck, error: CircleX, warn: TriangleExclamationPoint, info: Info } as const;
@@ -128,7 +129,23 @@ export function EngineBanner() {
   const { t } = useT();
   const engine = useApp((s) => s.engine);
   const booted = useApp((s) => s.booted);
+  // The update stops the engine on purpose before its installer runs: no "Engine stopped" and no
+  // Restart then, only what happens next.
+  const installing = useUpdates((u) => u.state.status === "installing");
   if (!booted) return null;
+
+  if (installing) {
+    return (
+      <div className="px-4 pt-3">
+        <Banner tone="info" icon={null} live>
+          <span className="flex items-center gap-3">
+            <Spinner />
+            {t("updates.installing")}
+          </span>
+        </Banner>
+      </div>
+    );
+  }
 
   if (engine.state === "stopped") {
     return (

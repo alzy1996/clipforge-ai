@@ -89,6 +89,7 @@ describe("strings.json", () => {
       free_gb: 1.2, drive: "D:", what: "clip", path: "C:\\v.mp4", name: "x.zip", min: 8, height: 720, game: "Helldivers 2",
       length: "12:41", res: "1920×1080", fps: 60, h: 1, m: 5, time: "8:15 AM", cur: "0:01.00", cue: "Kill", lufs: "−14.0",
       tp: "−1.2", model: "whisper", file: "model.bin", arg: "path", id: "c_1", cmd: "vod.add",
+      version: "0.1.43", host: "github.com",
     };
     for (const [lang, table] of [
       ["en", EN],

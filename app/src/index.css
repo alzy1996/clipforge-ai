@@ -234,7 +234,7 @@
     font-size: 15px;
     line-height: 22px;
   }
-  .btn:hover:not(:disabled) {
+  .btn:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--selected);
   }
   .btn-primary {
@@ -243,14 +243,14 @@
     background: var(--btn);
     color: var(--bg);
   }
-  .btn-primary:hover:not(:disabled) {
+  .btn-primary:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--btn-hover);
   }
   .btn-ghost {
     background: transparent;
     color: var(--text-2);
   }
-  .btn-ghost:hover:not(:disabled) {
+  .btn-ghost:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--raised);
     color: var(--text);
   }
@@ -258,7 +258,7 @@
     background: var(--error);
     color: var(--bg);
   }
-  .btn-danger:hover:not(:disabled) {
+  .btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--error-text);
   }
   .btn-ok[aria-pressed="true"] {
@@ -270,6 +270,11 @@
   }
   .btn:disabled {
     opacity: 0.45;
+  }
+  /* Looks disabled but keeps keyboard focus (a button that turns into the next step). */
+  .btn[aria-disabled="true"] {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
   .icon-btn {
     width: 44px;

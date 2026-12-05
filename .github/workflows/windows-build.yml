@@ -3,13 +3,24 @@ name: windows-build
 # The Windows installer for a test on a real PC (docs/04 step 5, docs/02 §15).
 # Windows minutes are billed 2x, so a push builds only when its head commit message contains
 # [win-build]. "Run workflow" works too, once this file is on the default branch.
+#
+# Updates (docs/04 §8): every build is version 0.1.<run number> and is published as a PRE-release
+# v0.1.<run number>. A pre-release is invisible to /releases/latest/, so installed apps never see a
+# test build. Sam's GO LIVE (a manual step, documented in the release notes and in docs/04) turns one
+# into the latest release: from then on every installed ClipForge offers it.
+# NEVER RENAME OR RECREATE THIS FILE: the version comes from github.run_number, which restarts at 1
+# for a new workflow, and installed apps only ever install a HIGHER version.
+# Signing: the CLIPFORGE_UPDATE_SEED secret lives in the "updates" environment, which only the default
+# branch may use (docs/04 §8). Default-branch builds get it and are signed for updates
+# (tools/updater/updater_key.py derives the key pair from it; nothing key-like is committed); every
+# other build has no update support and says so in its release notes.
 on:
   push:
     branches: ["**"]
   workflow_dispatch:
 
 permissions:
-  contents: write # the private pre-release at the end
+  contents: write # the pre-release at the end (the repository is public, so the release is too)
 
 jobs:
   assets:
@@ -65,11 +76,18 @@ jobs:
     concurrency:
       group: windows-build-${{ github.ref }}
       cancel-in-progress: true
+    # The update signing seed is an environment secret of "updates", whose deployment branches are
+    # limited to the default branch. Only a default-branch build asks for that environment; any other
+    # branch runs without one (empty name), never sees the seed and takes the UPDATER=off path.
+    environment: ${{ github.ref_name == github.event.repository.default_branch && 'updates' || '' }}
     defaults:
       run:
         shell: bash
     env:
       BUNDLE: app/src-tauri/engine-dist
+      # The app version and the release tag (v$CLIPFORGE_VERSION). Rising with every run, so each build is
+      # newer than the one before it (the updater installs only a higher version).
+      CLIPFORGE_VERSION: 0.1.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -146,18 +164,88 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: app
         run: npm ci
-      - name: Build the installer (tauri build, NSIS, unsigned; Cargo.lock as committed)
+      - name: Version 0.1.${{ github.run_number }} + update signing key (from the CLIPFORGE_UPDATE_SEED secret)
+        if: ${{ !cancelled() }}
+        env:
+          CLIPFORGE_UPDATE_SEED: ${{ secrets.CLIPFORGE_UPDATE_SEED }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          conf=app/src-tauri/tauri.conf.json
+          pin=tools/updater/updater-pubkey.txt
+          # A re-run reuses the run number: stop now, not after the build, when its release exists.
+          if gh release view "v$CLIPFORGE_VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error title=Version already released::v$CLIPFORGE_VERSION exists. A re-run reuses the run number; start a new run instead."
+            exit 1
+          fi
+          # The UI shows package.json's version (vite.config.ts); Tauri and its updater use tauri.conf.json's.
+          # Cargo.toml stays 0.1.0: changing it would change Cargo.lock, and --locked forbids that.
+          node -e 'const fs=require("fs"),f="app/package.json",p=JSON.parse(fs.readFileSync(f,"utf8"));p.version=process.env.CLIPFORGE_VERSION;fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
+          if [ -n "$CLIPFORGE_UPDATE_SEED" ] && [ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]; then
+            # Only a repository (or organization) secret reaches a branch build, and then every branch
+            # push can read the seed. Never sign here; say how to fix it.
+            echo "::warning title=Update seed readable from every branch::CLIPFORGE_UPDATE_SEED reached branch $GITHUB_REF_NAME, so it is a repository secret. Move it into the 'updates' environment (docs/04 §8). This build is not signed for updates."
+            echo "**The update seed is a repository secret**: move it into the \`updates\` environment (docs/04 §8). This build is not signed for updates." >> "$GITHUB_STEP_SUMMARY"
+            unset CLIPFORGE_UPDATE_SEED
+          fi
+          if [ -n "${CLIPFORGE_UPDATE_SEED:-}" ]; then
+            # Trims the seed and refuses one under 32 characters. Refuses a key that is not the pinned
+            # one BEFORE exporting anything. Then masks the private key and puts it in $GITHUB_ENV for
+            # tauri build. Prints only the public key.
+            python tools/updater/updater_key.py github-env --pin "$pin"
+            pub=$(python tools/updater/updater_key.py pubkey)
+            python tools/updater/updater_key.py conf "$conf" --version "$CLIPFORGE_VERSION" --pubkey "$pub"
+            echo "VITE_UPDATER=1" >> "$GITHUB_ENV" # the UI shows the update controls
+            echo "UPDATER=on" >> "$GITHUB_ENV"
+            echo "Updater public key (also in the release notes): $pub" >> "$GITHUB_STEP_SUMMARY"
+            if [ -f "$pin" ]; then
+              echo "UPDATER_PIN=ok" >> "$GITHUB_ENV"
+            else
+              echo "UPDATER_PIN=missing" >> "$GITHUB_ENV"
+              echo "**Update key not pinned yet**: commit the key above as \`$pin\` before any GO LIVE. Until then a changed seed is not caught." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "::warning title=No auto-update::NO AUTO-UPDATE IN THIS BUILD: only default-branch builds with the CLIPFORGE_UPDATE_SEED secret ('updates' environment) are signed for updates (docs/04 §8)."
+            python tools/updater/updater_key.py conf "$conf" --version "$CLIPFORGE_VERSION" --no-updater
+            echo "VITE_UPDATER=0" >> "$GITHUB_ENV" # the UI hides the update controls
+            echo "UPDATER=off" >> "$GITHUB_ENV"
+            echo "**NO AUTO-UPDATE IN THIS BUILD**: only default-branch builds with the CLIPFORGE_UPDATE_SEED secret are signed for updates." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Build the installer (tauri build, NSIS, Authenticode-unsigned; Cargo.lock as committed)
         if: ${{ !cancelled() }}
         working-directory: app
         run: npx tauri build --ci -- --locked
+      - name: Forget the update signing key (no later step needs it)
+        if: ${{ !cancelled() }}
+        run: |
+          echo "TAURI_SIGNING_PRIVATE_KEY=" >> "$GITHUB_ENV"
+          echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=" >> "$GITHUB_ENV"
+      - name: Check the update signature, write latest.json
+        if: ${{ !cancelled() && env.UPDATER == 'on' }}
+        run: |
+          out="$(cygpath -u "$RUNNER_TEMP")/out"
+          exe=$(ls app/src-tauri/target/release/bundle/nsis/*-setup.exe)
+          name=$(basename "$exe")
+          # Pure-Python minisign check, like the app's: the derived key, and the version signed into it.
+          python tools/updater/updater_key.py verify "$exe" "$exe.sig" "$CLIPFORGE_UPDATER_PUBKEY" --version "$CLIPFORGE_VERSION"
+          cp "$exe.sig" "$out/"
+          subject=$(git log -1 --format=%s | sed 's/ *\[win-build\]//g')
+          python tools/updater/updater_key.py manifest --version "$CLIPFORGE_VERSION" --sig "$exe.sig" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$CLIPFORGE_VERSION/$name" \
+            --notes "ClipForge $CLIPFORGE_VERSION: $subject" --out "$out/latest.json"
+          cat "$out/latest.json"
 
       - name: Collect
         if: ${{ !cancelled() }}
         run: |
           out="$(cygpath -u "$RUNNER_TEMP")/out"
-          cp app/src-tauri/target/release/bundle/nsis/*-setup.exe "$out/"
+          exe=$(ls app/src-tauri/target/release/bundle/nsis/*-setup.exe)
+          cp "$exe" "$out/"
+          # The same installer under a name that never changes: the permanent download link
+          # https://github.com/<repo>/releases/latest/download/ClipForge-Setup.exe (after GO LIVE).
+          cp "$exe" "$out/ClipForge-Setup.exe"
           cp "$BUNDLE/BUNDLE.json" "$out/BUNDLE.json"
-          cd "$out" && sha256sum *-setup.exe BUNDLE.json smoke.json > SHA256SUMS.txt && cat SHA256SUMS.txt
+          cd "$out" && sha256sum $(ls | grep -v '^SHA256SUMS.txt$') > SHA256SUMS.txt && cat SHA256SUMS.txt
           ls -l "$out"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
@@ -166,21 +254,61 @@ jobs:
           path: ${{ runner.temp }}/out
           retention-days: 14
           if-no-files-found: error
-      - name: Private pre-release (the repository is private, so the release is too)
+      # ALWAYS a pre-release: /releases/latest/ (the updater's latest.json and the permanent
+      # ClipForge-Setup.exe link) skips pre-releases, so a test build never reaches an installed app.
+      # GO LIVE is Sam's manual step: the notes below and docs/04 "Updates" give the exact command.
+      - name: Pre-release v0.1.${{ github.run_number }} (test build; reaches users only after GO LIVE)
         if: ${{ success() }} # only when every check above passed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           T="$(cygpath -u "$RUNNER_TEMP")"
-          tag="v0.1.0-test.${{ github.run_number }}"
+          tag="v$CLIPFORGE_VERSION"
           {
-            echo "Test build of \`${GITHUB_SHA::7}\` from \`${GITHUB_REF_NAME}\`. Not signed: Windows SmartScreen says"
+            if [ "$UPDATER" != on ]; then
+              echo "> **NO AUTO-UPDATE IN THIS BUILD: only default-branch builds with the CLIPFORGE_UPDATE_SEED secret are signed.**"
+              echo "> This build cannot update itself, and GO LIVE on it would not reach installed apps."
+              echo
+            fi
+            echo "Test build of \`${GITHUB_SHA::7}\` from \`${GITHUB_REF_NAME}\`. Not code-signed: Windows SmartScreen says"
             echo "\"Windows protected your PC\" - choose More info, then Run anyway."
             echo
+            if [ "$UPDATER" = on ]; then
+              echo "Update signing key (public): \`$CLIPFORGE_UPDATER_PUBKEY\`"
+              echo
+            fi
+            if [ "$UPDATER" = on ] && [ "$UPDATER_PIN" != ok ]; then
+              echo "> **Pin not committed: put this key in \`tools/updater/updater-pubkey.txt\` and commit it.**"
+              echo "> No GO LIVE before that: the GO LIVE command appears in the notes of builds made with the pin."
+              echo
+            fi
+            if [ "$UPDATER" = on ] && [ "$UPDATER_PIN" = ok ]; then
+              echo "**GO LIVE** (only on Sam's word): every installed ClipForge then offers this version, and"
+              echo "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/ClipForge-Setup.exe downloads it."
+              echo
+              echo '```'
+              echo "gh api -X PATCH \"repos/$GITHUB_REPOSITORY/releases/\$(gh api repos/$GITHUB_REPOSITORY/releases/tags/$tag --jq .id)\" -F prerelease=false -f make_latest=true"
+              echo '```'
+              echo "Or on GitHub: this release, Edit, untick \"Set as a pre-release\", tick \"Set as the latest release\", Update release."
+              echo
+            fi
             echo '```'
             cat "$T/out/SHA256SUMS.txt"
             echo '```'
           } > "$T/notes.md"
-          gh release create "$tag" --prerelease --target "$GITHUB_SHA" \
-            --title "ClipForge 0.1.0 test ${{ github.run_number }}" --notes-file "$T/notes.md" \
+          gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "ClipForge $CLIPFORGE_VERSION (test)" --notes-file "$T/notes.md" \
             "$T"/out/*
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .id)
+          {
+            if [ "$UPDATER" = on ] && [ "$UPDATER_PIN" = ok ]; then
+              echo "Pre-release $tag (id $id). GO LIVE:"
+              echo '```'
+              echo "gh api -X PATCH repos/$GITHUB_REPOSITORY/releases/$id -F prerelease=false -f make_latest=true"
+              echo '```'
+            elif [ "$UPDATER" = on ]; then
+              echo "Pre-release $tag (id $id). No GO LIVE yet: commit the update key pin first (see above)."
+            else
+              echo "Pre-release $tag (id $id). Not signed for updates: never GO LIVE with this build."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

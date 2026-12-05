@@ -1,20 +1,21 @@
 name: app-tests
 
 # The desktop app on Linux, on every push that touches it: the UI (tsc, vitest, vite build), the
-# Tauri shell (cargo test, plus a type check for Windows so a 2x-billed Windows build is not the
-# first place a Windows-only line fails) and the 14-day pin rule for both locks (docs/02 §20).
+# updater signing keys (tools/updater, checked against the locked Tauri CLI), the Tauri shell
+# (cargo test, plus a type check for Windows so a 2x-billed Windows build is not the first place a
+# Windows-only line fails) and the 14-day pin rule for both locks (docs/02 §20).
 on:
   push:
-    paths: ["app/**", "tools/win/lock_age.py", ".github/workflows/app-tests.yml"]
+    paths: ["app/**", "tools/win/lock_age.py", "tools/updater/**", ".github/workflows/app-tests.yml"]
   pull_request:
-    paths: ["app/**", "tools/win/lock_age.py", ".github/workflows/app-tests.yml"]
+    paths: ["app/**", "tools/win/lock_age.py", "tools/updater/**", ".github/workflows/app-tests.yml"]
 
 permissions:
   contents: read
 
 jobs:
   ui:
-    name: UI (tsc, vitest, vite build)
+    name: UI (tsc, vitest, vite build) + updater keys
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -32,6 +33,16 @@ jobs:
       - run: npm test
       - name: vite build (what tauri build runs first)
         run: npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Updater keys (derive from the test seed, sign with this lock's Tauri CLI, verify, refuse tampering)
+        working-directory: .
+        env:
+          CLIPFORGE_REQUIRE_TAURI_CLI: "1" # the CLI acceptance test must run here, never skip
+        run: |
+          python -m pip install --no-deps --require-hashes --only-binary :all: --target "$RUNNER_TEMP/testdeps" -r tools/win/requirements-test.lock
+          PYTHONPATH="$RUNNER_TEMP/testdeps" python -m pytest -q tools/updater
 
   shell:
     name: Tauri shell (cargo test; Windows type check)
@@ -42,11 +53,12 @@ jobs:
         working-directory: app/src-tauri
     steps:
       - uses: actions/checkout@v4
-      - name: WebKitGTK and friends (Tauri's Linux backend); llvm for llvm-rc
+      - name: WebKitGTK and friends (Tauri's Linux backend); OpenSSL headers; llvm for llvm-rc
         # The Windows type check compiles the app's Windows resource file (icon, version) with llvm-rc
-        # (embed-resource, via tauri-build); Ubuntu's `llvm` package puts it on PATH.
+        # (embed-resource, via tauri-build); Ubuntu's `llvm` package puts it on PATH. libssl-dev: the
+        # updater's TLS is native-tls, which is OpenSSL on Linux (SChannel on Windows, no C build).
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.1-dev librsvg2-dev llvm
+          sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev llvm
           command -v llvm-rc
       - name: Rust toolchain (rust-toolchain.toml)
         run: |
