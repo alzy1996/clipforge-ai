@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from clipforge_engine import protocol
-from clipforge_engine.core import PROJECT_MAX_BYTES, Core
+from clipforge_engine.core import PROJECT_MAX_BYTES, PROJECT_VERSION, Core
 from clipforge_engine.engine import Engine
 from clipforge_engine.errors import EngineError
 from clipforge_engine.util import utc_now
@@ -117,7 +117,7 @@ def test_unknown_job_is_not_found(core):
 
 
 @pytest.mark.parametrize("change", [
-    {"v": 2}, {"v": 0}, {"v": "1"}, {"v": True}, {"v": 1.0}, {"v": None},
+    {"v": PROJECT_VERSION + 1}, {"v": 0}, {"v": -1}, {"v": "1"}, {"v": True}, {"v": 1.0}, {"v": 2.0}, {"v": None},
     {"jobId": "j_other"}, {"jobId": None},
     {"tracks": None}, {"tracks": {}}, {"items": None}, {"items": "i1"},
 ])
@@ -251,7 +251,7 @@ def test_project_commands_over_json_lines(core):
                  _cmd("s2", "project.save", {"project": _project(job)}),
                  _cmd("s3", "project.save", {"job_id": job, "project": _project(job), "history": []}),
                  _cmd("s4", "project.save", {"job_id": "j_nope", "project": _project("j_nope")}),
-                 _cmd("s5", "project.save", {"job_id": job, "project": {**_project(job), "v": 2}}),
+                 _cmd("s5", "project.save", {"job_id": job, "project": {**_project(job), "v": PROJECT_VERSION + 1}}),
                  _cmd("g2", "project.get", {}))
         assert r["g1"]["data"] == EMPTY
         assert r["s1"]["error"] == {"code": "BAD_ARGS", "key": "err.bad_args", "params": {"arg": "project"}}
@@ -331,3 +331,22 @@ def test_backup_arg_and_a_too_long_line_over_json_lines(core):
         assert r["g1"]["data"]["rev"] == 1                                      # the stream stayed in step
     finally:
         eng.stopping.set()
+
+
+# --- project versions (docs/05 §8.2: one bump per phase; v2 = T3) ---------------------------------------
+def test_every_version_up_to_project_version_is_kept_as_given(core):
+    job = _job(core)
+    for v in range(1, PROJECT_VERSION + 1):
+        p = {**_project(job), "v": v, "transitions": [], "fadeIn": None, "fadeOut": None}
+        core.project_save(job, p)
+        assert core.project_get(job)["project"] == p
+    assert PROJECT_VERSION == 2
+
+
+def test_project_version_matches_the_app():
+    """The engine's newest version is the app's PROJECT_VERSION (app/src/editor/model/types.ts)."""
+    from pathlib import Path
+    types_ts = Path(__file__).resolve().parents[3] / "app" / "src" / "editor" / "model" / "types.ts"
+    m = re.search(r"PROJECT_VERSION\s*=\s*(\d+)", types_ts.read_text(encoding="utf-8"))
+    assert m, "PROJECT_VERSION not found in types.ts"
+    assert int(m.group(1)) == PROJECT_VERSION

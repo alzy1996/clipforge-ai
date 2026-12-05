@@ -3,9 +3,12 @@
  */
 import fixtureJson from "../../engine/fixtures/vod1_samples.json";
 import type { ClipRow, VodRow } from "../../engine/types";
-import { buildProject, buildSources } from "./build";
+import { buildProject, buildSources, vodInfoOf } from "./build";
+import { wordCount } from "./captions";
+import { ANIM_MIN_FRAMES, animAllowed, transMaxFrames, transMinFrames, transitionKind } from "./catalog";
 import { itemEnd, mediaDur, srcLenOf } from "./ops";
-import { fpsOf } from "./time";
+import { fpsOf, rateOf, srcRate } from "./time";
+import { edgeFades, headRoom, mainOrder, post, pre, tailRoom } from "./transitions";
 import {
   DEFAULT_TEXT_STYLE,
   MIN_ITEM_FRAMES,
@@ -18,6 +21,8 @@ import {
   type TextItem,
   type Track,
   type TrackKind,
+  type Transition,
+  type VodInfo,
 } from "./types";
 
 interface Fixture {
@@ -34,12 +39,19 @@ export function vod1(): { vod: VodRow; jobId: string; clips: ClipRow[] } {
   return { vod: copy.vods[0], jobId: copy.job.id, clips: copy.clips };
 }
 
+/** The recording facts of a vod row, as the editor's ctx holds them. */
+export function vodInfo(vod: VodRow): VodInfo {
+  return vodInfoOf(vod) as VodInfo;
+}
+
 /** The first-open project of VOD #1 and its context. */
 export function vod1Project(): { project: Project; ctx: Ctx; clips: ClipRow[] } {
   const { vod, jobId, clips } = vod1();
   const sources = buildSources(clips, vod.duration_s);
-  const project = buildProject({ jobId, vodId: vod.id, fps: fpsOf(vod.fps_num, vod.fps_den), clips, sources });
-  return { project, ctx: { sources }, clips };
+  const fps = fpsOf(vod.fps_num, vod.fps_den);
+  const rate = rateOf(vod.fps_num, vod.fps_den, vod.is_vfr === 1, fps);
+  const project = buildProject({ jobId, vodId: vod.id, fps, rate, clips, sources });
+  return { project, ctx: { sources, vod: vodInfo(vod) }, clips };
 }
 
 /** A source with its window padded like the engine's (no VOD end unless `max` is given). */
@@ -98,12 +110,46 @@ export function audio(id: string, trackId: string, start: number, dur: number, c
 }
 
 export function text(id: string, trackId: string, start: number, dur: number, more: Partial<TextItem> = {}): TextItem {
-  return { id, kind: "text", trackId, start, dur, text: "Hi", style: { ...DEFAULT_TEXT_STYLE }, x: 0.5, y: 0.25, ...more };
+  return {
+    id,
+    kind: "text",
+    trackId,
+    start,
+    dur,
+    text: "Hi",
+    style: { ...DEFAULT_TEXT_STYLE },
+    x: 0.5,
+    y: 0.25,
+    animIn: null,
+    animOut: null,
+    wordAt: null,
+    at916: null,
+    ...more,
+  };
 }
 
-/** A 30 fps project; nextId 100 unless given. */
-export function proj(items: Item[], tracks: Track[] = stdTracks(), nextId = 100): Project {
-  return { v: 1, jobId: "j1", vodId: "v1", fps: 30, aspect: "16x9", tracks, items, nextId };
+/** A 30 fps (30/1) project with no transitions or edge fades; nextId 100 unless given. */
+export function proj(items: Item[], tracks: Track[] = stdTracks(), nextId = 100, more: Partial<Project> = {}): Project {
+  return {
+    v: 2,
+    jobId: "j1",
+    vodId: "v1",
+    fps: 30,
+    rate: { num: 30, den: 1 },
+    aspect: "16x9",
+    tracks,
+    items,
+    transitions: [],
+    fadeIn: null,
+    fadeOut: null,
+    nextId,
+    ...more,
+  };
+}
+
+/** A transition (30 fps tests). */
+export function trans(id: string, a: string, dur = 15, kind = "fade", manual = false): Transition {
+  return { id, a, kind, dur, ...(manual ? { manual: true as const } : {}) };
 }
 
 /** [start, dur] of the items on a track, earliest first, with their ids. */
@@ -120,9 +166,10 @@ export function get(p: Project, id: string): Item {
   return it;
 }
 
-/** Every rule of docs/05 §7.2 the project breaks ([] = none). */
+/** Every rule of docs/05 §7.2 and §8.2 (invariants 1–6) the project breaks ([] = none). */
 export function problems(p: Project, ctx: Ctx): string[] {
   const out: string[] = [];
+  const rate = srcRate(p);
   const tracks = new Map(p.tracks.map((t) => [t.id, t]));
   if (p.tracks.filter((t) => t.main).length !== 1) out.push("main track count");
   if (!Number.isSafeInteger(p.nextId)) out.push(`nextId ${p.nextId} not a safe integer`);
@@ -130,6 +177,7 @@ export function problems(p: Project, ctx: Ctx): string[] {
   for (const it of p.items) {
     if (ids.has(it.id)) out.push(`${it.id}: repeated id`);
     ids.add(it.id);
+    if (!/^i\d+$/.test(it.id)) out.push(`${it.id}: id not i<n>`);
     const n = Number(/^i(\d+)$/.exec(it.id)?.[1] ?? 0);
     if (n >= p.nextId) out.push(`${it.id}: id not below nextId ${p.nextId}`);
     const t = tracks.get(it.trackId);
@@ -139,19 +187,20 @@ export function problems(p: Project, ctx: Ctx): string[] {
     if (!Number.isInteger(it.dur) || it.dur < MIN_ITEM_FRAMES) out.push(`${it.id}: dur ${it.dur}`);
     if (it.kind !== "text") {
       const s = ctx.sources[it.clipId];
-      const end = it.srcIn + (it.dur / p.fps) * it.speed;
+      const end = it.srcIn + (it.dur / rate) * it.speed;
       if (!s) out.push(`${it.id}: unknown clip`);
       else if (it.srcIn < s.min - 1e-6 || end > s.max + 1e-6) out.push(`${it.id}: source ${it.srcIn}…${end} outside ${s.min}…${s.max}`);
       if (it.kind === "audio" && it.speed !== 1) out.push(`${it.id}: audio speed ${it.speed}`);
       if (it.kind === "media") {
         if (!(typeof it.srcLen === "number" && it.srcLen > 0)) out.push(`${it.id}: srcLen ${it.srcLen}`);
-        else if (s && it.dur !== mediaDur(s, p.fps, it.srcIn, it.srcLen, it.speed)) {
+        else if (s && it.dur !== mediaDur(s, rate, it.srcIn, it.srcLen, it.speed)) {
           out.push(`${it.id}: dur ${it.dur} not from srcLen ${it.srcLen} at ${it.speed}x`);
         }
       }
     }
   }
   for (const t of p.tracks) {
+    if (!/^t\d+$/.test(t.id) || Number(t.id.slice(1)) >= p.nextId) out.push(`${t.id}: track id`);
     const onTrack = p.items.filter((it) => it.trackId === t.id).sort((a, b) => a.start - b.start);
     let cursor = 0;
     for (const it of onTrack) {
@@ -159,6 +208,70 @@ export function problems(p: Project, ctx: Ctx): string[] {
       if (!t.main && it.start < cursor) out.push(`${it.id}: overlaps on ${t.id}`);
       cursor = itemEnd(it);
     }
+  }
+  out.push(...v2Problems(p, ctx));
+  return out;
+}
+
+/** Invariants 1–6 of docs/05 §8.2 (transitions, edge fades, text animations, word by word, ids). */
+function v2Problems(p: Project, ctx: Ctx): string[] {
+  const out: string[] = [];
+  const rate = srcRate(p);
+  const min = transMinFrames(rate);
+  if (p.v !== 2) out.push(`v ${p.v}`);
+  if (!(p.rate.num > 0 && p.rate.den > 0 && Math.round(p.rate.num / p.rate.den) === p.fps)) out.push(`rate ${p.rate.num}/${p.rate.den}`);
+  for (const [side, v] of [["in", p.fadeIn], ["out", p.fadeOut]] as const) {
+    if (v !== null && (!Number.isInteger(v) || v < min || v > transMaxFrames("fade", rate))) out.push(`fade ${side} ${v}`);
+  }
+  const order = mainOrder(p);
+  const index = new Map(order.map((it, i) => [it.id, i]));
+  const fades = edgeFades(p, order);
+  const owners = new Set<string>();
+  const ids = new Set(p.items.map((it) => it.id));
+  const used = new Map<string, number>(); // frames of each item transitions (and edge fades) take
+  if (order.length) {
+    used.set(order[0].id, fades.in);
+    used.set(order[order.length - 1].id, (used.get(order[order.length - 1].id) ?? 0) + fades.out);
+  }
+  let lastIndex = -1;
+  for (const t of p.transitions) {
+    if (!/^x\d+$/.test(t.id) || Number(t.id.slice(1)) >= p.nextId) out.push(`${t.id}: transition id`);
+    if (ids.has(t.id)) out.push(`${t.id}: id also an item`);
+    const i = index.get(t.a);
+    if (i === undefined || i === order.length - 1) {
+      out.push(`${t.id}: a ${t.a} is not a MEDIA 1 item before a cut`); // 1
+      continue;
+    }
+    if (i < lastIndex) out.push(`${t.id}: not in cut order`);
+    lastIndex = i;
+    if (owners.has(t.a)) out.push(`${t.id}: second transition on a cut`); // 2
+    owners.add(t.a);
+    if (!transitionKind(t.kind)) out.push(`${t.id}: kind ${t.kind}`);
+    if (!Number.isInteger(t.dur) || t.dur < min || t.dur > transMaxFrames(t.kind, rate)) out.push(`${t.id}: dur ${t.dur}`); // 3
+    const a = order[i];
+    const b = order[i + 1];
+    if (transitionKind(t.kind)?.handles !== false) {
+      if (post(t.dur) > tailRoom(a, ctx, rate)) out.push(`${t.id}: a's tail handle too short`); // 4
+      if (pre(t.dur) > headRoom(b, ctx, rate)) out.push(`${t.id}: b's head handle too short`);
+    }
+    used.set(a.id, (used.get(a.id) ?? 0) + pre(t.dur));
+    used.set(b.id, (used.get(b.id) ?? 0) + post(t.dur));
+  }
+  for (const it of order) if ((used.get(it.id) ?? 0) > it.dur) out.push(`${it.id}: transitions / fades overlap inside it (${used.get(it.id)} > ${it.dur})`);
+  for (const it of p.items) {
+    if (it.kind !== "text") continue;
+    const a = it.animIn;
+    const o = it.animOut;
+    if (a && (!animAllowed(a.kind, "in") || !Number.isInteger(a.dur) || a.dur < ANIM_MIN_FRAMES)) out.push(`${it.id}: animIn ${JSON.stringify(a)}`); // 5
+    if (o && (!animAllowed(o.kind, "out") || !Number.isInteger(o.dur) || o.dur < ANIM_MIN_FRAMES)) out.push(`${it.id}: animOut ${JSON.stringify(o)}`);
+    if ((a?.dur ?? 0) + (o?.dur ?? 0) > it.dur) out.push(`${it.id}: animations longer than the item`);
+    if (it.wordAt !== null) {
+      if (it.wordAt.length !== wordCount(it.text)) out.push(`${it.id}: wordAt count ${it.wordAt.length} ≠ ${wordCount(it.text)} words`);
+      it.wordAt.forEach((v, k) => {
+        if (!Number.isInteger(v) || v < 0 || v > it.dur - 1 || (k > 0 && v < it.wordAt![k - 1])) out.push(`${it.id}: wordAt[${k}] ${v}`);
+      });
+    }
+    if (it.at916 && !(it.at916.x >= 0 && it.at916.x <= 1 && it.at916.y >= 0 && it.at916.y <= 1 && it.at916.size > 0)) out.push(`${it.id}: at916`);
   }
   return out;
 }

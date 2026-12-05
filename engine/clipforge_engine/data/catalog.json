@@ -1,0 +1,124 @@
+{
+  "schema": "clipforge.catalog/1",
+  "_note": "One catalog for app and engine (docs/05 §8.2): transition and text-animation kinds, their defaults and limits, and the FFmpeg filter lists. The engine reads it with importlib.resources; the app imports this same file through vite. Seconds here; the app turns them into frames at the recording's exact rate (round(s × num / den)).",
+  "transitions": {
+    "min_s": 0.1,
+    "min_frames": 2,
+    "max_s": 3.0,
+    "groups": ["soft", "fast", "moves", "shapes"],
+    "kinds": [
+      {"id": "fade",        "family": "fade",      "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:fade",        "psnr": "G1", "handles": true},
+      {"id": "fadegrays",   "family": "fadegrays", "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:fadegrays",   "psnr": "G1", "handles": true},
+      {"id": "dipBlack",    "family": "dipBlack",  "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:fadeblack",   "psnr": "G1", "handles": true},
+      {"id": "dipWhite",    "family": "dipWhite",  "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:fadewhite",   "psnr": "G1", "handles": true},
+      {"id": "flash",       "family": "flash",     "dir": null,    "default_s": 0.3, "max_s": 3.0, "export": "flash",             "psnr": "G1", "handles": false},
+      {"id": "wipeL",       "family": "wipe",      "dir": "left",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:wipeleft",    "psnr": "G3", "handles": true},
+      {"id": "wipeR",       "family": "wipe",      "dir": "right", "default_s": 0.4, "max_s": 3.0, "export": "xfade:wiperight",   "psnr": "G3", "handles": true},
+      {"id": "wipeU",       "family": "wipe",      "dir": "up",    "default_s": 0.4, "max_s": 3.0, "export": "xfade:wipeup",      "psnr": "G3", "handles": true},
+      {"id": "wipeD",       "family": "wipe",      "dir": "down",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:wipedown",    "psnr": "G3", "handles": true},
+      {"id": "softWipe",    "family": "softWipe",  "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:smoothleft",  "psnr": "G2", "handles": true},
+      {"id": "pushL",       "family": "push",      "dir": "left",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:slideleft",   "psnr": "G3", "handles": true},
+      {"id": "pushR",       "family": "push",      "dir": "right", "default_s": 0.4, "max_s": 3.0, "export": "xfade:slideright",  "psnr": "G3", "handles": true},
+      {"id": "pushU",       "family": "push",      "dir": "up",    "default_s": 0.4, "max_s": 3.0, "export": "xfade:slideup",     "psnr": "G3", "handles": true},
+      {"id": "pushD",       "family": "push",      "dir": "down",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:slidedown",   "psnr": "G3", "handles": true},
+      {"id": "slideL",      "family": "slide",     "dir": "left",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:coverleft",   "psnr": "G3", "handles": true},
+      {"id": "slideR",      "family": "slide",     "dir": "right", "default_s": 0.4, "max_s": 3.0, "export": "xfade:coverright",  "psnr": "G3", "handles": true},
+      {"id": "slideU",      "family": "slide",     "dir": "up",    "default_s": 0.4, "max_s": 3.0, "export": "xfade:coverup",     "psnr": "G3", "handles": true},
+      {"id": "slideD",      "family": "slide",     "dir": "down",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:coverdown",   "psnr": "G3", "handles": true},
+      {"id": "zoomIn",      "family": "zoom",      "dir": "in",    "default_s": 0.5, "max_s": 3.0, "export": "xfade:zoomin",      "psnr": "G1", "handles": true},
+      {"id": "zoomOut",     "family": "zoom",      "dir": "out",   "default_s": 0.5, "max_s": 1.0, "export": "zoomout",           "psnr": "G1", "handles": true},
+      {"id": "circleOpen",  "family": "circle",    "dir": "open",  "default_s": 0.5, "max_s": 3.0, "export": "xfade:circleopen",  "psnr": "G2", "handles": true},
+      {"id": "circleClose", "family": "circle",    "dir": "close", "default_s": 0.5, "max_s": 3.0, "export": "xfade:circleclose", "psnr": "G2", "handles": true},
+      {"id": "clock",       "family": "clock",     "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:radial",      "psnr": "G2", "handles": true},
+      {"id": "pixelate",    "family": "pixelate",  "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:pixelize",    "psnr": "G1", "handles": true},
+      {"id": "blur",        "family": "blur",      "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:hblur",       "psnr": "G2", "handles": true},
+      {"id": "whipL",       "family": "whip",      "dir": "left",  "default_s": 0.3, "max_s": 3.0, "export": "whip:slideleft",    "psnr": "G2", "handles": true},
+      {"id": "whipR",       "family": "whip",      "dir": "right", "default_s": 0.3, "max_s": 3.0, "export": "whip:slideright",   "psnr": "G2", "handles": true}
+    ],
+    "edge": {
+      "in":  {"default_s": 0.5, "export": "xfade:fade"},
+      "out": {"default_s": 1.0, "export": "xfade:fade"}
+    },
+    "tiles": [
+      {"family": "fade",      "group": "soft",   "kinds": ["fade"]},
+      {"family": "dipBlack",  "group": "soft",   "kinds": ["dipBlack"]},
+      {"family": "edgeIn",    "group": "soft",   "kinds": [], "edge": "in"},
+      {"family": "edgeOut",   "group": "soft",   "kinds": [], "edge": "out"},
+      {"family": "dipWhite",  "group": "soft",   "kinds": ["dipWhite"]},
+      {"family": "fadegrays", "group": "soft",   "kinds": ["fadegrays"]},
+      {"family": "whip",      "group": "fast",   "kinds": ["whipL", "whipR"]},
+      {"family": "zoom",      "group": "fast",   "kinds": ["zoomIn", "zoomOut"]},
+      {"family": "flash",     "group": "fast",   "kinds": ["flash"]},
+      {"family": "wipe",      "group": "moves",  "kinds": ["wipeL", "wipeR", "wipeU", "wipeD"]},
+      {"family": "push",      "group": "moves",  "kinds": ["pushL", "pushR", "pushU", "pushD"]},
+      {"family": "slide",     "group": "moves",  "kinds": ["slideL", "slideR", "slideU", "slideD"]},
+      {"family": "softWipe",  "group": "moves",  "kinds": ["softWipe"]},
+      {"family": "circle",    "group": "shapes", "kinds": ["circleOpen", "circleClose"]},
+      {"family": "clock",     "group": "shapes", "kinds": ["clock"]},
+      {"family": "pixelate",  "group": "shapes", "kinds": ["pixelate"]},
+      {"family": "blur",      "group": "shapes", "kinds": ["blur"]}
+    ],
+    "default_kind": "fade",
+    "whip_blur_frac": 0.045,
+    "flash_color": "#FFFFFF"
+  },
+  "text_anims": {
+    "min_frames": 2,
+    "pop_s": 0.2,
+    "kinetic_read_s": 0.5,
+    "kinds": [
+      {"id": "fade",       "family": "fade",       "dir": null,    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "pop",        "family": "pop",        "dir": null,    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "typewriter", "family": "typewriter", "dir": null,    "in": true, "out": true,  "default_s": 1.0},
+      {"id": "slideUp",    "family": "slide",      "dir": "up",    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "slideDown",  "family": "slide",      "dir": "down",  "in": true, "out": true,  "default_s": 0.4},
+      {"id": "slideLeft",  "family": "slide",      "dir": "left",  "in": true, "out": true,  "default_s": 0.4},
+      {"id": "slideRight", "family": "slide",      "dir": "right", "in": true, "out": true,  "default_s": 0.4},
+      {"id": "bounce",     "family": "bounce",     "dir": null,    "in": true, "out": true,  "default_s": 0.6},
+      {"id": "glitch",     "family": "glitch",     "dir": null,    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "zoom",       "family": "zoom",       "dir": null,    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "blur",       "family": "blur",       "dir": null,    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "kinetic",    "family": "kinetic",    "dir": null,    "in": true, "out": false, "default_s": null}
+    ],
+    "tiles": [
+      {"family": "fade",       "kinds": ["fade"]},
+      {"family": "pop",        "kinds": ["pop"]},
+      {"family": "typewriter", "kinds": ["typewriter"]},
+      {"family": "slide",      "kinds": ["slideUp", "slideDown", "slideLeft", "slideRight"]},
+      {"family": "bounce",     "kinds": ["bounce"]},
+      {"family": "glitch",     "kinds": ["glitch"]},
+      {"family": "zoom",       "kinds": ["zoom"]},
+      {"family": "blur",       "kinds": ["blur"]},
+      {"family": "kinetic",    "kinds": ["kinetic"]}
+    ]
+  },
+  "text": {
+    "k916": 0.75,
+    "edge_frac": 0.015
+  },
+  "captions": {
+    "track_role": "captions",
+    "y_169": 0.85,
+    "y_916": 0.68,
+    "font": {"en": {"font": "Inter", "weight": 800}, "ar": {"font": "Cairo", "weight": 900}}
+  },
+  "filters": {
+    "_note": "FFmpeg names the T3 graphs use (docs/05 §8.5, §8.6, §8.8). lgpl_proven: in the shipped LGPL n8.1.3 smoke lists already; lgpl_new: LGPL, proven by T3's own [win-build]; gpl_forbidden: never in a graph (the shipped build has none of them).",
+    "lgpl_proven": ["avgblur", "color", "crop", "format", "fps", "overlay", "scale", "setsar", "unsharp"],
+    "lgpl_new": ["concat", "reverse", "sendcmd", "setpts", "settb", "trim", "xfade"],
+    "demuxers_new": ["concat", "image2"],
+    "decoders_new": ["png"],
+    "xfade_names": ["fade", "fadegrays", "fadeblack", "fadewhite", "wipeleft", "wiperight", "wipeup", "wipedown",
+                    "smoothleft", "slideleft", "slideright", "slideup", "slidedown", "coverleft", "coverright",
+                    "coverup", "coverdown", "zoomin", "circleopen", "circleclose", "radial", "pixelize", "hblur"],
+    "xfade_forbidden": ["custom", "dissolve", "wind"],
+    "gpl_forbidden": ["blackframe", "boxblur", "boxblur_opencl", "colormatrix", "cover_rect", "cropdetect", "delogo",
+                      "eq", "find_rect", "fspp", "histeq", "hqdn3d", "interlace", "kerndeint", "mcdeint",
+                      "mpdecimate", "mptestsrc", "nnedi", "owdenoise", "perspective", "phase", "pp7", "pullup",
+                      "repeatfields", "sab", "signature", "smartblur", "spp", "stereo3d", "super2xsai",
+                      "tinterlace", "uspp", "vaguedenoiser"]
+  },
+  "limits": {
+    "timeline_max_inputs": 48
+  }
+}

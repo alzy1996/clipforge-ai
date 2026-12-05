@@ -1,8 +1,8 @@
 /**
- * Building a project from a scan (docs/05 §7.3) and checking one loaded from disk (§7.4).
- * Pure: no engine calls; the caller passes clips.list rows and the VOD duration.
+ * Building a project from a scan (docs/05 §7.3) and checking one loaded from disk (§7.4; project v2:
+ * §8.2). Pure: no engine calls; the caller passes clips.list rows and the VOD duration.
  */
-import type { ClipRow } from "../../engine/types";
+import type { ClipRow, VodRow } from "../../engine/types";
 import { clipIn, clipOut, isKept } from "../../review/why";
 import {
   TEXT_DEFAULT_X,
@@ -18,7 +18,10 @@ import {
   sourceOf,
   srcLenOf,
 } from "./ops";
+import { animAllowed, transitionKind } from "./catalog";
 import { fpsOf, secToFrames } from "./time";
+import { settle } from "./transitions";
+import { upgradeProject } from "./upgrade";
 import {
   DEFAULT_TEXT_STYLE,
   MIN_ITEM_FRAMES,
@@ -28,14 +31,19 @@ import {
   type Ctx,
   type Item,
   type MediaItem,
+  type Placement,
   type Project,
+  type Rate,
   type SourceInfo,
+  type TextAnim,
   type Track,
   type TrackKind,
+  type VodInfo,
+  type Transition,
 } from "./types";
 
 const KINDS: readonly TrackKind[] = ["media", "audio", "text"];
-const ID_NUMBER = /^[it](\d+)$/;
+const ID_NUMBER = /^[itx](\d+)$/;
 /** Highest id number (and track number) a project from disk may use; nextId stays at most this. */
 const ID_MAX = 1_000_000_000;
 
@@ -47,6 +55,22 @@ const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "obj
 export function sourceName(kind: SourceInfo["kind"], rank: number | null): string {
   const word = kind.charAt(0).toUpperCase() + kind.slice(1);
   return rank === null ? word : `${word}_${String(rank).padStart(2, "0")}`;
+}
+
+/**
+ * The recording behind a scan as the model reads it (Ctx.vod): picture size, exact rate, length.
+ * Missing size or rate fall back to 1920×1080 at 30/1; null when vod.list does not have it.
+ */
+export function vodInfoOf(vod: VodRow | null | undefined): VodInfo | undefined {
+  if (!vod) return undefined;
+  return {
+    w: vod.width ?? 1920,
+    h: vod.height ?? 1080,
+    rateNum: vod.fps_num ?? 30,
+    rateDen: vod.fps_den ?? 1,
+    duration: vod.duration_s,
+    isVfr: vod.is_vfr === 1,
+  };
 }
 
 /**
@@ -87,6 +111,8 @@ export interface BuildInput {
   vodId: string;
   /** Timeline rate (fpsOf the recording). */
   fps: number;
+  /** The recording's exact rate (time.ts rateOf); {fps, 1} when missing or not rounding to fps. */
+  rate?: Rate;
   /** clips.list rows of the scan. */
   clips: readonly ClipRow[];
   sources: Record<string, SourceInfo>;
@@ -96,7 +122,9 @@ export interface BuildInput {
  * The first-open project (docs/05 §7.3): MEDIA 1 (main), AUDIO 1, TEXT 1; the kept / exported
  * clips in rank order packed on MEDIA 1 at their full final span, speed 1, volume 1.
  */
-export function buildProject({ jobId, vodId, fps, clips, sources }: BuildInput): Project {
+export function buildProject({ jobId, vodId, fps, rate: wanted, clips, sources }: BuildInput): Project {
+  const rate = rateFor(wanted, fps);
+  const r = rate.num / rate.den;
   const tracks: Track[] = [
     { id: "t1", kind: "media", n: 1, main: true, hidden: false, locked: false },
     { id: "t2", kind: "audio", n: 1, main: false, hidden: false, locked: false },
@@ -108,7 +136,7 @@ export function buildProject({ jobId, vodId, fps, clips, sources }: BuildInput):
   const items: Item[] = [];
   for (const c of clips.filter(isKept).sort(byRank)) {
     const src = sourceOf(ctx, c.id);
-    const span = src && fitSource(src, fps, 1, src.inS, secToFrames(src.outS - src.inS, fps));
+    const span = src && fitSource(src, r, 1, src.inS, secToFrames(src.outS - src.inS, r));
     if (!span) continue;
     const item: MediaItem = {
       id: `i${nextId++}`,
@@ -118,7 +146,7 @@ export function buildProject({ jobId, vodId, fps, clips, sources }: BuildInput):
       dur: span.dur,
       clipId: c.id,
       srcIn: span.srcIn,
-      srcLen: srcLenOf(span.dur, fps, 1),
+      srcLen: srcLenOf(span.dur, r, 1),
       speed: 1,
       volume: 1,
       muted: false,
@@ -126,7 +154,18 @@ export function buildProject({ jobId, vodId, fps, clips, sources }: BuildInput):
     items.push(item);
     start += span.dur;
   }
-  return { v: PROJECT_VERSION, jobId, vodId, fps, aspect: "16x9", tracks, items, nextId };
+  return { v: PROJECT_VERSION, jobId, vodId, fps, rate, aspect: "16x9", tracks, items, transitions: [], fadeIn: null, fadeOut: null, nextId };
+}
+
+/** `rate` when it is whole positive numbers that round to `fps`, else {fps, 1}. */
+function rateFor(rate: unknown, fps: number): Rate {
+  if (isRecord(rate)) {
+    const { num, den } = rate;
+    if (typeof num === "number" && typeof den === "number" && Number.isSafeInteger(num) && Number.isSafeInteger(den) && num > 0 && den > 0 && Math.round(num / den) === fps) {
+      return { num, den };
+    }
+  }
+  return { num: fps, den: 1 };
 }
 
 /**
@@ -145,7 +184,8 @@ function readTrack(raw: unknown): Track | null {
   if (typeof id !== "string" || !id || !idOk(id) || !KINDS.includes(kind as TrackKind)) return null;
   if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n >= ID_MAX) return null;
   if (typeof main !== "boolean" || typeof hidden !== "boolean" || typeof locked !== "boolean") return null;
-  return { id, kind: kind as TrackKind, n, main, hidden, locked };
+  // An unknown role is dropped (the track stays a plain one).
+  return { id, kind: kind as TrackKind, n, main, hidden, locked, ...(raw.role === "captions" && kind === "text" ? { role: "captions" as const } : {}) };
 }
 
 /**
@@ -153,6 +193,7 @@ function readTrack(raw: unknown): Track | null {
  * not matching its track, unknown track or clip, a position that is not a number).
  */
 function readItem(raw: unknown, tracks: Map<string, Track>, ctx: Ctx, fps: number): Item | null {
+  // `fps` here is the exact source rate (frames ↔ source seconds).
   if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id || !idOk(raw.id) || typeof raw.trackId !== "string") return null;
   const track = tracks.get(raw.trackId);
   if (!track || raw.kind !== track.kind || !isNum(raw.start) || !isNum(raw.dur)) return null;
@@ -171,6 +212,10 @@ function readItem(raw: unknown, tracks: Map<string, Track>, ctx: Ctx, fps: numbe
       style: { ...mergeStyle(DEFAULT_TEXT_STYLE, raw.style) },
       x: isNum(raw.x) ? clamp(raw.x, 0, 1) : TEXT_DEFAULT_X,
       y: isNum(raw.y) ? clamp(raw.y, 0, 1) : TEXT_DEFAULT_Y,
+      animIn: readAnim(raw.animIn, "in"),
+      animOut: readAnim(raw.animOut, "out"),
+      wordAt: Array.isArray(raw.wordAt) && raw.wordAt.every(isNum) ? (raw.wordAt as number[]).map((v) => Math.round(v)) : null,
+      at916: readPlacement(raw.at916),
     };
   }
   if (typeof raw.clipId !== "string" || !isNum(raw.srcIn)) return null;
@@ -193,6 +238,30 @@ function readItem(raw: unknown, tracks: Map<string, Track>, ctx: Ctx, fps: numbe
   const saved = isNum(raw.srcLen) && raw.srcLen > 0 ? roundSec(raw.srcLen) : null;
   const srcLen = saved !== null && mediaDur(src, fps, span.srcIn, saved, speed) === span.dur ? saved : srcLenOf(span.dur, fps, speed);
   return { ...clip, kind: "media", srcLen };
+}
+
+/** A saved text animation, or null (missing, an unknown kind or one not allowed on that side: only that field resets). */
+function readAnim(raw: unknown, side: "in" | "out"): TextAnim | null {
+  if (!isRecord(raw) || !animAllowed(raw.kind, side) || !isNum(raw.dur)) return null;
+  return { kind: raw.kind as string, dur: Math.max(1, Math.round(raw.dur)) };
+}
+
+/** A saved 9:16 placement, clamped, or null. */
+function readPlacement(raw: unknown): Placement | null {
+  if (!isRecord(raw) || !isNum(raw.x) || !isNum(raw.y) || !isNum(raw.size)) return null;
+  return { x: clamp(raw.x, 0, 1), y: clamp(raw.y, 0, 1), size: { ...mergeStyle(DEFAULT_TEXT_STYLE, { size: raw.size }) }.size };
+}
+
+/** A saved transition (owner kept as written; settle drops one whose owner is not a MEDIA 1 cut), or null. */
+function readTransition(raw: unknown): Transition | null {
+  if (!isRecord(raw) || typeof raw.id !== "string" || !/^x\d+$/.test(raw.id) || !idOk(raw.id)) return null;
+  if (typeof raw.a !== "string" || !transitionKind(raw.kind) || !isNum(raw.dur)) return null;
+  return { id: raw.id, a: raw.a, kind: raw.kind as string, dur: Math.round(raw.dur), ...(raw.manual === true ? { manual: true as const } : {}) };
+}
+
+/** A saved edge fade: a number of frames or null. */
+function readFade(raw: unknown): number | null {
+  return isNum(raw) ? Math.round(raw) : null;
 }
 
 /** Pushes items on each free track right until none overlaps the one before it. */
@@ -234,38 +303,68 @@ function validate(x: unknown, ctx: Ctx): Project | null {
   tracks.sort(compareTracks);
 
   const fps = fpsOf(rawFps, 1);
+  const rate = rateFor(x.rate, fps);
   const byId = new Map(tracks.map((t) => [t.id, t]));
   const seen = new Set<string>();
   let items: Item[] = [];
   for (const raw of x.items) {
-    const it = readItem(raw, byId, ctx, fps);
+    const it = readItem(raw, byId, ctx, rate.num / rate.den);
     if (!it || seen.has(it.id) || ids.has(it.id)) continue;
     seen.add(it.id);
     items.push(it);
   }
   items = separate(items, tracks);
 
+  // Transitions: unknown kinds and bad shapes are dropped here; settle drops one whose owner is not a
+  // MEDIA 1 cut (or whose cut is taken) and clamps the rest.
+  const transitions: Transition[] = [];
+  for (const raw of Array.isArray(x.transitions) ? x.transitions : []) {
+    const t = readTransition(raw);
+    if (!t || seen.has(t.id) || ids.has(t.id)) continue;
+    seen.add(t.id);
+    transitions.push(t);
+  }
+
   const used = [...ids, ...seen].map((id) => Number(ID_NUMBER.exec(id)?.[1] ?? 0));
   // A saved nextId past ID_MAX is damage: the ids in use (all below ID_MAX) decide instead.
   const savedNext = isNum(x.nextId) && x.nextId <= ID_MAX ? Math.floor(x.nextId) : 1;
   const nextId = Math.max(1, savedNext, ...used.map((n) => n + 1));
-  return repackMain({ v: PROJECT_VERSION, jobId, vodId, fps, aspect, tracks, items, nextId });
+  const project = repackMain({
+    v: PROJECT_VERSION,
+    jobId,
+    vodId,
+    fps,
+    rate,
+    aspect,
+    tracks,
+    items,
+    transitions,
+    fadeIn: readFade(x.fadeIn),
+    fadeOut: readFade(x.fadeOut),
+    nextId,
+  });
+  return settle(project, ctx).project;
 }
 
 /**
- * Checks a project loaded from disk and makes it legal, or returns null when its shape is wrong:
- * not version 1, no jobId, fps ≤ 0, unknown aspect, tracks with a bad field, a repeated id or
+ * Checks a project loaded from disk and makes it legal, or returns null when its shape is wrong. It is
+ * first brought to the current version (upgrade.ts; a newer version → null). Then null for: no jobId,
+ * fps ≤ 0, unknown aspect, tracks with a bad field, a repeated id or
  * number, or not exactly one main media track. Items that cannot be kept (bad shape, wrong kind
  * for their track, unknown track or clip, an "i<n>" id with n of ID_MAX or more) are dropped;
  * numbers are clamped into legal ranges (source window, speed, volume, style, x / y); a media item's
  * srcLen is kept when it still gives its dur, else set from it (projects saved before srcLen
  * existed); overlaps on free tracks are pushed apart; the main track is repacked; nextId is moved
  * past every id in use and stays at most ID_MAX. A track with an id or number of ID_MAX or more
- * makes the shape wrong. Never throws.
+ * makes the shape wrong. Project v2: `rate` kept when it rounds to fps (else {fps, 1}); a text's
+ * animation of an unknown kind, a broken wordAt or 9:16 placement resets only that field; a
+ * transition with a bad shape or unknown kind is dropped; then transitions.ts `settle` (re-homes,
+ * clamps, drops what no longer fits) runs. Never throws.
  */
 export function validateProject(x: unknown, ctx: Ctx): Project | null {
   try {
-    return validate(x, ctx);
+    const up = upgradeProject(x, ctx);
+    return up === null ? null : validate(up, ctx);
   } catch {
     return null;
   }

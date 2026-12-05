@@ -37,6 +37,11 @@ ERROR_KEYS: dict[str, str] = {
     "DB_MIGRATION_FAILED": "err.db_migration_failed",
     "CANCELLED": "err.cancelled",
     "INTERNAL": "err.internal",
+    # T3 montage export (docs/05 §8.8)
+    "PLAN_INVALID": "err.plan_invalid",
+    "TIMELINE_TOO_LONG": "err.timeline_too_long",
+    "QC_FAILED": "err.qc_failed",
+    "INTERRUPTED": "editor.export.interrupted",
 }
 
 

@@ -10,7 +10,7 @@
  * - clip items stay inside their source window (SourceInfo.min … max) at their speed;
  * - media items live on media tracks, audio items on audio tracks, text items on text tracks.
  */
-import { secToFrames } from "./time";
+import { secToFrames, srcRate } from "./time";
 import {
   DEFAULT_TEXT_STYLE,
   MIN_ITEM_FRAMES,
@@ -388,12 +388,12 @@ export function insertClip(
   const track = trackById(p, trackId);
   if (!src || !track || track.locked || track.kind === "text") return none;
   if (at !== "end" && !Number.isFinite(at)) return none;
-  const span = fitSource(src, p.fps, 1, src.inS, secToFrames(src.outS - src.inS, p.fps));
+  const span = fitSource(src, srcRate(p), 1, src.inS, secToFrames(src.outS - src.inS, srcRate(p)));
   if (!span) return none;
   const id = `i${p.nextId}`;
   const base = { id, trackId, start: 0, dur: span.dur, clipId, srcIn: span.srcIn, speed: 1, volume: 1, muted: false };
   const item: Item =
-    track.kind === "media" ? { ...base, kind: "media", srcLen: srcLenOf(span.dur, p.fps, 1) } : { ...base, kind: "audio" };
+    track.kind === "media" ? { ...base, kind: "media", srcLen: srcLenOf(span.dur, srcRate(p), 1) } : { ...base, kind: "audio" };
   let items: Item[];
   if (track.main) {
     const order = orderOn(p.items, track.id);
@@ -500,8 +500,8 @@ export function trimLimits(p: Project, ctx: Ctx, id: string, edge: "start" | "en
       min = prevEnd - it.start;
     }
     if (it.kind !== "text") {
-      const win = windowOf(it, ctx, p.fps);
-      min = Math.max(min, Math.ceil(((win.min - it.srcIn) * p.fps) / it.speed - FRAME_EPS));
+      const win = windowOf(it, ctx, srcRate(p));
+      min = Math.max(min, Math.ceil(((win.min - it.srcIn) * srcRate(p)) / it.speed - FRAME_EPS));
     }
   } else {
     min = MIN_ITEM_FRAMES - it.dur;
@@ -511,8 +511,8 @@ export function trimLimits(p: Project, ctx: Ctx, id: string, edge: "start" | "en
       if (next) max = next.start - itemEnd(it);
     }
     if (it.kind !== "text") {
-      const win = windowOf(it, ctx, p.fps);
-      max = Math.min(max, Math.floor(((win.max - it.srcIn) * p.fps) / it.speed - it.dur + FRAME_EPS));
+      const win = windowOf(it, ctx, srcRate(p));
+      max = Math.min(max, Math.floor(((win.max - it.srcIn) * srcRate(p)) / it.speed - it.dur + FRAME_EPS));
     }
   }
   // "+ 0" turns a -0 from Math.ceil into 0.
@@ -533,19 +533,28 @@ export function trimItem(p: Project, ctx: Ctx, id: string, edge: "start" | "end"
     const start = track.main ? it.start : it.start + d;
     next =
       it.kind === "text"
-        ? patch(it, { start, dur: it.dur - d })
-        : patch<MediaItem | AudioItem>(it, { start, dur: it.dur - d, srcIn: roundSec(it.srcIn + (d / p.fps) * it.speed) });
+        ? // Word by word keeps each word where it was on the timeline (docs/05 §8.2): wordAt − d, at least 0.
+          patch(it, { start, dur: it.dur - d, wordAt: shiftWords(it.wordAt, d) })
+        : patch<MediaItem | AudioItem>(it, { start, dur: it.dur - d, srcIn: roundSec(it.srcIn + (d / srcRate(p)) * it.speed) });
   }
   // A trim sets the source length the user chose from what the item now shows.
-  if (next.kind === "media") next = patch(next, { srcLen: srcLenOf(next.dur, p.fps, next.speed) });
+  if (next.kind === "media") next = patch(next, { srcLen: srcLenOf(next.dur, srcRate(p), next.speed) });
   const q = { ...p, items: replace(p.items, next) };
   return track.main ? repackMain(q) : q;
+}
+
+/** Word-by-word frames moved `d` frames earlier (a start trim, the right part of a split), at least 0. */
+function shiftWords(wordAt: number[] | null, d: number): number[] | null {
+  return wordAt === null ? null : wordAt.map((v) => Math.max(0, v - d));
 }
 
 /**
  * Splits items at `frame`. `ids` null = every item under the frame on unlocked tracks. Each side
  * needs MIN_ITEM_FRAMES; the left part keeps the id, the right part gets a new one (same props,
  * srcIn advanced by the left part's source length). New ids follow the order the items are split in.
+ * A MEDIA 1 item's transition moves to the right part (the part whose end is its cut). A text's left
+ * part keeps its In and loses its Out, the right part the other way round; word by word (a reveal,
+ * not an entry) stays on both, its frames clamped into the left part and moved for the right one.
  */
 export function splitItems(
   p: Project,
@@ -563,21 +572,35 @@ export function splitItems(
   let nextId = p.nextId;
   const newIds: string[] = [];
   let items = p.items;
+  const moved = new Map<string, string>();
+  const mainId = mainTrack(p)?.id;
   for (const it of targets) {
     const id = `i${nextId++}`;
     const cut = f - it.start;
+    if (it.trackId === mainId) moved.set(it.id, id);
     let right: Item =
       it.kind === "text"
-        ? { ...it, id, start: f, dur: it.dur - cut }
-        : { ...it, id, start: f, dur: it.dur - cut, srcIn: roundSec(it.srcIn + (cut / p.fps) * it.speed) };
-    let left: Item = patch(it, { dur: cut });
+        ? {
+            ...it,
+            id,
+            start: f,
+            dur: it.dur - cut,
+            animIn: it.animIn?.kind === "kinetic" ? it.animIn : null,
+            wordAt: shiftWords(it.wordAt, cut),
+          }
+        : { ...it, id, start: f, dur: it.dur - cut, srcIn: roundSec(it.srcIn + (cut / srcRate(p)) * it.speed) };
+    let left: Item =
+      it.kind === "text"
+        ? patch(it, { dur: cut, animOut: null, wordAt: it.wordAt === null ? null : it.wordAt.map((v) => Math.min(v, cut - 1)) })
+        : patch(it, { dur: cut });
     // Each part's source length is what it shows.
-    if (left.kind === "media") left = patch(left, { srcLen: srcLenOf(cut, p.fps, left.speed) });
-    if (right.kind === "media") right = { ...right, srcLen: srcLenOf(right.dur, p.fps, right.speed) };
+    if (left.kind === "media") left = patch(left, { srcLen: srcLenOf(cut, srcRate(p), left.speed) });
+    if (right.kind === "media") right = { ...right, srcLen: srcLenOf(right.dur, srcRate(p), right.speed) };
     items = [...replace(items, left), right];
     newIds.push(id);
   }
-  return { project: { ...p, items, nextId }, newIds };
+  const transitions = moved.size ? p.transitions.map((t) => (moved.has(t.a) ? { ...t, a: moved.get(t.a) as string } : t)) : p.transitions;
+  return { project: { ...p, items, nextId, transitions }, newIds };
 }
 
 /**
@@ -617,18 +640,23 @@ export function duplicateItems(p: Project, _ctx: Ctx, ids: readonly string[]): {
   let items = [...p.items];
   let nextId = p.nextId;
   const newIds: string[] = [];
+  // A MEDIA 1 copy lands right after its original, so the original's transition (on its end cut)
+  // moves to the copy: a→b becomes copy→b (docs/05 §8.2).
+  const moved = new Map<string, string>();
   for (const it of originals) {
     const id = `i${nextId++}`;
     newIds.push(id);
     if (it.trackId === mainId) {
       order.splice(order.indexOf(it.id) + 1, 0, id);
       items.push({ ...it, id });
+      moved.set(it.id, id);
     } else {
       items.push({ ...it, id, start: slotAtOrAfter(onTrack(items, it.trackId), itemEnd(it), it.dur) });
     }
   }
   if (mainId !== undefined) items = packMain(items, order);
-  return { project: { ...p, items, nextId }, newIds };
+  const transitions = moved.size ? p.transitions.map((t) => (moved.has(t.a) ? { ...t, a: moved.get(t.a) as string } : t)) : p.transitions;
+  return { project: { ...p, items, nextId, transitions }, newIds };
 }
 
 /**
@@ -637,8 +665,8 @@ export function duplicateItems(p: Project, _ctx: Ctx, ids: readonly string[]): {
  * fits, else to the first unlocked track of its kind (none → skipped). Clip items whose clip is
  * not in this scan are skipped; spans are fitted into the source window. Free-track items share
  * the nearest shift that fits; main-track items go in as one block at the nearest boundary.
- * `fromFps` is the frame rate the items were copied at: copied in a 60 fps scan and pasted in a
- * 30 fps one, lengths and offsets keep their seconds (media items their source length).
+ * `fromFps` is the exact source rate (time.ts srcRate) the items were copied at: copied in a 60 fps
+ * scan and pasted in a 30 fps one, lengths and offsets keep their seconds (media items their source length).
  */
 export function pasteItems(
   p: Project,
@@ -646,13 +674,13 @@ export function pasteItems(
   clipboard: readonly Item[],
   frame: number,
   preferTrackId?: string,
-  fromFps: number = p.fps,
+  fromFps: number = srcRate(p),
 ): { project: Project; newIds: string[] } {
   const none = { project: p, newIds: [] };
   if (!Number.isFinite(frame)) return none;
   const usable = clipboard.filter((it) => it.kind === "text" || sourceOf(ctx, it.clipId));
   if (!usable.length) return none;
-  const ratio = isNum(fromFps) && fromFps > 0 ? p.fps / fromFps : 1;
+  const ratio = isNum(fromFps) && fromFps > 0 ? srcRate(p) / fromFps : 1;
   const frames = (f: number) => Math.round(f * ratio);
   const earliest = Math.min(...usable.map((it) => it.start));
   const at = Math.max(0, Math.round(frame));
@@ -678,18 +706,18 @@ export function pasteItems(
     }
     if (!src) continue;
     if (it.kind === "audio") {
-      const span = fitSource(src, p.fps, 1, it.srcIn, frames(it.dur));
+      const span = fitSource(src, srcRate(p), 1, it.srcIn, frames(it.dur));
       if (span) pasted.push({ ...it, id, trackId: track.id, start, speed: 1, srcIn: span.srcIn, dur: span.dur });
       continue;
     }
     const speed = clampSpeed(it.speed);
     const srcLen = isNum(it.srcLen) && it.srcLen > 0 ? it.srcLen : srcLenOf(it.dur, fromFps, it.speed);
-    const want = Math.max(MIN_ITEM_FRAMES, Math.round((srcLen * p.fps) / speed));
-    const span = fitSource(src, p.fps, speed, it.srcIn, want);
+    const want = Math.max(MIN_ITEM_FRAMES, Math.round((srcLen * srcRate(p)) / speed));
+    const span = fitSource(src, srcRate(p), speed, it.srcIn, want);
     if (!span) continue;
     // The chosen source length stays when the item fits as it was; else it is what the item now shows.
     const kept = span.dur === want && span.srcIn === roundSec(it.srcIn);
-    const len = kept ? roundSec(srcLen) : srcLenOf(span.dur, p.fps, speed);
+    const len = kept ? roundSec(srcLen) : srcLenOf(span.dur, srcRate(p), speed);
     pasted.push({ ...it, id, trackId: track.id, start, speed, srcIn: span.srcIn, dur: span.dur, srcLen: len });
   }
   if (!pasted.length) return none;
@@ -728,8 +756,8 @@ export function setSpeed(p: Project, ctx: Ctx, id: string, speed: number): Proje
   const s = clampSpeed(speed);
   if (!src || s === it.speed) return p;
   // From the stored source length, never from the rounded dur: 1× → 3× → 1× gives back the same dur.
-  const srcLen = isNum(it.srcLen) && it.srcLen > 0 ? it.srcLen : srcLenOf(it.dur, p.fps, it.speed);
-  const dur = mediaDur(src, p.fps, it.srcIn, srcLen, s);
+  const srcLen = isNum(it.srcLen) && it.srcLen > 0 ? it.srcLen : srcLenOf(it.dur, srcRate(p), it.speed);
+  const dur = mediaDur(src, srcRate(p), it.srcIn, srcLen, s);
   if (dur < MIN_ITEM_FRAMES) return p;
   const items = replace(p.items, patch(it, { speed: s, dur, srcLen }));
   if (track.main) return repackMain({ ...p, items });
@@ -790,7 +818,7 @@ export function detachSound(p: Project, ctx: Ctx, id: string): { project: Projec
   if (!it || it.kind !== "media" || it.muted || !track || track.locked) return none;
   const src = sourceOf(ctx, it.clipId);
   if (!src) return none;
-  const dur = Math.min(it.dur, Math.floor((src.max - it.srcIn) * p.fps + FRAME_EPS));
+  const dur = Math.min(it.dur, Math.floor((src.max - it.srcIn) * srcRate(p) + FRAME_EPS));
   if (dur < MIN_ITEM_FRAMES) return none;
   const muted: Project = { ...p, items: replace(p.items, patch(it, { muted: true })) };
   const free = [...p.tracks].sort(compareTracks).find((t) => canPlace(t, "audio") && isFree(p.items, t.id, it.start, dur));
@@ -822,7 +850,7 @@ export function addText(
   style: TextStyle = DEFAULT_TEXT_STYLE,
 ): { project: Project; id: string } {
   const start = Number.isFinite(frame) ? Math.max(0, Math.round(frame)) : 0;
-  const dur = Math.max(MIN_ITEM_FRAMES, secToFrames(TEXT_DEFAULT_S, p.fps));
+  const dur = Math.max(MIN_ITEM_FRAMES, secToFrames(TEXT_DEFAULT_S, srcRate(p)));
   const free = [...p.tracks].sort(compareTracks).find((t) => canPlace(t, "text") && isFree(p.items, t.id, start, dur));
   const { project: q, id: trackId } = free ? { project: p, id: free.id } : addTrack(p, "text");
   const id = `i${q.nextId}`;
@@ -836,6 +864,10 @@ export function addText(
     style: { ...mergeStyle(DEFAULT_TEXT_STYLE, style) },
     x: TEXT_DEFAULT_X,
     y: TEXT_DEFAULT_Y,
+    animIn: null,
+    animOut: null,
+    wordAt: null,
+    at916: null,
   };
   return { project: { ...q, items: [...q.items, item], nextId: q.nextId + 1 }, id };
 }

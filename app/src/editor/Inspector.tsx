@@ -6,7 +6,10 @@
  *   mute, Detach sound and why the clip was picked;
  * - a sound → Sound Setting: volume and mute;
  * - a text → the T1 "Text Setting" card, live, plus the words themselves;
- * - several → how many, Duplicate and Delete.
+ * - several → how many, Duplicate and Delete;
+ * - a transition or an edge fade → Transition Setting (TransitionSetting.tsx, T3);
+ * - a text has two tabs (T3): Style (the card above; its Size is the 9:16 one while the frame is
+ *   9:16) and Animation (AnimationCard.tsx).
  *
  * Every field changes the project at once; a run of changes to one field (typing, a colour drag)
  * is one undo step (state.ts coalesceKey). Items on a locked track are shown but cannot change.
@@ -23,6 +26,7 @@ import {
   ChevronDown,
   ChevronsUpDown,
   Copy,
+  CopyCheck,
   CopyPlus,
   Italic,
   RotateCcw,
@@ -38,7 +42,7 @@ import { cx, noMouseFocus } from "../components/ui";
 import { fmtClock as fmtSec } from "../i18n/format";
 import { useT } from "../i18n/useT";
 import { cueParts } from "../review/why";
-import { SPEED_STEP, STYLE_LIMITS, TEXT_FONTS, TEXT_MAX_CHARS, TEXT_WEIGHTS, itemById, itemEnd, projectFrames, trackById } from "./model/ops";
+import { SPEED_STEP, STYLE_LIMITS, TEXT_FONTS, TEXT_MAX_CHARS, TEXT_WEIGHTS, itemEnd, mainTrack, projectFrames, trackById } from "./model/ops";
 import { fmtClock, fmtTimecode } from "./model/time";
 import {
   SPEED_MAX,
@@ -46,7 +50,6 @@ import {
   VOLUME_MAX,
   type Aspect,
   type AudioItem,
-  type Item,
   type MediaItem,
   type Project,
   type TextAlign,
@@ -55,9 +58,13 @@ import {
 } from "./model/types";
 import { fmtNumber, parseHex, parseNumber, revealBy, scrollEdges, wordsToCommit } from "./panels";
 import { isArabic } from "./preview/look";
+import { placementFor } from "./model/captions";
+import { EDGE_IN, EDGE_OUT, entityById, type Entity } from "./model/transitions";
 import { I, askStartOver, useMenu } from "./parts";
 import { useEditor } from "./state";
 import type { MenuEntry } from "./timeline/ContextMenu";
+import { AnimationCard, useAnimTab, type TextTab } from "./AnimationCard";
+import { TransitionSetting, removeTransition, useOnEveryCut } from "./TransitionSetting";
 
 const ed = useEditor.getState;
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
@@ -89,11 +96,21 @@ export function Inspector() {
   const project = useEditor((s) => s.project) as Project;
   const selection = useEditor((s) => s.selection);
   const menu = useMenu();
-  const items = selection.map((id) => itemById(project, id)).filter((it): it is Item => it !== undefined);
-  const one = items.length === 1 ? items[0] : null;
-  const locked = one ? (trackById(project, one.trackId)?.locked ?? false) : false;
+  // What the selection names: items, transitions and edge fades (only while set).
+  const entities = selection.map((id) => entityById(project, id)).filter((e): e is Entity => e !== undefined);
+  const oneEntity = entities.length === 1 ? entities[0] : null;
+  const one = oneEntity?.type === "item" ? oneEntity.item : null;
+  const transId = oneEntity?.type === "transition" ? oneEntity.transition.id : oneEntity?.type === "edge" ? (oneEntity.side === "in" ? EDGE_IN : EDGE_OUT) : null;
+  const mainLocked = mainTrack(project)?.locked ?? false;
+  const locked = one ? (trackById(project, one.trackId)?.locked ?? false) : transId ? mainLocked : false;
   const bodyRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ above: false, below: false });
+  // Another selection or Text Setting tab starts at the top (its tabs and first card in sight).
+  const selKey = selection.join(" ");
+  const textTab = useAnimTab((s) => s.tab);
+  useLayoutEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0 });
+  }, [selKey, textTab]);
 
   // More cards than fit: measured after every render (the selection or a field changed them), on
   // scroll, and whenever the panel or a card changes size (a window resize, a taller words field).
@@ -136,15 +153,25 @@ export function Inspector() {
 
   let title: string;
   let body: ReactNode;
-  if (!items.length) {
+  if (!entities.length) {
     title = t("editor.setting.project");
     body = <ProjectSetting project={project} />;
+  } else if (oneEntity && transId) {
+    title = t("editor.trans.setting");
+    body = (
+      <TransitionSetting
+        project={project}
+        id={transId}
+        transition={oneEntity.type === "transition" ? oneEntity.transition : undefined}
+        frames={oneEntity.type === "edge" ? oneEntity.frames : undefined}
+      />
+    );
   } else if (!one) {
-    title = t("editor.selected", { n: items.length });
+    title = t("editor.selected", { n: entities.length });
     body = <ManySetting />;
   } else if (one.kind === "text") {
     title = t("editor.textSetting");
-    body = <TextSetting item={one} locked={locked} />;
+    body = <TextSetting item={one} locked={locked} project={project} />;
   } else if (one.kind === "media") {
     title = t("editor.setting.clip");
     body = <ClipSetting item={one} project={project} locked={locked} />;
@@ -155,7 +182,16 @@ export function Inspector() {
 
   const openMore = (el: HTMLElement) => {
     const s = ed();
-    const entries: MenuEntry[] = items.length
+    // A transition: Use on every cut, then Remove (the menu's danger line keeps them apart).
+    const transMenu: MenuEntry[] | null = transId
+      ? [
+          ...(oneEntity?.type === "transition" ? [{ label: t("editor.trans.useAll"), icon: CopyCheck, disabled: locked, onSelect: () => useOnEveryCut(transId) }] : []),
+          { label: t("editor.trans.remove"), icon: Trash2, danger: true, disabled: locked, onSelect: () => removeTransition(transId) },
+        ]
+      : null;
+    const entries: MenuEntry[] = transMenu
+      ? transMenu
+      : entities.length
       ? [
           { label: t("editor.copy"), icon: Copy, onSelect: () => s.copy() },
           { label: t("editor.duplicate"), icon: CopyPlus, onSelect: () => s.duplicate() },
@@ -224,7 +260,7 @@ export function Inspector() {
 }
 
 /** A labelled row of a card: the T1 ".ed-prop" label on the inline start, the control after it. */
-function Row({ label, children, htmlFor }: { label: string; children: ReactNode; htmlFor?: string }) {
+export function Row({ label, children, htmlFor }: { label: string; children: ReactNode; htmlFor?: string }) {
   return (
     <div className="in-row">
       {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span>{label}</span>}
@@ -234,7 +270,7 @@ function Row({ label, children, htmlFor }: { label: string; children: ReactNode;
 }
 
 /** A value that cannot be changed here, in a T1 field. */
-function ReadOnly({ children, ltr }: { children: ReactNode; ltr?: boolean }) {
+export function ReadOnly({ children, ltr }: { children: ReactNode; ltr?: boolean }) {
   return (
     <span className="ed-field in-ro" dir={ltr ? "ltr" : undefined}>
       {children}
@@ -247,7 +283,7 @@ function ReadOnly({ children, ltr }: { children: ReactNode; ltr?: boolean }) {
  * step for the run, `coalesceKey`); leaving the field clamps a number out of range and puts back a
  * text that is not a number. ↑ ↓ step it.
  */
-function NumberField({
+export function NumberField({
   label,
   value,
   min,
@@ -533,7 +569,57 @@ function SoundSetting({ item, project, locked }: { item: AudioItem; project: Pro
   );
 }
 
-function TextSetting({ item, locked }: { item: TextItem; locked: boolean }) {
+const TEXT_TABS: TextTab[] = ["style", "anim"];
+
+/** Text Setting: the Style | Animation tabs (44 px), then the open tab's cards. */
+function TextSetting({ item, locked, project }: { item: TextItem; locked: boolean; project: Project }) {
+  const { t } = useT();
+  const tab = useAnimTab((s) => s.tab);
+  const setTab = useAnimTab((s) => s.setTab);
+  const base = useId();
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    // The tab list's own keys: ← → (either order: two tabs) and Home / End move to the other tab.
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const next: TextTab = e.key === "Home" ? "style" : e.key === "End" ? "anim" : tab === "style" ? "anim" : "style";
+    setTab(next);
+    document.getElementById(`${base}-tab-${next}`)?.focus();
+  };
+  return (
+    <>
+      <div className="in-tabs" role="tablist" aria-label={t("editor.textSetting")}>
+        {TEXT_TABS.map((k) => (
+          <button
+            key={k}
+            id={`${base}-tab-${k}`}
+            type="button"
+            role="tab"
+            className="in-tab"
+            aria-selected={tab === k}
+            aria-controls={`${base}-panel`}
+            tabIndex={tab === k ? 0 : -1}
+            onClick={() => setTab(k)}
+            onKeyDown={onKey}
+          >
+            {t(k === "style" ? "editor.anim.tab.style" : "editor.anim.tab.anim")}
+          </button>
+        ))}
+      </div>
+      <div id={`${base}-panel`} role="tabpanel" aria-labelledby={`${base}-tab-${tab}`}>
+        {tab === "anim" ? (
+          <fieldset className="in-fields" disabled={locked}>
+            <AnimationCard item={item} project={project} />
+          </fieldset>
+        ) : (
+          <TextStyle item={item} locked={locked} project={project} />
+        )}
+      </div>
+    </>
+  );
+}
+
+/** The Style tab: the T1 Text Setting cards. Size is the size in the frame shown (9:16 has its own). */
+function TextStyle({ item, locked, project }: { item: TextItem; locked: boolean; project: Project }) {
   const { t } = useT();
   const st = item.style;
   const wordsId = useId();
@@ -577,13 +663,15 @@ function TextSetting({ item, locked }: { item: TextItem; locked: boolean }) {
           <PickField label={t("editor.font")} value={st.font} grow={1.6} items={fonts} />
           <NumberField
             label={t("editor.size")}
-            value={st.size}
+            value={Math.round(placementFor(item, project.aspect).size)}
             min={sizeLo}
             max={sizeHi}
             step={1}
             decimals={0}
             suffix={t("editor.px")}
-            onCommit={(n) => style({ size: n }, "size")}
+            onCommit={(n) =>
+              project.aspect === "9x16" ? ed().setTextPlacement(item.id, "9x16", { size: n }, `style:${item.id}:size916`) : style({ size: n }, "size")
+            }
           />
           <PickField label={t("editor.weight")} value={t(WEIGHT_KEY[st.weight])} grow={1.25} items={weights} />
         </div>

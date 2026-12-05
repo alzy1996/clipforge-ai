@@ -43,12 +43,19 @@ from pathlib import Path
 #: (boxblur, eq …) are never in an LGPL build: tests/unit/test_ffmpeg_lgpl.py keeps them out of the engine.
 FILTERS = {"aformat", "alimiter", "amix", "anull", "aresample", "ass", "asplit", "avgblur", "color", "crop",
            "ebur128", "format", "fps", "lutyuv", "overlay", "pad", "scale", "setsar", "showinfo", "split",
-           "unsharp", "volume", "vstack"}
+           "unsharp", "volume", "vstack",
+           # T3 montage export (docs/05 §8.5, §8.8; catalog.json "filters".lgpl_new)
+           "concat", "reverse", "sendcmd", "setpts", "settb", "trim", "xfade"}
+#: The montage's text sprites come in through an ffconcat list of PNGs (docs/05 §8.6).
+DEMUXERS = {"concat", "image2"}
 #: aac for every export + the four H.264 encoders the profile tries (libx264 is GPL: never shipped).
 ENCODERS = {"aac", "h264_nvenc", "h264_amf", "h264_qsv", "h264_mf"}
 #: What OBS / ShadowPlay / Game Bar record.
-DECODERS = {"h264", "hevc", "aac"}
+DECODERS = {"h264", "hevc", "aac", "png"}
 AV1_DECODERS = {"libdav1d", "av1"}
+#: The catalog the app and the engine share: every xfade transition a T3 preset runs must be one this
+#: ffmpeg's xfade knows (`-h filter=xfade`), by name.
+CATALOG = Path(__file__).resolve().parents[2] / "engine" / "clipforge_engine" / "data" / "catalog.json"
 CONF_NEED = {"--enable-version3", "--enable-libass"}
 CONF_DENY = {"--enable-gpl", "--enable-nonfree"}
 #: clipforge_engine.stdio_probe.PROBES (the bundle's Python runs them; this script may run on another one).
@@ -128,19 +135,42 @@ class Smoke:
                 out.add(parts[1])
         return out
 
+    @staticmethod
+    def xfade_names(help_text: str) -> set[str]:
+        """The transition names in `ffmpeg -h filter=xfade` (the constant rows under `transition`)."""
+        out, inside = set(), False
+        for line in help_text.splitlines():
+            parts = line.split()
+            if not parts:
+                continue
+            if parts[0] == "transition":
+                inside = True
+                continue
+            if inside:
+                if len(parts) >= 3 and parts[1].lstrip("-").isdigit() and parts[2].startswith("."):
+                    out.add(parts[0])
+                else:
+                    break
+        return out
+
     def check_ffmpeg(self) -> None:
         conf = self.ffmpeg("-buildconf")
         flags = {w for w in conf.split() if w.startswith("--")}
-        filters, encoders, decoders = (self.names(self.ffmpeg(f"-{k}")) for k in ("filters", "encoders", "decoders"))
+        filters, encoders, decoders, demuxers = (self.names(self.ffmpeg(f"-{k}"))
+                                                 for k in ("filters", "encoders", "decoders", "demuxers"))
+        want_xfade = set(json.loads(CATALOG.read_text(encoding="utf-8"))["filters"]["xfade_names"])
         self.report["ffmpeg"] = {"version": self.ffmpeg("-version").splitlines()[0],
                                  "missing_filters": sorted(FILTERS - filters),
                                  "missing_encoders": sorted(ENCODERS - encoders),
                                  "missing_decoders": sorted(DECODERS - decoders),
+                                 "missing_demuxers": sorted(DEMUXERS - demuxers),
+                                 "missing_xfade": sorted(want_xfade - self.xfade_names(self.ffmpeg("-h", "filter=xfade"))),
                                  "av1_decoders": sorted(AV1_DECODERS & decoders),
                                  "gpl_flags": sorted(CONF_DENY & flags), "missing_flags": sorted(CONF_NEED - flags)}
         f = self.report["ffmpeg"]
         print(f"ffmpeg   {f['version']}", flush=True)
-        for key in ("missing_filters", "missing_encoders", "missing_decoders", "gpl_flags", "missing_flags"):
+        for key in ("missing_filters", "missing_encoders", "missing_decoders", "missing_demuxers", "missing_xfade",
+                    "gpl_flags", "missing_flags"):
             if f[key]:
                 self.problem(f"ffmpeg {key}: {f[key]}")
         if not f["av1_decoders"]:

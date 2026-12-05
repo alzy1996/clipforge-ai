@@ -37,6 +37,34 @@ export function fpsOf(fpsNum: number | null | undefined, fpsDen: number | null |
   return clamp(Math.round(fpsNum / den), FPS_MIN, FPS_MAX);
 }
 
+/** The parts of a project the source rate is read from (a project from before T3 may lack `rate`). */
+export interface RateLike {
+  fps: number;
+  rate?: { num: number; den: number } | null;
+}
+
+/**
+ * The project's exact source rate in frames per second, num / den (docs/05 §8.2): every conversion
+ * between timeline frames and source seconds uses it (one timeline frame = one source frame at speed
+ * 1). `p.fps` (rounded) is for labels only. Without a usable `rate`, `p.fps`.
+ */
+export function srcRate(p: RateLike): number {
+  const r = p.rate;
+  if (r && typeof r.num === "number" && typeof r.den === "number" && r.num > 0 && r.den > 0 && Number.isFinite(r.num / r.den)) return r.num / r.den;
+  return p.fps;
+}
+
+/**
+ * The exact rate of a recording for a project at `fps` (= fpsOf of it): num / den when they are
+ * whole positive numbers that round to `fps`; {fps, 1} otherwise, and for a variable-rate recording
+ * (docs/02: "VFR → CFR at the rounded average").
+ */
+export function rateOf(fpsNum: number | null | undefined, fpsDen: number | null | undefined, isVfr: boolean, fps = fpsOf(fpsNum, fpsDen)): { num: number; den: number } {
+  const whole = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
+  if (isVfr || !whole(fpsNum) || !whole(fpsDen) || Math.round(fpsNum / fpsDen) !== fps) return { num: fps, den: 1 };
+  return { num: fpsNum, den: fpsDen };
+}
+
 /** Seconds → the nearest whole frame. */
 export function secToFrames(s: number, fps: number): number {
   return Math.round(s * fps);

@@ -4,7 +4,8 @@
  *
  * Open and the crumb open the same menu: the other finished scans to switch to (the project is
  * saved first) and "Start over" (asks first). Export lists "Export each kept clip" (the Export
- * screen) and the montage export, which comes in T6.
+ * screen) and "Export the montage" (the montage card, docs/05 §8.8). While a montage export runs the
+ * Export button is a chip, "Exporting 42 %", that reopens its card.
  */
 import {
   Check,
@@ -25,11 +26,13 @@ import { useRef } from "react";
 import { Logo } from "../components/Logo";
 import { Spinner, noMouseFocus } from "../components/ui";
 import type { JobListRow } from "../engine/types";
-import { baseName, dateMsgOrText } from "../i18n/format";
+import { baseName, dateMsgOrText, fmtPct } from "../i18n/format";
 import { useT } from "../i18n/useT";
 import { call } from "../state/actions";
 import { toastError } from "../state/engineSync";
 import { useApp } from "../state/store";
+import { ExportSheet } from "./export/ExportSheet";
+import { chipPct, isBusy, useMontage } from "./export/exportStore";
 import { I, Tool, askStartOver, soonToast, useMenu } from "./parts";
 import { useEditor } from "./state";
 import type { MenuEntry } from "./timeline/ContextMenu";
@@ -71,6 +74,13 @@ export function TopBar() {
   const exportMenu = useMenu();
   const asking = useRef(false);
   const name = vodPath ? baseName(vodPath) : "";
+  const montageBusy = useMontage((s) => isBusy(s.phase));
+  const montagePct = useMontage(chipPct);
+  const openMontage = () => {
+    const m = useMontage.getState();
+    if (!isBusy(m.phase) && m.phase !== "idle") m.reset();
+    useMontage.getState().setOpen(true);
+  };
 
   const openProjects = async (el: HTMLElement) => {
     if (asking.current) return;
@@ -100,7 +110,7 @@ export function TopBar() {
   const openExport = (el: HTMLElement) =>
     exportMenu.open(el, t("editor.export"), [
       { label: t("editor.export.clips"), icon: Upload, onSelect: () => go("export") },
-      { label: t("editor.export.montage"), icon: Sparkles, disabled: true, onSelect: () => undefined },
+      { label: t("editor.export.montage"), icon: Sparkles, disabled: !ready, onSelect: openMontage },
     ]);
 
   return (
@@ -149,13 +159,21 @@ export function TopBar() {
         >
           <I as={Settings} size={19} />
         </button>
-        <button type="button" className="ed-export" aria-haspopup="menu" onClick={(e) => openExport(e.currentTarget)}>
-          <I as={Upload} size={18} />
-          {t("editor.export")}
-        </button>
+        {montageBusy ? (
+          <button type="button" className="ed-export is-exporting" aria-haspopup="dialog" onClick={openMontage}>
+            <Spinner size={16} />
+            {t("editor.export.chip", { pct: fmtPct(montagePct) })}
+          </button>
+        ) : (
+          <button type="button" className="ed-export" aria-haspopup="menu" onClick={(e) => openExport(e.currentTarget)}>
+            <I as={Upload} size={18} />
+            {t("editor.export")}
+          </button>
+        )}
       </div>
       {projects.node}
       {exportMenu.node}
+      <ExportSheet />
     </header>
   );
 }

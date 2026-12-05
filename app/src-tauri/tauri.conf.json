@@ -26,13 +26,13 @@
     "security": {
       "csp": {
         "default-src": "'self'",
-        "connect-src": "ipc: http://ipc.localhost",
+        "connect-src": "ipc: http://ipc.localhost asset: http://asset.localhost",
         "img-src": "'self' asset: http://asset.localhost data: blob:",
         "media-src": "'self' asset: http://asset.localhost blob:",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:"
       },
-      "devCsp": "default-src 'self' http://localhost:5173 ws://localhost:5173; script-src 'self' 'unsafe-inline' http://localhost:5173; style-src 'self' 'unsafe-inline' http://localhost:5173; connect-src ipc: http://ipc.localhost http://localhost:5173 ws://localhost:5173; img-src 'self' asset: http://asset.localhost data: blob: http://localhost:5173; media-src 'self' asset: http://asset.localhost blob:; font-src 'self' data: http://localhost:5173",
+      "devCsp": "default-src 'self' http://localhost:5173 ws://localhost:5173; script-src 'self' 'unsafe-inline' http://localhost:5173; style-src 'self' 'unsafe-inline' http://localhost:5173; connect-src ipc: http://ipc.localhost asset: http://asset.localhost http://localhost:5173 ws://localhost:5173; img-src 'self' asset: http://asset.localhost data: blob: http://localhost:5173; media-src 'self' asset: http://asset.localhost blob:; font-src 'self' data: http://localhost:5173",
       "assetProtocol": {
         "enable": true,
         "scope": ["$APPLOCALDATA/cache/**"]

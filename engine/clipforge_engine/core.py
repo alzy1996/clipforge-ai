@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+from importlib import resources
 import re
 import shutil
 import threading
@@ -23,6 +24,7 @@ from .errors import Cancelled, EngineError
 from .paths import Paths
 from .procs import CancelToken
 from .profiles import Registry
+from .staging import Stages
 from .util import new_id, utc_now
 
 _log = log.get("core")
@@ -32,11 +34,25 @@ CAPTION_LANGS = ("auto", "en", "ar")
 LAYOUTS = ("A", "C")
 #: Options for jobs started by the app (docs/02 §7.1): stop before RENDER, make 540p proxies.
 APP_JOB_OPTIONS = {"stop_before": "render", "proxies": True}
-#: The editor project model version the engine stores (docs/05 §7.4, app/src/editor/model/types.ts).
-PROJECT_VERSION = 1
+#: The newest editor project model version the engine stores (docs/05 §7.4, §8.2;
+#: app/src/editor/model/types.ts). Saves of any version 1 … PROJECT_VERSION are kept as given (the app
+#: upgrades older ones when it opens them); a newer one is refused, so an older app never strips it.
+PROJECT_VERSION = 2
 #: Most bytes of project + history JSON one save may hold, so the project.get reply line stays under the
 #: protocol's 1 MiB (docs/05 §7.4).
 PROJECT_MAX_BYTES = 900_000
+#: The catalog both sides read (docs/05 §8.2): transition / text-animation kinds and the FFmpeg filter lists.
+CATALOG_SCHEMA = "clipforge.catalog/1"
+
+
+def load_catalog() -> dict[str, Any]:
+    """data/catalog.json from the installed package (importlib.resources, so it works from a wheel or a
+    frozen build that keeps package data). The app imports the same file through vite."""
+    text = resources.files("clipforge_engine").joinpath("data", "catalog.json").read_text(encoding="utf-8")
+    cat = json.loads(text)
+    if cat.get("schema") != CATALOG_SCHEMA:
+        raise ValueError(f"catalog schema {cat.get('schema')!r} is not {CATALOG_SCHEMA}")
+    return cat
 Emit = Callable[[str, dict[str, Any]], None]
 
 
@@ -135,6 +151,13 @@ class Core:
         self._current_kind: str | None = None
         self._worker: threading.Thread | None = None
         self._exports: dict[str, dict[str, Any]] = {}
+        #: Montage batches (docs/05 §8.8, `export.timeline`): their own dict, so remove_vod's clip loop
+        #: never meets one. batch id → {batch_id, job_id, stage_id, rev, formats, out_dir, status, rows}.
+        self._timeline_exports: dict[str, dict[str, Any]] = {}
+        #: The app's staged plans + sprites (<data>/cache/stage/); anything there is left over from an
+        #: earlier run and goes now.
+        self.stages = Stages(paths.cache / "stage")
+        self.stages.clear_all()
         self._dl_lock = threading.Lock()
         self._downloads: dict[str, CancelToken] = {}
         #: clip.preview proxy builds: one at a time, newest request first (REAL-1).
@@ -154,6 +177,11 @@ class Core:
             self.store.run("UPDATE stage_runs SET status='cancelled' WHERE job_id=? AND status='running'", (r["id"],))
         if rows:
             _log.info("marked %d job(s) interrupted", len(rows))
+        n = self.store.one("SELECT COUNT(*) AS n FROM timeline_exports WHERE status IN ('running','queued')")["n"]
+        if n:
+            self.store.run("UPDATE timeline_exports SET status='failed', error_code='INTERRUPTED', updated_at=? "
+                           "WHERE status IN ('running','queued')", (utc_now(),))
+            _log.info("marked %d montage export row(s) interrupted", n)
 
     def shutdown(self, timeout: float = 2.0) -> None:
         """Stop children, finish the worker, close the DB (stdin EOF or `shutdown`)."""
@@ -177,7 +205,7 @@ class Core:
         cur = self._current
         if not cur:
             return None
-        if self._current_kind == "export":
+        if self._current_kind in ("export", "timeline"):
             return {"batch_id": cur[0], "stage": "export"}
         row = self.store.one("SELECT stage FROM jobs WHERE id=?", (cur[0],))
         return {"job_id": cur[0], "stage": row["stage"] if row else None}
@@ -243,8 +271,11 @@ class Core:
         with self._qlock:
             active = [i for k, i in self._queue if k == "job"] + ([self._current[0]] if self._current else [])
             exporting = [b for b in self._exports.values() if b["status"] in ("queued", "running")]
+            montage = [b for b in self._timeline_exports.values() if b["status"] in ("queued", "running")]
         if job_ids & set(active):
             raise EngineError("BUSY", {"what": "vod", "id": vod_id})
+        if any(b["job_id"] in job_ids for b in montage):
+            raise EngineError("BUSY", {"what": "vod", "id": vod_id, "why": "export"})
         if exporting and job_ids:
             q = ",".join("?" * len(job_ids))
             ids = {r["id"] for r in self.store.all(f"SELECT id FROM clips WHERE job_id IN ({q})", tuple(job_ids))}
@@ -353,6 +384,9 @@ class Core:
             try:
                 if kind == "export":
                     self._run_export(ident, token)
+                    continue
+                if kind == "timeline":
+                    self._run_timeline(ident, token)
                     continue
                 try:
                     self.run_job(ident, token=token)
@@ -548,6 +582,119 @@ class Core:
             return {"batch_id": batch_id, "status": "cancelling"}
         raise EngineError("NOT_FOUND", {"what": "running export", "id": batch_id})
 
+    # --- montage export (heavy lane, docs/05 §8.8) ----------------------------
+    def _job_row(self, job_id: Any) -> dict[str, Any]:
+        row = self.store.one("SELECT * FROM jobs WHERE id=?", (job_id,)) if isinstance(job_id, str) else None
+        if not row:
+            raise EngineError("NOT_FOUND", {"what": "job", "id": job_id})
+        return row
+
+    def export_stage(self, job_id: str) -> dict[str, Any]:
+        self._job_row(job_id)
+        return self.stages.create(job_id)
+
+    def export_put(self, stage_id: str, name: str, data: str, part: Any = None, parts: Any = None) -> dict[str, Any]:
+        return self.stages.put(stage_id, name, data, part, parts)
+
+    def export_stage_drop(self, stage_id: str) -> dict[str, Any]:
+        return self.stages.drop(stage_id)
+
+    def _check_staged(self, stage, job: dict[str, Any], formats: list[str]) -> dict[str, Any]:
+        """PLAN_INVALID / TIMELINE_TOO_LONG before anything is queued (docs/05 §8.8 "Checks")."""
+        from . import timeline
+        cat = load_catalog()
+        kinds = set(timeline.kinds_by_id(cat))
+        vod = self.get_vod(job["vod_id"])
+        clip_ids = {r["id"] for r in self.store.all("SELECT id FROM clips WHERE job_id=?", (job["id"],))}
+        max_in = int(cat.get("limits", {}).get("timeline_max_inputs", 48))
+        plans, gfx = {}, {}
+        for fmt in formats:
+            name = f"plan_{fmt}.json"
+            plan = self.stages.read_json(stage, name)
+            try:
+                timeline.check_plan(plan, fmt=fmt, job_id=job["id"], kinds=kinds, clip_ids=clip_ids,
+                                    vod_duration=float(vod["duration_s"]), max_inputs=max_in)
+            except EngineError as e:
+                if e.code == "PLAN_INVALID":
+                    e.params["path"] = f"{name}:{e.params.get('path', '')}"
+                raise
+            g = self.stages.read_json(stage, f"gfx_{fmt}.json")
+            timeline.check_gfx(g, plan, lambda f: self.stages.has(stage, f))
+            for f in g["files"]:
+                if not self.stages.check_png(stage, f):
+                    raise EngineError("PLAN_INVALID", {"path": f, "why": "not a PNG"})
+            plans[fmt], gfx[fmt] = plan, g
+        first = plans[formats[0]]
+        for fmt in formats[1:]:
+            p = plans[fmt]
+            if p["rate"] != first["rate"] or p["frames"] != first["frames"] or p["audio"] != first["audio"]:
+                raise EngineError("PLAN_INVALID", {"path": f"plan_{fmt}.json", "why": "formats differ"})
+        return {"plans": plans, "gfx": gfx}
+
+    def export_timeline(self, stage_id: str, job_id: str, rev: int, formats: list[Any], out_dir: str) -> dict[str, Any]:
+        """Queue a montage export of the staged plans (docs/05 §8.8). The stage is frozen: that snapshot
+        is what renders, whatever the app edits afterwards; `rev` is recorded, never compared."""
+        if not formats or any(f not in FORMATS for f in formats) or len(set(formats)) != len(formats):
+            raise EngineError("BAD_ARGS", {"arg": "formats"})
+        if type(rev) is not int or rev < 0:
+            raise EngineError("BAD_ARGS", {"arg": "rev"})
+        if not out_dir or not os.path.isabs(out_dir):
+            raise EngineError("BAD_ARGS", {"arg": "out_dir"})
+        job = self._job_row(job_id)
+        formats = [f for f in FORMATS if f in formats]  # 16:9 first, as T2
+        batch_id = new_id("m_")
+        stage = self.stages.freeze(stage_id, job_id, batch_id)
+        try:
+            checked = self._check_staged(stage, job, formats)
+        except BaseException:
+            self.stages.unfreeze(stage.id)
+            raise
+        now = utc_now()
+        rows = {}
+        for fmt in formats:
+            rid = new_id("te_")
+            self.store.run("INSERT INTO timeline_exports (id, job_id, rev, batch_id, format, status, created_at, "
+                           "updated_at) VALUES (?,?,?,?,?, 'queued', ?, ?)", (rid, job_id, rev, batch_id, fmt, now, now))
+            rows[fmt] = rid
+        self._timeline_exports[batch_id] = {"batch_id": batch_id, "job_id": job_id, "stage_id": stage.id, "rev": rev,
+                                            "formats": formats, "out_dir": out_dir, "status": "queued", "rows": rows,
+                                            **checked}
+        return {"batch_id": batch_id, "queue_position": self.enqueue(batch_id, kind="timeline")}
+
+    def _run_timeline(self, batch_id: str, token: CancelToken | None = None) -> None:
+        from . import exporter
+        b = self._timeline_exports.get(batch_id)
+        if not b:
+            return
+        token = token or CancelToken()
+        self._current, self._current_kind = (batch_id, token), "timeline"
+        try:
+            exporter.run_timeline_batch(self, b, token)
+        finally:
+            self._current, self._current_kind = None, None
+
+    def _end_timeline(self, b: dict[str, Any], status: str, code: str | None) -> None:
+        """Rows not yet finished take the batch's end state; the stage goes."""
+        b["status"] = status
+        self.store.run(f"UPDATE timeline_exports SET status=?, error_code=COALESCE(error_code, ?), updated_at=? "
+                       f"WHERE batch_id=? AND status IN ('queued','running')", (status, code, utc_now(), b["batch_id"]))
+        self.stages.release(b["stage_id"])
+
+    def export_timeline_cancel(self, batch_id: str) -> dict[str, Any]:
+        with self._qlock:
+            b = self._timeline_exports.get(batch_id)
+            if b is not None and ("timeline", batch_id) in self._queue:
+                self._queue.remove(("timeline", batch_id))
+                self._end_timeline(b, "cancelled", "CANCELLED")
+                self.emit("export.timeline.failed", {"batch_id": batch_id, "code": "CANCELLED", "key": "err.cancelled",
+                                                     "params": {}})
+                return {"batch_id": batch_id, "status": "cancelled"}
+            cur, kind = self._current, self._current_kind
+        if cur and cur[0] == batch_id and kind == "timeline":
+            cur[1].cancel()
+            return {"batch_id": batch_id, "status": "cancelling"}
+        raise EngineError("NOT_FOUND", {"what": "running export", "id": batch_id})
+
     # --- models (docs/02 §7.1) ------------------------------------------------
     def models_status(self) -> dict[str, Any]:
         with self._dl_lock:
@@ -646,6 +793,27 @@ class Core:
                       (status, utc_now(), clip_id))
         return {"clip_id": clip_id, "verdict": verdict}
 
+    # --- caption words for the editor (docs/05 §8.2) --------------------------------
+    def clip_words(self, clip_id: str) -> dict[str, Any]:
+        """The clip's caption words for word-by-word captions in the editor: VOD seconds, in order, the
+        user's own text when they edited a word, hidden and empty words left out ([] when the clip has
+        none). `captions` is the job profile's caption preset (tuning.captions without its font
+        fields, which name the export's font files) plus `caption_y` from its `vertical` block.
+        NOT_FOUND for an unknown clip."""
+        row = self.clip_rows([clip_id])[0]
+        job = self.store.one("SELECT profile_id FROM jobs WHERE id=?", (row["job_id"],))
+        prof = self.profiles.get(job["profile_id"] if job and job["profile_id"] else "generic")
+        words = []
+        for w in self.store.all("SELECT i, t0_s, t1_s, text, user_text, hidden FROM words WHERE clip_id=? ORDER BY i",
+                                (clip_id,)):
+            text = (w["user_text"] if w["user_text"] is not None else w["text"]).strip()
+            if w["hidden"] or not text:
+                continue
+            words.append({"i": int(w["i"]), "t0_s": float(w["t0_s"]), "t1_s": float(w["t1_s"]), "text": text})
+        captions = {k: v for k, v in prof.tuning["captions"].items() if k not in ("font", "fonts")}
+        captions["caption_y"] = dict(prof.get("vertical", {}).get("caption_y", {"169": 0.85, "916_A": 0.68}))
+        return {"words": words, "captions": captions}
+
     # --- editor projects (docs/05 §7.4) ------------------------------------------
     def project_get(self, job_id: str) -> dict[str, Any]:
         """The scan's saved editor project and undo history. A scan never saved has project and history
@@ -664,11 +832,11 @@ class Core:
         """Store the scan's editor project (the app's autosave) with its undo history; each save replaces
         both (no history = none kept) and puts rev up by one. With `backup`, the row being replaced is
         first copied to project_backups (the app asks for it when it could not open the saved project, so
-        a damaged or newer one is never lost). BAD_ARGS (arg project / history) unless the project is a v1
-        model of this job with tracks and items lists, history is an object or None, and their JSON
+        a damaged or newer one is never lost). BAD_ARGS (arg project / history) unless the project is a
+        model of this job with an int version 1 … PROJECT_VERSION and tracks and items lists, history is an object or None, and their JSON
         together is at most PROJECT_MAX_BYTES. NOT_FOUND when the job does not exist."""
         v = project.get("v") if isinstance(project, dict) else None
-        if (type(v) is not int or v != PROJECT_VERSION or project.get("jobId") != job_id
+        if (type(v) is not int or not 1 <= v <= PROJECT_VERSION or project.get("jobId") != job_id
                 or not isinstance(project.get("tracks"), list) or not isinstance(project.get("items"), list)):
             raise EngineError("BAD_ARGS", {"arg": "project"})
         if history is not None and not isinstance(history, dict):

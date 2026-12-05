@@ -16,6 +16,9 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     host: "127.0.0.1",
+    // The catalog (docs/05 §8.2) is one file for app and engine: model/catalog.ts imports
+    // engine/clipforge_engine/data/catalog.json from outside app/, so the dev server may serve the repo.
+    fs: { allow: [".."] },
   },
   build: {
     target: "chrome111",

@@ -63,6 +63,16 @@ def ws_frame(payload: bytes, opcode: int = 0x1) -> bytes:
     return head + payload
 
 
+def _unmask(data: bytes, mask: bytes) -> bytes:
+    """XOR with the 4-byte mask as one big integer per payload (docs/05 §8.8): a byte loop took seconds
+    for a 700 KB export.put in dev and e2e."""
+    n = len(data)
+    if not n:
+        return b""
+    key = (mask * (n // 4 + 1))[:n]
+    return (int.from_bytes(data, "little") ^ int.from_bytes(key, "little")).to_bytes(n, "little")
+
+
 def ws_read(rfile) -> tuple[int, bytes] | None:
     """Read one (possibly fragmented) client message → (opcode, payload); None on EOF."""
     chunks: list[bytes] = []
@@ -78,11 +88,10 @@ def ws_read(rfile) -> tuple[int, bytes] | None:
         elif n == 127:
             n = struct.unpack(">Q", rfile.read(8))[0]
         mask = rfile.read(4) if masked else b"\0\0\0\0"
-        data = bytearray(rfile.read(n))
-        if len(data) < n:
+        raw = rfile.read(n)
+        if len(raw) < n:
             return None
-        for i in range(n):
-            data[i] ^= mask[i % 4]
+        data = _unmask(raw, mask) if masked else raw
         if op >= 0x8:                       # control frames are never fragmented
             return op, bytes(data)
         if first_op is None:

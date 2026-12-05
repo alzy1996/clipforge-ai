@@ -8,6 +8,7 @@
 import { EngineErr, type EngineClient } from "../engine/client";
 import type { WireError } from "../engine/types";
 import { codeMsg, errMsg } from "../i18n/i18n";
+import { montageEngineStopped } from "../editor/export/exportStore";
 import { rowKey, useApp, type ExportRow, type ExportSession } from "./store";
 
 const S = useApp;
@@ -54,6 +55,8 @@ function onStopped(): void {
     if (m.phase === "downloading" || m.phase === "cancelling") s.patchModel(name, null);
   }
   for (const id of Object.keys(s.activeJobs)) s.patchJob(id, { paused: null, cancelling: false });
+  // The montage export (docs/05 §8.8) dies with the engine too: its card says "interrupted".
+  montageEngineStopped();
 }
 
 async function onRestarted(client: EngineClient): Promise<void> {

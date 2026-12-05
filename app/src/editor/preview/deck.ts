@@ -19,17 +19,30 @@
  *   preloaded next clip at a cut, too: it starts where it sits when that is close enough). While any element the
  *   frame needs (picture or sound) is loading or seeking, all of them pause, `setBuffering(true)`
  *   holds the clock and the view says loading (the spinner); they start together when every one
- *   is ready. Paused: elements sit half a frame into the wanted frame (a seek to a frame's exact
- *   start can land on the frame before it after rounding), within STILL_S and 0.4 frame.
+ *   is ready. Paused: elements sit in the middle of the source frame the export takes
+ *   (plan.ts srcFrameOf: floor(srcTime · rate + 1e-6), seekTimeOf = that frame + half), so the
+ *   still preview shows the exported frame (a seek to a frame's exact start can land on the frame
+ *   before it after rounding), within STILL_S and 0.4 frame.
  * - playbackRate = the item's speed; volume = master × item volume (an element cannot go above
  *   1); muted unless the frame's sounds include the item (speed ≠ 1, muted items and hidden
  *   tracks are silent: frame.ts).
  *
+ * T3 (docs/05 §8.4): the deck takes two or more video elements (LivePicture uses three). Inside a
+ * transition window the frame draws two layers (frame.ts `layers`): the picture's element is chosen
+ * as above, the other layer goes on another element (never the same one), plays in step with it and
+ * holds the clock like the picture; the next preload takes a third element when there is one. Near
+ * a window the incoming clip is the next one to preload (nextLayersAt), so both proxies are asked
+ * for before the window starts. A layer's sound plays on its own element at master × item volume ×
+ * the plan's fade (equal-power under a transition); `layerSlots` tells the compositor which element
+ * holds which layer.
+ *
  * No DOM types: an element is anything MediaEl describes, so the unit tests drive the deck with
  * fake elements. Proxy URLs come from `source` (preview/media.ts in the app).
  */
-import { nextPictureAt, resolveFrame, type NextPicture } from "../model/frame";
+import { nextLayersAt, nextPictureAt, resolveFrame, type NextPicture } from "../model/frame";
 import { itemEnd } from "../model/ops";
+import { rateOfProject, seekTimeOf, srcFrameOf } from "../model/plan";
+import { srcRate } from "../model/time";
 import type { MediaItem, Project } from "../model/types";
 
 /** The parts of an HTMLMediaElement the deck uses. */
@@ -81,9 +94,21 @@ export interface DeckView {
   error: { clipId: string; code: string } | null;
 }
 
+/** A layer drawn at the last sync and the video element holding it (for the compositor). */
+export interface LayerSlot {
+  itemId: string;
+  clipId: string;
+  /** Index into `videos`, or null (its proxy is not ready, or it failed). */
+  slot: number | null;
+  /** The element has the wanted frame and is not seeking. */
+  ready: boolean;
+  /** VOD second the layer shows (the element's time is this minus the proxy's t0). */
+  srcTime: number;
+}
+
 /** What the deck drives and asks: the media elements, proxy sources and the store's clock hold. */
 export interface DeckDeps {
-  /** Exactly two picture elements. */
+  /** Two or more picture elements (two: T2; three: T3, a transition's second layer and the preload). */
   videos: readonly MediaEl[];
   /** The sound pool; sounds beyond its size are not played. */
   audios: readonly MediaEl[];
@@ -117,13 +142,15 @@ interface Slot {
 interface Need {
   slot: Slot;
   want: number;
+  /** Paused: where the element sits (half a frame into the source frame the export picks). */
+  still: number;
 }
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
 /** Whether `b` carries on from `a` on the same proxy with no jump (a split, or the clip's next part). */
 function continues(p: Project, a: MediaItem, b: MediaItem): boolean {
-  return b.clipId === a.clipId && b.start === itemEnd(a) && Math.abs(b.srcIn - (a.srcIn + (a.dur / p.fps) * a.speed)) < 1 / p.fps;
+  return b.clipId === a.clipId && b.start === itemEnd(a) && Math.abs(b.srcIn - (a.srcIn + (a.dur / srcRate(p)) * a.speed)) < 1 / srcRate(p);
 }
 
 const quiet = () => undefined;
@@ -136,10 +163,11 @@ export class PreviewDeck {
   private last: DeckInput | null = null;
   private buffering = false;
   private nextMemo: { project: Project; current: string | null; next: NextPicture | null } | null = null;
+  private slotsNow: LayerSlot[] = [];
 
   constructor(private readonly deps: DeckDeps) {
     const slot = (el: MediaEl): Slot => ({ el, url: null, failed: false, owner: null });
-    this.video = deps.videos.slice(0, 2).map(slot);
+    this.video = deps.videos.map(slot);
     this.audio = deps.audios.map(slot);
   }
 
@@ -152,13 +180,21 @@ export class PreviewDeck {
     const { project: p, playing } = inp;
     const frame = Math.max(0, inp.playhead);
     // Playing on from the last pass (not a jump): at a cut the outgoing clip may stay up a moment.
-    const runOn = playing && prev !== null && prev.playing && prev.project === p && frame >= prev.playhead && frame - prev.playhead <= p.fps / 2;
+    const runOn = playing && prev !== null && prev.playing && prev.project === p && frame >= prev.playhead && frame - prev.playhead <= srcRate(p) / 2;
     // Paused elements aim half a frame in, and count as there within 0.4 frame (and STILL_S).
-    const half = 0.5 / p.fps;
-    const still = Math.min(STILL_S, 0.4 / p.fps);
+    const half = 0.5 / srcRate(p);
+    const still = Math.min(STILL_S, 0.4 / srcRate(p));
+    // A picture's paused time: half a frame into srcFrame = floor(t × num / den + 1e−6), the frame the
+    // export picks (plan.ts, docs/05 §8.3). VOD second + half a frame rounded instead, one frame
+    // ahead whenever t is past mid-frame: a srcIn off the frame grid, speeds 0.5 / 1.5 (join gate).
+    const rate = rateOfProject(p);
+    const pausedAt = (t: number, t0: number) => seekTimeOf(srcFrameOf(t, rate), rate) - t0;
     const view = resolveFrame(p, frame);
     const pic = view.picture;
     const audible = new Set(view.sounds.map((s) => s.item.id));
+    const fadeOf = new Map(view.sounds.map((s) => [s.item.id, s.fade] as const));
+    const layerIds = new Set(view.layers.map((l) => l.item.id));
+    const slotsNow: LayerSlot[] = [];
     const needs: Need[] = [];
     const used = new Set<Slot>();
     // The picture's proxy is not known yet / a sound's proxy is not known yet (both hold the clock).
@@ -170,7 +206,14 @@ export class PreviewDeck {
     // failed): the engine makes one proxy at a time, and the first request takes its slot.
     const picSt = pic ? this.deps.source(pic.item.clipId) : null;
     // The next picture: preloaded unless it carries on from this one on the same element.
-    const after = this.nextOf(p, frame, pic?.item ?? null);
+    let after = this.nextOf(p, frame, pic?.item ?? null);
+    // Inside a transition window the next picture is often the other layer, already on an element:
+    // then the next clip to come is preloaded instead (nextLayersAt).
+    if (after && layerIds.has(after.item.id)) {
+      const nl = nextLayersAt(p, frame);
+      const f = nl?.fresh.find((l) => !layerIds.has(l.item.id));
+      after = nl && f ? { item: f.item, frame: nl.frame, srcTime: f.srcTime } : null;
+    }
     const next = after && !(pic && after.frame === itemEnd(pic.item) && continues(p, pic.item, after.item)) ? after : null;
     const nextSt = next && picSt?.state !== "loading" ? this.deps.source(next.item.clipId) : null;
 
@@ -181,28 +224,56 @@ export class PreviewDeck {
       else if (picSt.state === "error") error = { clipId: pic.item.clipId, code: picSt.code };
       else {
         const want = pic.srcTime - picSt.source.t0;
+        const at = pausedAt(pic.srcTime, picSt.source.t0);
         target = this.pickVideo(picSt.source.url, want, nextSt?.state === "ready" ? nextSt.source.url : null);
         const slot = this.video[target];
-        this.load(slot, picSt.source.url, want + half);
+        this.load(slot, picSt.source.url, at);
         if (slot.failed) {
           error = { clipId: pic.item.clipId, code: PLAY_FAILED };
           target = null;
         } else {
           if (slot.el.playbackRate !== pic.item.speed) slot.el.playbackRate = pic.item.speed;
-          this.level(slot.el, audible.has(pic.item.id) ? inp.volume * pic.item.volume : 0, inp.muted || !audible.has(pic.item.id));
-          needs.push({ slot, want });
+          this.level(slot.el, audible.has(pic.item.id) ? inp.volume * pic.item.volume * (fadeOf.get(pic.item.id) ?? 1) : 0, inp.muted || !audible.has(pic.item.id));
+          needs.push({ slot, want, still: at });
           used.add(slot);
         }
       }
     }
+    if (pic) slotsNow.push({ itemId: pic.item.id, clipId: pic.item.clipId, slot: target, ready: false, srcTime: pic.srcTime });
+
+    // A transition's other layer, on another element, in step with the picture.
+    let layerWait = false;
+    for (const l of view.layers) {
+      if (pic && l.item.id === pic.item.id) continue;
+      const st = picSt?.state === "loading" ? null : this.deps.source(l.item.clipId);
+      const entry: LayerSlot = { itemId: l.item.id, clipId: l.item.clipId, slot: null, ready: false, srcTime: l.srcTime };
+      slotsNow.push(entry);
+      if (!st || st.state === "loading") {
+        layerWait = true;
+        continue;
+      }
+      if (st.state === "error") continue;
+      const want = l.srcTime - st.source.t0;
+      const at = pausedAt(l.srcTime, st.source.t0);
+      const i = this.pickLayer(st.source.url, want, used, nextSt?.state === "ready" ? nextSt.source.url : null);
+      if (i === null) continue;
+      const slot = this.video[i];
+      this.load(slot, st.source.url, at);
+      if (slot.failed) continue;
+      if (slot.el.playbackRate !== l.item.speed) slot.el.playbackRate = l.item.speed;
+      this.level(slot.el, audible.has(l.item.id) ? inp.volume * l.item.volume * (fadeOf.get(l.item.id) ?? 1) : 0, inp.muted || !audible.has(l.item.id));
+      needs.push({ slot, want, still: at });
+      used.add(slot);
+      entry.slot = i;
+    }
 
     // The next picture, on the other element (never on the one still showing while the target loads).
     if (next && nextSt?.state === "ready") {
-      const pre = target !== null ? 1 - target : this.shown !== null ? 1 - this.shown : 1;
+      const pre = this.preloadSlot(target, nextSt.source.url, used);
       const keepShown = pre === this.shown && target !== null && !this.canShow(this.video[target], true);
-      if (!keepShown && !used.has(this.video[pre])) {
+      if (pre !== null && !keepShown && !used.has(this.video[pre])) {
         const slot = this.video[pre];
-        const want = next.srcTime - nextSt.source.t0 + half;
+        const want = pausedAt(next.srcTime, nextSt.source.t0);
         this.load(slot, nextSt.source.url, want);
         slot.el.muted = true;
         if (!slot.el.paused) slot.el.pause();
@@ -211,8 +282,9 @@ export class PreviewDeck {
       }
     }
 
-    // Sounds that are not the picture's own, on the audio pool.
-    const sounds = view.sounds.filter((s) => !pic || s.item.id !== pic.item.id);
+    // Sounds that are not a drawn layer's own (those play on its video element), on the audio pool.
+    const onVideo = new Set(slotsNow.filter((l) => l.slot !== null).map((l) => l.itemId));
+    const sounds = view.sounds.filter((s) => (!pic || s.item.id !== pic.item.id) && !onVideo.has(s.item.id));
     const ids = new Set(sounds.map((s) => s.item.id));
     const free = this.audio.filter((a) => a.owner === null || !ids.has(a.owner));
     for (const s of sounds) {
@@ -229,8 +301,8 @@ export class PreviewDeck {
       this.load(slot, st.source.url, want + half);
       if (slot.failed) continue;
       if (slot.el.playbackRate !== 1) slot.el.playbackRate = 1;
-      this.level(slot.el, inp.volume * s.item.volume, inp.muted);
-      needs.push({ slot, want });
+      this.level(slot.el, inp.volume * s.item.volume * s.fade, inp.muted);
+      needs.push({ slot, want, still: want + half });
       used.add(slot);
     }
 
@@ -238,9 +310,9 @@ export class PreviewDeck {
     // such as the preloaded next clip taking over at a cut) is left alone within SYNC_S of the clock:
     // re-seeking the preloaded one by half a frame held the clock at the cut (R1-7).
     for (const n of needs) {
-      this.seek(n.slot.el, playing ? n.want : n.want + half, playing ? SYNC_S : still);
+      this.seek(n.slot.el, playing ? n.want : n.still, playing ? SYNC_S : still);
     }
-    const ready = !loading && !soundWait && needs.every((n) => this.canShow(n.slot, playing));
+    const ready = !loading && !soundWait && !layerWait && needs.every((n) => this.canShow(n.slot, playing));
     const held = playing && !ready && error === null;
     for (const n of needs) {
       if (playing && ready) {
@@ -264,7 +336,17 @@ export class PreviewDeck {
     else if (this.shown !== null && this.video[this.shown].url === null) this.shown = null;
     else if (this.shown !== null && !runOn && this.video[this.shown].url !== this.video[target].url) this.shown = null;
     const settled = target !== null && this.shown === target && this.canShow(this.video[target], false);
+    for (const l of slotsNow) l.ready = l.slot !== null && this.canShow(this.video[l.slot], false);
+    this.slotsNow = slotsNow;
     return { shown: this.shown, loading: (!!pic && !error && !settled) || held, error };
+  }
+
+  /**
+   * The layers drawn at the last sync, bottom first as the plan draws them (a transition: the
+   * picture and its other layer), with the element holding each.
+   */
+  layerSlots(): readonly LayerSlot[] {
+    return this.slotsNow;
   }
 
   /** An element reported a media error: its proxy cannot be played (shown with Retry). */
@@ -292,6 +374,7 @@ export class PreviewDeck {
       s.owner = null;
     }
     this.shown = null;
+    this.slotsNow = [];
     this.setBuffering(false);
   }
 
@@ -307,7 +390,7 @@ export class PreviewDeck {
    */
   private pickVideo(url: string, want: number, avoid: string | null): number {
     let best: number | null = null;
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < this.video.length; i++) {
       const s = this.video[i];
       if (s.url !== url || s.failed) continue;
       if (best === null) {
@@ -319,8 +402,32 @@ export class PreviewDeck {
       if (d < b - SYNC_S || (Math.abs(d - b) <= SYNC_S && i === this.shown)) best = i;
     }
     if (best !== null) return best;
-    if (this.shown !== null) return 1 - this.shown;
-    return this.video[0].url !== null && this.video[0].url === avoid ? 1 : 0;
+    // Two elements: the one not shown (T2). More: a hidden one not holding the next picture.
+    const hidden = this.video.map((_, i) => i).filter((i) => i !== this.shown);
+    const free = hidden.find((i) => this.video[i].url === null || this.video[i].url !== avoid);
+    if (this.shown !== null) return this.video.length === 2 ? hidden[0] : (free ?? hidden[0]);
+    return this.video[0].url !== null && this.video[0].url === avoid ? 1 : (free ?? 0);
+  }
+
+  /**
+   * The element for a transition's other layer: one not used yet holding its proxy (nearest the
+   * time), else a free one (not the one shown, not the one holding the next picture when another
+   * is free).
+   */
+  private pickLayer(url: string, want: number, used: Set<Slot>, avoid: string | null): number | null {
+    const open = this.video.map((_, i) => i).filter((i) => !used.has(this.video[i]));
+    const holding = open.filter((i) => this.video[i].url === url && !this.video[i].failed);
+    if (holding.length) return holding.reduce((a, b) => (Math.abs(this.video[b].el.currentTime - want) < Math.abs(this.video[a].el.currentTime - want) ? b : a));
+    const notShown = open.filter((i) => i !== this.shown);
+    return notShown.find((i) => this.video[i].url !== avoid || avoid === null) ?? notShown[0] ?? null;
+  }
+
+  /** The element the next picture preloads on (two elements: the one not targeted, as T2). */
+  private preloadSlot(target: number | null, url: string, used: Set<Slot>): number | null {
+    if (this.video.length === 2) return target !== null ? 1 - target : this.shown !== null ? 1 - this.shown : 1;
+    const skip = target !== null ? target : this.shown;
+    const open = this.video.map((_, i) => i).filter((i) => i !== skip && !used.has(this.video[i]));
+    return open.find((i) => this.video[i].url === url) ?? open.find((i) => i !== this.shown) ?? open[0] ?? null;
   }
 
   private load(slot: Slot, url: string, want: number): void {

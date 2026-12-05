@@ -2,8 +2,11 @@
  * The editor's state (docs/05 §7): the open project and its undo history, the selection, the
  * playhead and its play clock, the timeline view (zoom, scroll, snap), the clipboard and autosave.
  *
- * Every edit goes through `apply`: a model operation (model/ops.ts) that cannot apply returns the
- * same project, which adds no undo step and saves nothing. The store has no React in it:
+ * Every edit goes through `apply`: a model operation (model/ops.ts, transitions.ts, captions.ts) that
+ * cannot apply returns the same project, which adds no undo step and saves nothing. Each change is
+ * then settled (transitions.ts `settle`, docs/05 §8.2): transitions follow their clip, lengths fit
+ * the room, and any transition that no longer has a cut is dropped and counted in `dropped` (the
+ * screen's Undo toast). Loading, a ctx refresh and undo / redo settle too, without an undo step. The store has no React in it:
  * `createEditorStore(deps)` makes one with an injected engine caller and frame clock (unit tests on
  * the fake engine); the app uses one instance, `useEditor`.
  */
@@ -13,7 +16,9 @@ import { EngineErr } from "../engine/client";
 import type { ArgsOf, ClipRow, CommandName, ReplyOf, VodRow } from "../engine/types";
 import { isKept } from "../review/why";
 import { call } from "../state/actions";
-import { buildProject, buildSources, validateProject } from "./model/build";
+import { buildProject, buildSources, validateProject, vodInfoOf } from "./model/build";
+import { captionsToText as captionsToTextOp, setTextAnim as setTextAnimOp, setTextPlacement as setTextPlacementOp } from "./model/captions";
+import { DEFAULT_TRANSITION_KIND, edgeMaxFrames, transMinFrames } from "./model/catalog";
 import { emptyHistory, historyForSave, record, redo, undo, type History } from "./model/history";
 import {
   addText,
@@ -38,8 +43,27 @@ import {
   trackById,
   type ItemPatch,
 } from "./model/ops";
-import { DEFAULT_FPS, ZOOM_DEFAULT, clampZoom, fitZoom, fpsOf, zoomAround } from "./model/time";
-import type { Aspect, Ctx, Item, Project, TrackKind } from "./model/types";
+import { DEFAULT_FPS, ZOOM_DEFAULT, clampZoom, fitZoom, fpsOf, rateOf, srcRate, zoomAround } from "./model/time";
+import {
+  EDGE_IN,
+  EDGE_OUT,
+  addTransition as addTransitionOp,
+  entityById,
+  mainOrder,
+  removeTransitions as removeTransitionsOp,
+  setEdgeFade as setEdgeFadeOp,
+  setTransition,
+  settle,
+  transitionById,
+  transitionLimits,
+  useOnEveryCut as useOnEveryCutOp,
+  type AddWhy,
+} from "./model/transitions";
+import type { Aspect, Ctx, Item, Placement, Project, TextAnim, TrackKind, Word } from "./model/types";
+
+// Selectors packages D and E read with the store's project (docs/05 §8.2 store contract).
+export { cuts, cutNear, cutAtPointer, entityById, transitionAt, transitionWindow, edgeWindows, EDGE_IN, EDGE_OUT } from "./model/transitions";
+export type { Cut, Entity, AddWhy } from "./model/transitions";
 import { createAutosaver, saveFailedToast, type SaveSnapshot, type SaveState } from "./persist";
 
 export type EditorStatus = "idle" | "loading" | "ready" | "empty" | "error";
@@ -77,6 +101,31 @@ export interface ApplyOptions {
   coalesceKey?: string;
 }
 
+/** Transitions that settle removed (their clips no longer touch): the screen shows one Undo toast per new `seq`. */
+export interface DroppedSignal {
+  /** How many were removed by the latest change. */
+  n: number;
+  /** Goes up by one per drop; 0 = none yet. */
+  seq: number;
+  /** True when the drop came with an undo step (an edit): Undo brings them back. False for a ctx refresh or undo / redo. */
+  undo: boolean;
+}
+
+/** What `addTransition` did: the transition's id (new, or the cut's own after a swap), or why not. */
+export type AddTransitionOutcome =
+  | { id: string; clamped?: { want: number; got: number } }
+  | { why: AddWhy | "notReady"; fits?: number };
+
+/** What `captionsToText` did: the new text items, or why there are none. */
+export type CaptionsOutcome = { ids: string[]; why?: "noWords" | "notReady" | "error"; error?: EngineErr };
+
+/** Undo coalesce keys of the T3 edits (docs/05 §8.2): pass them for sliders, stretches and repeated keys. */
+export const COALESCE = {
+  transDur: (id: string) => `trans:${id}:dur`,
+  fade: (side: "in" | "out") => `fade:${side}`,
+  anim: (id: string, side: "in" | "out") => `anim:${id}:${side}`,
+} as const;
+
 /** Consecutive edits with the same coalesce key closer than this make one undo step. */
 export const COALESCE_MS = 800;
 /** One press of = / − changes the zoom by this factor. */
@@ -100,7 +149,7 @@ export interface EditorState {
   ctx: Ctx;
   project: Project | null;
   history: History<Project>;
-  /** Selected item ids, in the order they were selected. */
+  /** Selected ids, in the order they were selected: items, transitions ("x<n>") and set edge fades ("edge:in" / "edge:out"). */
   selection: string[];
   /** Frames; fractional while playing. */
   playhead: number;
@@ -118,8 +167,12 @@ export interface EditorState {
   snapOn: boolean;
   /** Copied items (Ctrl+C / Ctrl+X); kept across projects (clips of another scan are skipped on paste). */
   clipboard: Item[];
-  /** Frame rate of the scan the clipboard was copied in (a paste keeps the items' seconds). */
+  /** Exact source rate (frames per second, srcRate) of the scan the clipboard was copied in (a paste keeps the items' seconds). */
   clipboardFps: number;
+  /** The kind X and a click add: the last one added or swapped to (Crossfade at first). */
+  lastTransitionKind: string;
+  /** Transitions removed because their clips no longer touch (docs/05 §8.2 "Every drop"). */
+  dropped: DroppedSignal;
   save: SaveInfo;
   /**
    * "rebuilt": the scan's saved project could not be opened (damaged, or made by a newer version), so
@@ -186,6 +239,34 @@ export interface EditorActions {
   flushSave(): Promise<void>;
   /** The screen has told the user about `notice`. */
   clearNotice(): void;
+  /**
+   * Adds a transition of `kind` (default lastTransitionKind) on the cut after MEDIA 1 item `a`, or swaps
+   * the kind of the one there; selects it and remembers the kind. `dur` (frames) = set by hand.
+   */
+  addTransition(a: string, kind?: string, dur?: number): AddTransitionOutcome;
+  /** Another kind for a transition (its hand-set length stays, else the new kind's default); false when nothing changed. */
+  swapTransitionKind(id: string, kind: string): boolean;
+  /** A transition's length in frames, clamped to limitsFor(id); marks it set by hand. */
+  setTransitionDur(id: string, frames: number, coalesceKey?: string): boolean;
+  /** Removes transitions; "edge:in" / "edge:out" remove the edge fades. Not a drop (no toast). */
+  removeTransitions(ids: readonly string[]): boolean;
+  /** Copies a transition's kind and length onto every other cut; `skipped` = cuts with no room. */
+  useOnEveryCut(id: string): { changed: boolean; skipped: number };
+  /** Fade in from black / out to black in frames (clamped to 0.1 … 3 s); null removes it. */
+  setEdgeFade(side: "in" | "out", frames: number | null, coalesceKey?: string): boolean;
+  /** A text's In / Out animation ({kind, dur?}; no dur = the catalog default), or null for none. */
+  setTextAnim(id: string, side: "in" | "out", anim: { kind: string; dur?: number } | TextAnim | null, coalesceKey?: string): boolean;
+  /** Where a text sits in one aspect: 16:9 writes x, y, style.size; 9:16 writes at916. */
+  setTextPlacement(id: string, aspect: Aspect, place: Partial<Placement>, coalesceKey?: string): boolean;
+  /** Loads caption words (clip.words) of clips not loaded yet into ctx.words / ctx.captionPreset. */
+  loadWords(clipIds: readonly string[]): Promise<void>;
+  /** Word-by-word captions for MEDIA items (their words are loaded first); the new texts become the selection. */
+  captionsToText(mediaIds: readonly string[]): Promise<CaptionsOutcome>;
+  /**
+   * Length limits (frames) by id: a transition, a set or unset edge fade, or a MEDIA 1 item (its end
+   * cut, for a ghost chip). Null when it names none of these. max < min = no room.
+   */
+  limitsFor(id: string): { min: number; max: number } | null;
   /** Stops the clock and the autosave timer (tests). */
   dispose(): void;
 }
@@ -215,6 +296,8 @@ function initialState(): EditorState {
     snapOn: true,
     clipboard: [],
     clipboardFps: DEFAULT_FPS,
+    lastTransitionKind: DEFAULT_TRANSITION_KIND,
+    dropped: { n: 0, seq: 0, undo: false },
     save: { state: "saved", rev: 0 },
     notice: null,
   };
@@ -367,7 +450,8 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
         last = t;
         if (!s.buffering && dt > 0) {
           const stopAt = projectFrames(s.project);
-          const next = s.playhead + dt * s.project.fps;
+          // Real time at the recording's exact rate (one timeline frame = one source frame).
+          const next = s.playhead + dt * srcRate(s.project);
           if (next >= stopAt) {
             set({ playhead: stopAt, playing: false });
             return;
@@ -379,35 +463,52 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
       stopClock = frame(tick);
     };
 
-    /** Puts a changed project in place: one undo step (or none when coalesced), dirty, autosave. */
-    const commit = (next: Project, opts: ApplyOptions = {}) => {
+    /** Tells the screen that settle removed transitions. */
+    const signalDropped = (n: number, withUndo: boolean) => {
+      if (n > 0) set((s) => ({ dropped: { n, seq: s.dropped.seq + 1, undo: withUndo } }));
+    };
+
+    const live = (p: Project) => (id: string) => entityById(p, id) !== undefined;
+
+    /** Puts a changed project in place, settled: one undo step (or none when coalesced), dirty, autosave. */
+    const commit = (changed: Project, opts: ApplyOptions = {}) => {
       const s = get();
       if (!s.project) return;
+      const { project: next, dropped } = settle(changed, s.ctx);
       const t = now();
       const key = opts.coalesceKey;
       const coalesced = key !== undefined && lastEdit !== null && lastEdit.key === key && t - lastEdit.t < COALESCE_MS;
       lastEdit = key === undefined ? null : { key, t };
-      const selection = (opts.select ?? s.selection).filter((id) => itemById(next, id));
+      const selection = (opts.select ?? s.selection).filter(live(next));
       set({
         project: next,
         history: coalesced ? s.history : record(s.history, s.project),
         selection: unique(selection),
         playhead: clamp(s.playhead, 0, projectFrames(next)),
       });
+      signalDropped(dropped.length, true);
       saver.changed();
     };
 
-    /** Shows another version of the project (undo / redo). */
-    const restore = (project: Project, history: History<Project>) => {
+    /** Shows another version of the project (undo / redo), settled against today's ctx (no undo step). */
+    const restore = (version: Project, history: History<Project>) => {
       const s = get();
       lastEdit = null;
+      const { project, dropped } = settle(version, s.ctx);
       set({
         project,
         history,
-        selection: s.selection.filter((id) => itemById(project, id)),
+        selection: s.selection.filter(live(project)),
         playhead: clamp(s.playhead, 0, projectFrames(project)),
       });
+      signalDropped(dropped.length, false);
       saver.changed();
+    };
+
+    /** Runs `fn` like apply and reports whether it changed the project. */
+    const edit = (fn: (p: Project, ctx: Ctx) => Project, opts?: ApplyOptions) => {
+      const ctx = get().ctx;
+      return get().apply((p) => fn(p, ctx), opts);
     };
 
     const selected = (p: Project) => get().selection.filter((id) => itemById(p, id));
@@ -451,9 +552,19 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
           if (seq !== loadSeq) return;
           const clips = clipsReply.clips;
           const vod = vods.vods.find((v) => v.id === job.vod_id) ?? null;
-          const ctx: Ctx = { sources: buildSources(clips, vod?.duration_s ?? 0) };
+          const info = vodInfoOf(vod);
+          // A refresh keeps the words already loaded; a newly opened scan starts without any.
+          const kept0 = refresh ? get().ctx : NO_CTX;
+          const ctx: Ctx = { ...kept0, sources: buildSources(clips, vod?.duration_s ?? 0), ...(info ? { vod: info } : {}) };
           if (refresh || !saved) {
-            set({ clips, vod, ctx });
+            // New proxy windows can take a transition's room: settle, no undo step (docs/05 §8.2).
+            const cur = get().project;
+            const r = refresh && cur ? settle(cur, ctx) : null;
+            if (r && r.project !== cur) {
+              set({ clips, vod, ctx, project: r.project, selection: get().selection.filter(live(r.project)) });
+              signalDropped(r.dropped.length, false);
+              saver.changed();
+            } else set({ clips, vod, ctx });
             return;
           }
           // What was left here unsaved comes first: it is newer than the saved row.
@@ -472,7 +583,9 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
             project = loaded;
             history = readHistory(saved.history, ctx, jobId);
           } else {
-            project = buildProject({ jobId, vodId: job.vod_id, fps: fpsOf(vod?.fps_num, vod?.fps_den), clips, sources: ctx.sources });
+            const fps = fpsOf(vod?.fps_num, vod?.fps_den);
+            const rate = rateOf(vod?.fps_num, vod?.fps_den, vod?.is_vfr === 1, fps);
+            project = buildProject({ jobId, vodId: job.vod_id, fps, rate, clips, sources: ctx.sources });
             history = emptyHistory<Project>();
           }
           // A saved project that cannot be opened is never overwritten silently (PERSIST-3).
@@ -530,7 +643,7 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
         const s = get();
         if (!s.project) return;
         const p = s.project;
-        const valid = ids.filter((id) => itemById(p, id));
+        const valid = ids.filter(live(p));
         let next: string[];
         if (mode === "set") next = unique(valid);
         else if (mode === "add") next = unique([...s.selection, ...valid]);
@@ -642,7 +755,7 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
           .map((id) => itemById(p, id))
           .filter((it): it is Item => it !== undefined)
           .sort((a, b) => a.start - b.start);
-        if (items.length) set({ clipboard: items, clipboardFps: p.fps });
+        if (items.length) set({ clipboard: items, clipboardFps: srcRate(p) });
       },
 
       cut() {
@@ -657,7 +770,7 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
           .map((id) => itemById(p, id))
           .filter((it): it is Item => it !== undefined)
           .sort((a, b) => a.start - b.start);
-        set({ clipboard: items, clipboardFps: p.fps });
+        set({ clipboard: items, clipboardFps: srcRate(p) });
         get().apply((q) => deleteItems(q, ids, false));
       },
 
@@ -688,7 +801,9 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
         const s = get();
         if (!s.project) return;
         const ids = selected(s.project);
-        if (ids.length) get().apply((p) => deleteItems(p, ids, closeGap));
+        // Selected transitions and edge fades go too, never with a ripple (docs/05 §8.7).
+        const others = s.selection.filter((id) => !itemById(s.project as Project, id) && entityById(s.project as Project, id));
+        if (ids.length || others.length) get().apply((p) => removeTransitionsOp(ids.length ? deleteItems(p, ids, closeGap) : p, others));
       },
 
       addTextAtPlayhead(text) {
@@ -743,7 +858,7 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
         const s = get();
         if (!s.project || !s.jobId) return;
         const { jobId, clips, ctx, project } = s;
-        const fresh = buildProject({ jobId, vodId: project.vodId, fps: project.fps, clips, sources: ctx.sources });
+        const fresh = settle(buildProject({ jobId, vodId: project.vodId, fps: project.fps, rate: project.rate, clips, sources: ctx.sources }), ctx).project;
         // Nothing to start over from (an untouched project): no undo step, nothing to save.
         if (JSON.stringify(fresh) === JSON.stringify(project)) return;
         get().apply(() => fresh, { select: [] });
@@ -755,6 +870,100 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
 
       clearNotice() {
         if (get().notice !== null) set({ notice: null });
+      },
+
+      addTransition(a, kind, dur) {
+        const s = get();
+        if (s.status !== "ready" || !s.project) return { why: "notReady" };
+        const k = kind ?? s.lastTransitionKind;
+        const r = addTransitionOp(s.project, s.ctx, a, k, dur);
+        if (!("id" in r)) return r.fits === undefined ? { why: r.why } : { why: r.why, fits: r.fits };
+        if (r.project !== s.project) commit(r.project, { select: [r.id] });
+        else get().select([r.id]);
+        // settle never shortens what addTransition just fitted, but read back the id to be sure it stayed.
+        if (!get().project?.transitions.some((t) => t.id === r.id)) return { why: "noRoom" };
+        set({ lastTransitionKind: k });
+        return r.clamped ? { id: r.id, clamped: r.clamped } : { id: r.id };
+      },
+
+      swapTransitionKind(id, kind) {
+        const changed = edit((p, ctx) => setTransition(p, ctx, id, { kind }));
+        if (changed) set({ lastTransitionKind: kind });
+        return changed;
+      },
+
+      setTransitionDur(id, frames, coalesceKey) {
+        return edit((p, ctx) => setTransition(p, ctx, id, { dur: frames }), { coalesceKey });
+      },
+
+      removeTransitions(ids) {
+        return get().apply((p) => removeTransitionsOp(p, ids));
+      },
+
+      useOnEveryCut(id) {
+        let skipped = 0;
+        const changed = edit((p, ctx) => {
+          const r = useOnEveryCutOp(p, ctx, id);
+          skipped = r.skipped;
+          return r.project;
+        });
+        return { changed, skipped };
+      },
+
+      setEdgeFade(side, frames, coalesceKey) {
+        return get().apply((p) => setEdgeFadeOp(p, side, frames), { coalesceKey });
+      },
+
+      setTextAnim(id, side, anim, coalesceKey) {
+        return get().apply((p) => setTextAnimOp(p, id, side, anim), { coalesceKey });
+      },
+
+      setTextPlacement(id, aspect, place, coalesceKey) {
+        return get().apply((p) => setTextPlacementOp(p, id, aspect, place), { coalesceKey });
+      },
+
+      async loadWords(clipIds) {
+        const s0 = get();
+        const jobId = s0.jobId;
+        const want = [...new Set(clipIds)].filter((id) => s0.ctx.sources[id] && !s0.ctx.words?.[id]);
+        if (!jobId || !want.length) return;
+        const replies = await Promise.all(want.map((id) => deps.call("clip.words", { clip_id: id }).then((r) => [id, r] as const)));
+        if (get().jobId !== jobId) return; // another scan opened meanwhile
+        const words: Record<string, Word[]> = { ...get().ctx.words };
+        for (const [id, r] of replies) words[id] = r.words.map((w) => ({ i: w.i, t0_s: w.t0_s, t1_s: w.t1_s, text: w.text }));
+        const preset = replies[0]?.[1].captions;
+        set((s) => ({ ctx: { ...s.ctx, words, ...(preset ? { captionPreset: preset } : {}) } }));
+      },
+
+      async captionsToText(mediaIds) {
+        const s0 = get();
+        if (s0.status !== "ready" || !s0.project) return { ids: [], why: "notReady" };
+        const clipIds = mediaIds.map((id) => itemById(s0.project as Project, id)).flatMap((it) => (it?.kind === "media" ? [it.clipId] : []));
+        try {
+          await get().loadWords(clipIds);
+        } catch (e) {
+          return { ids: [], why: "error", error: EngineErr.from(e) };
+        }
+        const s = get();
+        if (s.status !== "ready" || !s.project || s.jobId !== s0.jobId) return { ids: [], why: "notReady" };
+        const r = captionsToTextOp(s.project, s.ctx, mediaIds);
+        if (!r.ids.length || r.project === s.project) return { ids: [], why: "noWords" };
+        commit(r.project, { select: r.ids });
+        const p = get().project as Project;
+        return { ids: r.ids.filter((id) => itemById(p, id)) };
+      },
+
+      limitsFor(id) {
+        const s = get();
+        const p = s.project;
+        if (!p) return null;
+        const rate = srcRate(p);
+        if (id === EDGE_IN || id === EDGE_OUT) return { min: transMinFrames(rate), max: edgeMaxFrames(rate) };
+        if (transitionById(p, id)) return transitionLimits(p, s.ctx, id);
+        // A MEDIA 1 item's end cut (what a drop or X there would get).
+        const order = mainOrder(p);
+        const i = order.findIndex((it) => it.id === id);
+        return i >= 0 && i < order.length - 1 ? transitionLimits(p, s.ctx, id) : null;
       },
 
       dispose() {

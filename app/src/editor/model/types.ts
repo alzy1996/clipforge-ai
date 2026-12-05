@@ -1,12 +1,14 @@
 /**
- * The editor's project model (docs/05 §7.2). Pure data: no React, no engine calls.
+ * The editor's project model (docs/05 §7.2, project v2: §8.2). Pure data: no React, no engine calls.
  *
- * Time on the timeline is whole FRAMES at `Project.fps`; source time (`srcIn`) is VOD SECONDS.
+ * Time on the timeline is whole FRAMES; one timeline frame is one source frame at speed 1, so frames
+ * convert to seconds at the recording's exact rate `srcRate(p) = rate.num / rate.den` (time.ts).
+ * `Project.fps` is that rate rounded, for labels and the ruler only. Source time (`srcIn`) is VOD SECONDS.
  * Every operation in ops.ts is a pure function (project, ctx, …) → project that returns the same
  * object when it cannot apply, so the caller adds no undo step for it.
  */
 
-export const PROJECT_VERSION = 1 as const;
+export const PROJECT_VERSION = 2 as const;
 
 /** Shortest item, in frames (0.2 s at 30 fps). Split needs this much on both sides. */
 export const MIN_ITEM_FRAMES = 6;
@@ -24,6 +26,9 @@ export const SOURCE_PAD_S = 10;
 export type TrackKind = "media" | "audio" | "text";
 export type Aspect = "16x9" | "9x16";
 
+/** What a track is for besides its kind (the screen names it from strings.json, never from the model). */
+export type TrackRole = "captions";
+
 export interface Track {
   /** "t<n>" from Project.nextId. */
   id: string;
@@ -36,6 +41,8 @@ export interface Track {
   hidden: boolean;
   /** Nothing on it moves, trims, splits or is deleted; nothing can be dropped on it. */
   locked: boolean;
+  /** "captions": the TEXT track word-by-word captions go to (shown as "Captions"); absent = a plain track. */
+  role?: TrackRole;
 }
 
 interface ItemBase {
@@ -103,30 +110,86 @@ export interface TextStyle {
   borderOpacity: number;
 }
 
+/** A text animation (catalog.json text_anims): `kind` is a catalog id, `dur` frames (≥ 2). */
+export interface TextAnim {
+  kind: string;
+  dur: number;
+}
+
+/** A text's own place and size in 9:16 (docs/05 §8.2); `size` in the same unit as TextStyle.size. */
+export interface Placement {
+  x: number;
+  y: number;
+  size: number;
+}
+
 export interface TextItem extends ItemBase {
   kind: "text";
   /** Typed by the user (never AI-written); may be Arabic. */
   text: string;
   style: TextStyle;
-  /** Centre of the text box as a fraction of the frame (0 … 1, left → right / top → bottom). */
+  /** Centre of the text box as a fraction of the frame (0 … 1, left → right / top → bottom); 16:9. */
   x: number;
   y: number;
+  /** In animation; "kinetic" (word by word) spans the item up to its Out. Null = none. */
+  animIn: TextAnim | null;
+  /** Out animation ("kinetic" is never an Out). Null = none. */
+  animOut: TextAnim | null;
+  /**
+   * Word by word: the frame (from the item's start) each space-separated word appears at: one per
+   * word, non-decreasing whole numbers in [0, dur − 1]. Null = even spacing.
+   */
+  wordAt: number[] | null;
+  /** The 9:16 placement; null = derived: same x, y and style.size × K916 (catalog text.k916). */
+  at916: Placement | null;
 }
 
 export type Item = MediaItem | AudioItem | TextItem;
+
+/** An exact frame rate (30/1, 30000/1001). */
+export interface Rate {
+  num: number;
+  den: number;
+}
+
+/**
+ * A transition on MEDIA 1 (docs/05 §8.2). It belongs to its outgoing clip `a` and sits on a's end
+ * cut, whatever clip comes next; centred on the cut: pre = floor(dur / 2) frames before it, post =
+ * dur − pre after it.
+ */
+export interface Transition {
+  /** "x<n>" from Project.nextId. */
+  id: string;
+  /** The media item on MEDIA 1 whose end cut this is (never the last one). */
+  a: string;
+  /** catalog.json transitions.kinds id. */
+  kind: string;
+  /** Frames. */
+  dur: number;
+  /** Set when the length was set by hand (stretch, field, [ ]): a kind swap then keeps it. */
+  manual?: true;
+}
 
 export interface Project {
   v: typeof PROJECT_VERSION;
   jobId: string;
   vodId: string;
-  /** Timeline frames per second: the recording's rate rounded (30 for VOD #1). */
+  /** The recording's rate rounded (30 for VOD #1): labels, the ruler, the bitrate table. */
   fps: number;
+  /** The recording's exact rate; one timeline frame = one source frame at speed 1 (VFR: {round(avg), 1}). */
+  rate: Rate;
   aspect: Aspect;
   /** Display order, top → bottom: media tracks (n ascending), then audio, then text. */
   tracks: Track[];
   /** Flat list; each item names its track. Order carries no meaning (sort by start when needed). */
   items: Item[];
-  /** Next number for "i<n>" / "t<n>" ids. */
+  /** Transitions on MEDIA 1 cuts, at most one per cut, kept in cut order. */
+  transitions: Transition[];
+  /** Fade in from black over the first MEDIA 1 item, frames (null = none). Positional: always the first. */
+  fadeIn: number | null;
+  /** Fade out to black over the last MEDIA 1 item, frames (null = none). Positional: always the last. */
+  fadeOut: number | null;
+  /** Next number for "i<n>" / "t<n>" / "x<n>" ids. */
   nextId: number;
 }
 
@@ -145,9 +208,53 @@ export interface SourceInfo {
   max: number;
 }
 
+/** The recording behind the scan (vod.list): picture size, exact rate, length. */
+export interface VodInfo {
+  w: number;
+  h: number;
+  rateNum: number;
+  rateDen: number;
+  duration: number;
+  isVfr: boolean;
+}
+
+/** One caption word of a clip (clip.words): VOD seconds, the user's text when they edited it. */
+export interface Word {
+  i: number;
+  t0_s: number;
+  t1_s: number;
+  text: string;
+}
+
+/** The job profile's caption preset (clip.words `captions`): what word-by-word captions copy. */
+export interface CaptionPreset {
+  /** [min, max] words on one caption. */
+  words_per_line: [number, number];
+  /** A new caption starts after a pause this long (s). */
+  gap_new_line_s: number;
+  /** A caption stays this long after its last word (s). */
+  hold_after_s: number;
+  /** A caption lasts at least this long (s). */
+  min_line_s: number;
+  uppercase_en: boolean;
+  /** Characters taken off words. */
+  strip_chars: string;
+  colors: { text: string; current: string; outline: string };
+  /** Size as a percent of the output frame height, per format and language. */
+  size_pct: { "916": { en: number; ar: number }; "169": { en: number; ar: number } };
+  /** Where captions sit (centre y, 0 … 1) per layout: "169", "916_A", … */
+  caption_y: Record<string, number>;
+}
+
 /** Context the operations need besides the project. */
 export interface Ctx {
   sources: Record<string, SourceInfo>;
+  /** The recording (absent in old tests and before vod.list answers). */
+  vod?: VodInfo;
+  /** Caption words per clip id, loaded on demand (clip.words). */
+  words?: Record<string, Word[]>;
+  /** The job profile's caption preset (from the first clip.words reply). */
+  captionPreset?: CaptionPreset;
 }
 
 export const DEFAULT_TEXT_STYLE: TextStyle = {

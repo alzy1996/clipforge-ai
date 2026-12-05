@@ -9,7 +9,16 @@
  *   frameHeight / 1080. Arabic text never gets letter-spacing (its letters must join).
  */
 import type { CSSProperties } from "react";
+import { K916, TEXT_EDGE_FRAC } from "../model/catalog";
 import type { Aspect, TextFont, TextStyle } from "../model/types";
+
+/**
+ * Text placement shared by the preview and the export (docs/05 §8.6, decisions 11 and 12): a text
+ * box stays TEXT_EDGE_FRAC × min(frame w, h) inside the frame (16 px at 1080; it replaced T2's 6
+ * screen px, which depended on the window), and a text with no 9:16 place of its own is drawn there
+ * at K916 × its 16:9 size.
+ */
+export { K916, TEXT_EDGE_FRAC };
 
 /** Frame height the text sizes are written for (px). */
 export const TEXT_REF_H = 1080;
@@ -431,4 +440,18 @@ export function clampCentre(centre: number, size: number): number {
   if (half >= 0.5) return 0.5;
   const c = Number.isFinite(centre) ? centre : 0.5;
   return Math.min(1 - half, Math.max(half, c));
+}
+
+/** The room kept between a text box and the frame's edge (px of that frame): TEXT_EDGE_FRAC × min(w, h). */
+export function edgeMargin(frameW: number, frameH: number): number {
+  return TEXT_EDGE_FRAC * Math.max(0, Math.min(frameW, frameH));
+}
+
+/**
+ * A text box's share of the frame along one axis for {@link clampCentre}, counting the edge margin
+ * on both sides ({@link edgeMargin}). 0 for an unmeasured frame. Used by the preview's DOM boxes and
+ * the export layout alike, so both put a text at the same place.
+ */
+export function edgeShare(boxPx: number, framePx: number, marginPx: number): number {
+  return framePx > 0 ? (Math.max(0, boxPx) + 2 * Math.max(0, marginPx)) / framePx : 0;
 }

@@ -1,0 +1,82 @@
+/*
+ * Text on the preview (docs/05 §8.6). The app draws every text on the .pv-gfx canvas (preview) and
+ * in the export sprites, from one layout measured by a hidden .pv-text box (preview/textLayout.ts).
+ * The DOM boxes stay for handles, drag and typing; their words are transparent at rest and are seen
+ * only while typed in or dragged, when the canvas leaves that text out.
+ *
+ * The box rules below repeat the layout-relevant part of panels.css's .pv-text on purpose: the
+ * measurer (.cf-tm) and the preview's boxes must lay words out with exactly the same CSS.
+ */
+.pv-text {
+  width: max-content;
+  max-width: 96%;
+  padding: 0.1em 0.3em;
+  border: 1px solid transparent;
+  /* Pinned, not inherited, so the measurer, the preview and the test page all break and shape alike
+     (body's text-wrap-style: pretty is kept: T2's breaks). The canvas uses the same defaults. */
+  text-wrap-style: pretty;
+  text-indent: 0;
+  text-transform: none;
+  word-spacing: 0;
+  font-kerning: auto;
+  font-variant: normal;
+  font-feature-settings: normal;
+}
+/* Each line of the typed text takes its direction from its first strong letter (Unicode
+   "plaintext"), never from the UI language: canvas and DOM agree on it (graphics.ts). */
+.pv-words {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  unicode-bidi: plaintext;
+}
+
+/* At rest the canvas shows the words; the DOM box keeps their place for the handles. Typing and
+   dragging show the DOM words (the canvas skips that text). Test mode (scripts/parity-text.cjs):
+   :root[data-text-dom="dom"] shows the DOM words and hides the canvas. */
+:root:not([data-text-dom="dom"]) .pv-texts.has-gfx .pv-text:not(.is-typing):not(.is-dragging) .pv-words {
+  color: transparent;
+  -webkit-text-stroke-color: transparent;
+  text-decoration-color: transparent;
+}
+:root[data-text-dom="dom"] .pv-gfx {
+  visibility: hidden;
+}
+
+/* The 2D canvas of texts (and later stickers): over the video canvas, under the DOM boxes and pills. */
+.pv-gfx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* The hidden measurer: the frame at export size, laid out but never painted or hit. */
+.cf-tm {
+  position: fixed;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+  z-index: -1;
+}
+.cf-tm > .pv-text {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: none;
+}
+.cf-tm-probe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: pre;
+}
+.cf-tm-probe > span {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  vertical-align: baseline;
+}

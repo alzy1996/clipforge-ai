@@ -218,3 +218,62 @@ export function forgetPreview(clipId: string): void {
 export function peekPreview(clipId: string): PreviewEntry | undefined {
   return shared.peek(clipId);
 }
+
+// --- cross-origin reads for the WebGL preview (docs/05 §8.4 "CORS") ------------------------------
+
+/** What a CORS probe found: the server lets us read the URL / refuses (no ACAO) / could not tell. */
+export type CorsProbe = "ok" | "cors" | "unknown";
+
+/**
+ * Whether the WebGL preview may read a media URL's pixels. The video slots carry
+ * crossOrigin="anonymous" (Tauri's asset protocol and the dev bridge send
+ * Access-Control-Allow-Origin); a slot that fails to load is probed here: a CORS fetch that fails
+ * where an opaque (no-cors) one succeeds means the server refuses cross-origin reads, and the whole
+ * preview goes back to T2's DOM path for the session. The body is never read (aborted once the
+ * headers are in). Allowed by the CSP's connect-src (`asset: http://asset.localhost`).
+ */
+export async function probeCors(url: string, fetchFn: typeof fetch = (u, i) => fetch(u, i)): Promise<CorsProbe> {
+  const once = async (mode: RequestMode) => {
+    const ctl = new AbortController();
+    try {
+      await fetchFn(url, { mode, cache: "no-store", signal: ctl.signal, credentials: "omit" });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      ctl.abort();
+    }
+  };
+  if (await once("cors")) return "ok";
+  return (await once("no-cors")) ? "cors" : "unknown";
+}
+
+/** The preview's session-wide switch to T2's DOM path after the first CORS failure (never switched back). */
+let corsBroken = false;
+const corsListeners = new Set<() => void>();
+
+/** A cross-origin read failed: the preview draws with the DOM for the rest of the session. */
+export function markCorsFailed(): void {
+  if (corsBroken) return;
+  corsBroken = true;
+  console.warn("preview: a proxy refused cross-origin reads; showing transitions as cuts for this session");
+  for (const fn of [...corsListeners]) fn();
+}
+
+/** Whether a CORS failure has switched the preview to the DOM path. */
+export function corsFailed(): boolean {
+  return corsBroken;
+}
+
+/** Calls `fn` once a CORS failure switches the preview; returns the unsubscribe function. */
+export function onCorsFailed(fn: () => void): () => void {
+  corsListeners.add(fn);
+  return () => {
+    corsListeners.delete(fn);
+  };
+}
+
+/** Tests only: forgets a CORS failure. */
+export function resetCorsForTests(): void {
+  corsBroken = false;
+}

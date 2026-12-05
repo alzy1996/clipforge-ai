@@ -22,6 +22,7 @@ import { useApp } from "../state/store";
 import * as updater from "./updater";
 import { IDLE, reduceUpdate, type UpdateState } from "./updater";
 import { busyReason, type BusyReason, type UpdatesUiState } from "./view";
+import { isBusy as isMontageBusy, useMontage } from "../editor/export/exportStore";
 
 export type { UpdatesUiState } from "./view";
 
@@ -70,7 +71,8 @@ async function safely(run: () => Promise<UpdateState>): Promise<UpdateState> {
 const step = (u: UpdatesUiState, next: UpdateState): UpdatesUiState => (next === u.state ? u : { ...u, state: next });
 
 /** What runs right now, read from the app store at the moment of the call (no engine call). */
-const busyNow = (): BusyReason => busyReason(useApp.getState());
+const busyNow = (): BusyReason =>
+  busyReason(useApp.getState()) ?? (isMontageBusy(useMontage.getState().phase) ? "export" : null);
 
 /**
  * After the download: wait instead of installing when work runs, or when the editor is open (its

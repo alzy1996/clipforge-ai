@@ -7,7 +7,8 @@
  * a stage waits for video memory, engine.heartbeat every 5 s (idle too), settings defaults with
  * is_default, uppercase labels.set verdicts, failed export files with path null + error, editor
  * projects (project.get / project.save) kept per job across a restart and removed with their recording,
- * project.save `backup` keeping the replaced row, and a request line over 1 MiB answered with
+ * project.save `backup` keeping the replaced row (any version 1 … PROJECT_VERSION), clip.words with our
+ * own EN / AR demo words on two VOD #1 clips (docs/05 §8.2), and a request line over 1 MiB answered with
  * LINE_TOO_LONG (with the request's id when its head carries one) without being read.
  */
 import {
@@ -22,9 +23,12 @@ import {
 } from "./mockData";
 import { buildScenario, type MockJob, type Scenario } from "./mockScenarios";
 import { Listeners, type Transport } from "./transport";
+import { PROJECT_VERSION } from "../editor/model/types";
 import {
   APP_STAGES,
+  type CaptionPresetWire,
   type ClipRow,
+  type ClipWordsReply,
   type Format,
   type JobListRow,
   type ModelRow,
@@ -132,7 +136,35 @@ interface JobRun extends MockJob {
   pausedOnce?: boolean;
 }
 
-type LaneItem = JobRun | Batch;
+/** A montage export (docs/05 §8.8 `export.timeline`): the sound once, then a file per format. */
+interface Montage {
+  kind: "montage";
+  id: string;
+  jobId: string;
+  stageId: string;
+  formats: Format[];
+  outDir: string;
+  frames: number;
+  rate: number;
+  token: number;
+  state: "queued" | "running" | "ended";
+}
+
+/** A staged montage (export.stage / export.put): file name → size; JSON files kept as text. */
+interface MockStage {
+  jobId: string;
+  sizes: Map<string, number>;
+  json: Map<string, string>;
+  /** name → next part expected, while a file comes in parts. */
+  pending: Map<string, { next: number; chunks: string[] }>;
+  frozen: boolean;
+}
+
+/** The montage export's limits (engine staging.py). */
+export const MOCK_STAGE_NAME = /^[a-z0-9_.-]{1,64}\.(png|json)$/;
+export const MOCK_PUT_MAX_CHARS = 700_000;
+
+type LaneItem = JobRun | Batch | Montage;
 
 const STAGE_MS: Record<string, number> = { ingest: 300, hear: 900, see: 1300, pick: 250, words: 1000, snap: 250, preview: 500 };
 const FAKE_TOTAL_S = 640; // what the ETA counts down from (about 10 min)
@@ -165,6 +197,8 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
   const vods: VodRow[] = clone(scn.vods);
   const jobs: JobRun[] = clone(scn.jobs).map((j) => ({ ...j, kind: "job" as const }));
   const batches = new Map<string, Batch>();
+  const montages = new Map<string, Montage>();
+  const stages = new Map<string, MockStage>();
   // job id → its saved editor project. Like the engine's DB, it outlives restartEngine.
   const projects = new Map<string, SavedProject>();
   const backups = new Map<string, SavedBackup[]>(); // job id → rows a backup save replaced
@@ -244,6 +278,7 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
     if (!next) return;
     current = next;
     if (next.kind === "job") runJob(next);
+    else if (next.kind === "montage") runMontage(next);
     else runBatch(next);
   };
   const release = (item: LaneItem) => {
@@ -470,6 +505,104 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
     later(tickMs, tick);
   };
 
+  /** A montage file name like the engine's: {Game}_Montage_{mm-ss}_{fmt}.mp4. */
+  const montageName = (m: Montage, format: Format) => {
+    const secs = Math.round(m.frames / m.rate);
+    const mmss = `${String(Math.floor(secs / 60)).padStart(2, "0")}-${String(secs % 60).padStart(2, "0")}`;
+    return `${m.outDir}\\Helldivers2_Montage_${mmss}_${format}.mp4`;
+  };
+
+  const runMontage = (m: Montage) => {
+    const my = ++token;
+    m.token = my;
+    m.state = "running";
+    const tickMs = 100;
+    const audioShare = 0.08;
+    const perFmt = (1 - audioShare) / m.formats.length;
+    let idx = -1; // -1 = the sound
+    let pct = 0;
+    let done = 0;
+    const progress = (stage: "audio" | "video" | "qc", format: Format | null, filePct: number, overall: number) =>
+      event("export.timeline.progress", {
+        batch_id: m.id,
+        format,
+        stage,
+        files_done: done,
+        files_total: m.formats.length,
+        file_pct: Math.round(filePct * 10) / 10,
+        overall_pct: Math.round(overall * 1000) / 10,
+      });
+    const tick = () => {
+      if (m.token !== my) return;
+      pct = Math.min(100, pct + (100 * tickMs * speed) / (idx < 0 ? 400 : 1600));
+      if (idx < 0) {
+        progress("audio", null, pct, (audioShare * pct) / 100);
+        if (pct >= 100) {
+          idx = 0;
+          pct = 0;
+        }
+      } else {
+        const format = m.formats[idx];
+        const base = audioShare + idx * perFmt;
+        progress(pct < 100 ? "video" : "qc", format, pct, base + (perFmt * pct) / 100);
+        if (pct >= 100) {
+          done += 1;
+          event("export.timeline.file", {
+            batch_id: m.id,
+            format,
+            path: montageName(m, format),
+            frames: m.frames,
+            duration_s: Math.round((m.frames / m.rate) * 1e4) / 1e4,
+            lufs: -14.1,
+            true_peak_db: -1.6,
+            qc_pass: true,
+            encoder: "h264_nvenc",
+            size_bytes: Math.round((m.frames / m.rate) * 1_050_000),
+            error: null,
+          });
+          idx += 1;
+          pct = 0;
+          if (idx >= m.formats.length) {
+            m.state = "ended";
+            stages.delete(m.stageId);
+            event("export.timeline.done", { batch_id: m.id, out_dir: m.outDir, files_ok: done, files_failed: 0, timestamp_parts: 0 });
+            release(m);
+            return;
+          }
+        }
+      }
+      later(tickMs, tick);
+    };
+    later(tickMs, tick);
+  };
+
+  const findStage = (id: unknown): MockStage => {
+    const st = typeof id === "string" ? stages.get(id) : undefined;
+    if (!st) return fail("NOT_FOUND", "err.not_found", { what: "stage", id });
+    return st;
+  };
+  const b64Size = (data: string) => {
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4) return fail("BAD_ARGS", "err.bad_args", { arg: "data" });
+    return (data.length / 4) * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+  };
+  const b64Text = (data: string) => {
+    const bin = atob(data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  };
+  const stagedJson = (st: MockStage, name: string): Record<string, unknown> => {
+    const text = st.json.get(name);
+    if (text == null) return fail("PLAN_INVALID", "err.plan_invalid", { path: name, why: "not staged" });
+    try {
+      const v = JSON.parse(text) as unknown;
+      if (isObject(v)) return v;
+    } catch {
+      /* falls through */
+    }
+    return fail("PLAN_INVALID", "err.plan_invalid", { path: name, why: "not JSON" });
+  };
+
   // --- commands -------------------------------------------------------------------
   const vodAddReply = (v: VodRow, existing: boolean): VodAddReply => {
     const warnings: string[] = [];
@@ -578,6 +711,10 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
       if (!v) return fail("NOT_FOUND", "err.not_found", { what: "vod", id: a.vod_id });
       if (jobs.some((j) => j.status.vod_id === v.id && (j.status.status === "running" || j.status.status === "queued"))) {
         return fail("BUSY", "err.busy", { vod_id: v.id });
+      }
+      const jobIds = new Set(jobs.filter((j) => j.status.vod_id === v.id).map((j) => j.status.id));
+      if ([...montages.values()].some((m) => m.state !== "ended" && jobIds.has(m.jobId))) {
+        return fail("BUSY", "err.busy", { what: "vod", id: v.id, why: "export" });
       }
       vods.splice(vods.indexOf(v), 1);
       for (let i = jobs.length - 1; i >= 0; i--) {
@@ -714,6 +851,12 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
       findClip(a.clip_id);
       return { clip_id: a.clip_id, cancelled: 0 };
     },
+    // Caption words (docs/05 §8.2): VOD #1 has none in its final spans, so two demo clips carry
+    // our own EN / AR lines; every other clip has none. `captions` = the job profile's preset.
+    "clip.words": (a) => {
+      const c = findClip(a.clip_id);
+      return { words: clone(MOCK_WORDS[c.id] ?? []), captions: clone(MOCK_CAPTIONS) } satisfies ClipWordsReply;
+    },
     "labels.set": (a) => {
       const c = findClip(a.clip_id);
       if (a.verdict !== "KEEP" && a.verdict !== "DELETE" && a.verdict !== "NONE") return fail("BAD_ARGS", "err.bad_args", { arg: "verdict" });
@@ -736,7 +879,10 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
       if (!isObject(p)) return fail("BAD_ARGS", "err.bad_args", { arg: "project" });
       if (h !== null && !isObject(h)) return fail("BAD_ARGS", "err.bad_args", { arg: "history" });
       if (backup !== null && typeof backup !== "boolean") return fail("BAD_ARGS", "err.bad_args", { arg: "backup" });
-      if (p.v !== 1 || p.jobId !== jobId || !Array.isArray(p.tracks) || !Array.isArray(p.items)) {
+      // Like the engine: an integer v with 1 ≤ v ≤ PROJECT_VERSION (docs/05 §8.2); a newer one is refused.
+      const v = p.v;
+      const okV = typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= PROJECT_VERSION;
+      if (!okV || p.jobId !== jobId || !Array.isArray(p.tracks) || !Array.isArray(p.items)) {
         return fail("BAD_ARGS", "err.bad_args", { arg: "project" });
       }
       const size = jsonBytes(p);
@@ -794,6 +940,106 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
         release(b);
       });
       return { batch_id: b.id, status: wasQueued ? "cancelled" : "cancelling" };
+    },
+    "export.stage": (a) => {
+      findJob(a.job_id);
+      const id = `s_${(++seq).toString(16).padStart(4, "0")}5a9e`;
+      stages.set(id, { jobId: String(a.job_id), sizes: new Map(), json: new Map(), pending: new Map(), frozen: false });
+      return { stage_id: id };
+    },
+    "export.put": (a) => {
+      const st = findStage(a.stage_id);
+      const name = a.name;
+      if (typeof name !== "string" || !MOCK_STAGE_NAME.test(name)) return fail("BAD_ARGS", "err.bad_args", { arg: "name" });
+      const data = a.data;
+      if (typeof data !== "string" || data.length > MOCK_PUT_MAX_CHARS) return fail("BAD_ARGS", "err.bad_args", { arg: "data" });
+      const size = b64Size(data);
+      if (st.frozen) return fail("BUSY", "err.busy", { what: "stage", why: "export" });
+      const multi = a.part != null || a.parts != null;
+      if (!multi) {
+        st.sizes.set(name, size);
+        if (name.endsWith(".json")) st.json.set(name, b64Text(data));
+        st.pending.delete(name);
+        return { bytes: size };
+      }
+      const parts = Number(a.parts);
+      const part = Number(a.part);
+      if (!Number.isInteger(parts) || parts < 1) return fail("BAD_ARGS", "err.bad_args", { arg: "parts" });
+      if (!Number.isInteger(part) || part < 0 || part >= parts) return fail("BAD_ARGS", "err.bad_args", { arg: "part" });
+      const p = st.pending.get(name) ?? { next: 0, chunks: [] };
+      if (part !== p.next) return fail("BAD_ARGS", "err.bad_args", { arg: "part", expected: p.next });
+      p.chunks.push(data);
+      p.next += 1;
+      const bytes = p.chunks.reduce((n, c) => n + b64Size(c), 0);
+      if (part === parts - 1) {
+        st.pending.delete(name);
+        st.sizes.set(name, bytes);
+        if (name.endsWith(".json")) st.json.set(name, p.chunks.map(b64Text).join(""));
+      } else st.pending.set(name, p);
+      return { bytes };
+    },
+    "export.stage.drop": (a) => {
+      const st = findStage(a.stage_id);
+      if (st.frozen) return fail("BUSY", "err.busy", { what: "stage", why: "export" });
+      stages.delete(String(a.stage_id));
+      return { stage_id: String(a.stage_id), dropped: true };
+    },
+    "export.timeline": (a) => {
+      const formats = a.formats as Format[];
+      if (!Array.isArray(formats) || !formats.length || formats.some((f) => f !== "16x9" && f !== "9x16")) {
+        return fail("BAD_ARGS", "err.bad_args", { arg: "formats" });
+      }
+      if (typeof a.rev !== "number" || a.rev < 0) return fail("BAD_ARGS", "err.bad_args", { arg: "rev" });
+      if (typeof a.out_dir !== "string" || !a.out_dir) return fail("BAD_ARGS", "err.bad_args", { arg: "out_dir" });
+      findJob(a.job_id);
+      const st = findStage(a.stage_id);
+      if (st.jobId !== a.job_id) return fail("BAD_ARGS", "err.bad_args", { arg: "stage_id", why: "another job" });
+      if (st.frozen) return fail("BUSY", "err.busy", { what: "stage", why: "export" });
+      if (st.pending.size) return fail("BAD_ARGS", "err.bad_args", { arg: "stage_id", why: "incomplete" });
+      const order = (["16x9", "9x16"] as Format[]).filter((f) => formats.includes(f));
+      let frames = 0;
+      let rate = 30;
+      for (const f of order) {
+        const plan = stagedJson(st, `plan_${f}.json`);
+        stagedJson(st, `gfx_${f}.json`);
+        const r = plan.rate as { num?: number; den?: number } | undefined;
+        frames = Number(plan.frames) || 0;
+        rate = r?.num && r?.den ? r.num / r.den : 30;
+        if (plan.jobId !== a.job_id) return fail("PLAN_INVALID", "err.plan_invalid", { path: `plan_${f}.json:jobId`, why: "another job" });
+        if (frames < 1) return fail("PLAN_INVALID", "err.plan_invalid", { path: `plan_${f}.json:frames`, why: "empty" });
+      }
+      st.frozen = true;
+      const m: Montage = {
+        kind: "montage",
+        id: `m_${(++seq).toString(16).padStart(4, "0")}f00d`,
+        jobId: String(a.job_id),
+        stageId: String(a.stage_id),
+        formats: order,
+        outDir: a.out_dir,
+        frames,
+        rate,
+        token: 0,
+        state: "queued",
+      };
+      montages.set(m.id, m);
+      const pos = current ? lane.length + 1 : 0;
+      enqueue(m);
+      return { batch_id: m.id, queue_position: pos };
+    },
+    "export.timeline.cancel": (a) => {
+      const m = montages.get(String(a.batch_id));
+      if (!m || m.state === "ended") return fail("NOT_FOUND", "err.not_found", { what: "running export", id: a.batch_id });
+      const wasQueued = m.state === "queued";
+      const i = lane.indexOf(m);
+      if (i >= 0) lane.splice(i, 1);
+      m.token = -1;
+      m.state = "ended";
+      stages.delete(m.stageId);
+      later(wasQueued ? 0 : 300, () => {
+        event("export.timeline.failed", { batch_id: m.id, code: "CANCELLED", key: "err.cancelled", params: {} });
+        release(m);
+      });
+      return { batch_id: m.id, status: wasQueued ? "cancelled" : "cancelling" };
     },
     "settings.get": (a) => {
       const key = String(a.key ?? "");
@@ -861,8 +1107,8 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
       const item = current;
       event("engine.heartbeat", {
         job_id: item?.kind === "job" ? item.status.id : null,
-        batch_id: item?.kind === "batch" ? item.id : null,
-        stage: item?.kind === "job" ? item.status.stage : item?.kind === "batch" ? "export" : null,
+        batch_id: item?.kind === "batch" || item?.kind === "montage" ? item.id : null,
+        stage: item?.kind === "job" ? item.status.stage : item ? "export" : null,
         downloads: [...downloads.keys(), ...modelTimers.keys()],
       });
     });
@@ -1005,3 +1251,32 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
   };
   return transport;
 }
+
+/** The VOD #1 profile's caption preset as clip.words sends it (fonts left out; caption_y from `vertical`). */
+const MOCK_CAPTIONS: CaptionPresetWire = {
+  words_per_line: [1, 3],
+  gap_new_line_s: 0.6,
+  hold_after_s: 0.4,
+  min_line_s: 1.0,
+  uppercase_en: true,
+  strip_chars: ".,;:\u2026\u060c\u061b",
+  colors: { text: "#FFFFFF", current: "#FFD60A", outline: "#000000" },
+  size_pct: { "916": { en: 3.75, ar: 4.2 }, "169": { en: 5.0, ar: 5.6 } },
+  caption_y: { "169": 0.85, "916_A": 0.25 },
+};
+
+/** Spaced words over [t0, …): each `len` s long, `gap` s apart, with one longer pause after `pauseAfter`. */
+function wordsAt(t0: number, text: string, len: number, gap: number, pauseAfter: number[]): ClipWordsReply["words"] {
+  let t = t0;
+  return text.split(" ").map((w, i) => {
+    const row = { i, t0_s: Math.round(t * 1000) / 1000, t1_s: Math.round((t + len) * 1000) / 1000, text: w };
+    t += len + gap + (pauseAfter.includes(i) ? 0.9 : 0);
+    return row;
+  });
+}
+
+/** Demo caption words: rank 1 (funny, EN) and rank 2 (skill, AR), VOD seconds inside each final span. */
+const MOCK_WORDS: Record<string, ClipWordsReply["words"]> = {
+  c_55ebb8815734: wordsAt(2003.2, "wait wait did you see that, no way that actually worked, okay again", 0.32, 0.08, [5, 10]),
+  c_999f64053d06: wordsAt(1505.0, "يا شباب شوفوا هذي اللقطة، ما توقعتها أبداً", 0.4, 0.1, [3]),
+};

@@ -3,12 +3,13 @@ name: app-tests
 # The desktop app on Linux, on every push that touches it: the UI (tsc, vitest, vite build), the
 # updater signing keys (tools/updater, checked against the locked Tauri CLI), the Tauri shell
 # (cargo test, plus a type check for Windows so a 2x-billed Windows build is not the first place a
-# Windows-only line fails) and the 14-day pin rule for both locks (docs/02 §20).
+# Windows-only line fails) and the 14-day pin rule for both locks (docs/02 §20). The app imports
+# engine/clipforge_engine/data/catalog.json (docs/05 §8.2), so a change there runs these too.
 on:
   push:
-    paths: ["app/**", "tools/win/lock_age.py", "tools/updater/**", ".github/workflows/app-tests.yml"]
+    paths: ["app/**", "engine/clipforge_engine/data/**", "tools/win/lock_age.py", "tools/updater/**", ".github/workflows/app-tests.yml"]
   pull_request:
-    paths: ["app/**", "tools/win/lock_age.py", "tools/updater/**", ".github/workflows/app-tests.yml"]
+    paths: ["app/**", "engine/clipforge_engine/data/**", "tools/win/lock_age.py", "tools/updater/**", ".github/workflows/app-tests.yml"]
 
 permissions:
   contents: read

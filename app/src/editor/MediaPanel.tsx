@@ -5,8 +5,10 @@
  *   length, and a mark when it is on the timeline. "+" adds it at the end of MEDIA 1; drag it onto
  *   a track or the preview. Sound tab: each clip's game sound ("+" puts it on AUDIO 1 at the
  *   playhead; drag it onto an audio track). Image tab and Import come in T5.
- * - Audio opens the Sound tab; Text: "Add text"; Edit: split, duplicate, detach sound, delete.
- * - Effects, Shapes, Transitions and Looks: a card saying which phase brings them.
+ * - Audio opens the Sound tab; Edit: split, duplicate, detach sound, delete.
+ * - Transitions: the 17 transition tiles (TransitionPane.tsx, T3). Text: Add text, word-by-word
+ *   captions and the 9 text animation tiles (TextAnimPane.tsx, T3).
+ * - Effects, Shapes and Looks: a card saying which phase brings them.
  */
 import type { LucideIcon } from "lucide-react";
 import {
@@ -23,7 +25,6 @@ import {
   Subtitles,
   ToggleRight,
   Trash2,
-  Type,
   Unlink,
   WandSparkles,
 } from "lucide-react";
@@ -40,6 +41,8 @@ import { libraryClips, usedClips } from "./panels";
 import { I, addFromLibrary, soonToast } from "./parts";
 import { canSplitAtPlayhead, useEditor } from "./state";
 import { endClipDrag, startClipDrag } from "./timeline/dnd";
+import { TextAnimPane } from "./TextAnimPane";
+import { TransitionPane } from "./TransitionPane";
 
 const ed = useEditor.getState;
 
@@ -59,7 +62,6 @@ const RAIL: { pane: Pane; icon: LucideIcon }[] = [
 const TABS: Tab[] = ["all", "video", "image", "sound"];
 /** The rail tools that come later: the phase and what they will do. */
 const SOON: Partial<Record<Pane, { phase: string; key: string }>> = {
-  transitions: { phase: "T3", key: "editor.soon.transitions" },
   effects: { phase: "T4", key: "editor.soon.effects" },
   stickers: { phase: "T4", key: "editor.soon.stickers" },
   looks: { phase: "T4", key: "editor.soon.looks" },
@@ -80,7 +82,8 @@ export function MediaPanel() {
   const soon = SOON[pane];
   let body;
   if (pane === "media" || pane === "audio") body = <Library tab={tab} setTab={setTab} />;
-  else if (pane === "text") body = <TextCard />;
+  else if (pane === "text") body = <TextAnimPane />;
+  else if (pane === "transitions") body = <TransitionPane />;
   else if (pane === "edit") body = <EditCard />;
   else if (soon) body = <SoonCard title={t(`editor.rail.${pane}`)} phase={soon.phase} body={t(soon.key)} />;
 
@@ -241,22 +244,6 @@ function MiniWave() {
         <rect key={i} x={i * 7 + 2} y={20 - v / 2} width="3" height={v} rx="1.5" fill="#8f9294" />
       ))}
     </svg>
-  );
-}
-
-/** Text: add a text item at the playhead. */
-function TextCard() {
-  const { t } = useT();
-  return (
-    <div className="mp-pane">
-      <h2>{t("editor.rail.text")}</h2>
-      <button type="button" className="mp-big mp-primary" onClick={() => ed().addTextAtPlayhead(t("editor.text.new"))}>
-        <I as={Type} size={18} />
-        {t("editor.text.add")}
-      </button>
-      <p>{t("editor.text.addNote")}</p>
-      <p className="mp-phase">{t("editor.text.soon")}</p>
-    </div>
   );
 }
 

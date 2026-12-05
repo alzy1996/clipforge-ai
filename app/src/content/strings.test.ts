@@ -33,6 +33,10 @@ const ENGINE_ERRORS: Record<string, string> = {
   DB_MIGRATION_FAILED: "err.db_migration_failed",
   CANCELLED: "err.cancelled",
   INTERNAL: "err.internal",
+  PLAN_INVALID: "err.plan_invalid",
+  TIMELINE_TOO_LONG: "err.timeline_too_long",
+  QC_FAILED: "err.qc_failed",
+  INTERRUPTED: "editor.export.interrupted",
 };
 /** Keys the app itself raises (client timeouts, a stopped engine). */
 const APP_ERRORS = ["err.timeout", "err.engine_stopped", "err.code"];

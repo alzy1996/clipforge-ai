@@ -5,6 +5,8 @@
  * (TopBar.tsx, MediaPanel.tsx, Preview.tsx, Inspector.tsx, Timeline.tsx; the store is state.ts).
  * Arabic mirrors the top bar and the three panels; the timeline and the video controls stay left
  * to right (docs/03 §RTL).
+ * T3: X / [ ] say what a transition add did (TransitionPane.tsx), and transitions an edit leaves
+ * without a cut are counted in one toast, with Undo for 5 s when the edit can be undone.
  */
 import { Folder, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, type MouseEvent, type ReactNode } from "react";
@@ -20,6 +22,7 @@ import { Preview } from "./Preview";
 import { useEditor } from "./state";
 import { TIMELINE_ID, Timeline } from "./Timeline";
 import { TopBar } from "./TopBar";
+import { transitionAdded, transitionRefused } from "./TransitionPane";
 import "./editor.css";
 import "./panels.css";
 
@@ -121,7 +124,22 @@ export function EditorScreen() {
   // Playback stops when the editor closes.
   useEffect(() => () => useEditor.getState().pause(), []);
   useSaveOnExit(flush);
-  useEditorKeys({ onNoSplit: () => info("editor.split.none"), off: down });
+  useEditorKeys({ onNoSplit: () => info("editor.split.none"), off: down, onTransitionAdded: transitionAdded, onTransitionRefused: transitionRefused });
+
+  // Transitions removed because their clips no longer touch (a delete, a move, a trim): one toast
+  // that counts them, with Undo for 5 s when the edit that dropped them can be undone.
+  const droppedSeq = useEditor((s) => s.dropped.seq);
+  useEffect(() => {
+    if (!droppedSeq) return;
+    const d = useEditor.getState().dropped;
+    if (d.n <= 0) return;
+    useApp.getState().toastShow({
+      tone: "info",
+      msg: { key: "editor.trans.dropped", params: { n: d.n } },
+      action: d.undo ? { label: { key: "editor.undo" }, run: () => useEditor.getState().undo() } : undefined,
+      ms: 5000,
+    });
+  }, [droppedSeq]);
 
   let body: ReactNode;
   if (!jobId || status === "empty") body = <NothingKept />;

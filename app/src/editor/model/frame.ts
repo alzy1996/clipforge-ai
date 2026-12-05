@@ -1,8 +1,15 @@
 /**
- * What the preview shows and plays at a frame (docs/05 §7.2 "Layers in the preview").
+ * What the preview shows and plays at a frame (docs/05 §7.2 "Layers in the preview"; T3: §8.3).
  * Pure: the player asks these and drives its video / audio elements from the answer.
+ *
+ * A thin layer over the render plan (plan.ts): `layers`, `trans` and the sounds' fades come from the
+ * project's plan (memoised per project object, no ctx: crops are not needed here). `picture` stays
+ * T2's "top visible media item at the frame", so inside a transition window it is a before the cut
+ * and b from the cut on, and the T2 player rules keep their meaning.
  */
 import { compareTracks, itemEnd } from "./ops";
+import { PLAN_OUT, renderPlan, soundGain, spanIndexAt, spanLayers, transAt, type RenderPlan, type TransAt, type VSpan } from "./plan";
+import { srcRate } from "./time";
 import type { AudioItem, MediaItem, Project, TextItem, Track } from "./types";
 
 /** The video frame to show: a media item and the VOD second inside its clip. */
@@ -11,10 +18,22 @@ export interface Picture {
   srcTime: number;
 }
 
-/** A sound to play: a clip's sound (media at speed 1, or an audio item) and its VOD second. */
+/**
+ * A sound to play: a clip's sound (media at speed 1, or an audio item) and its VOD second; `fade` is
+ * the plan's fade multiplier at the frame (0 … 1: transitions and edge fades; the item volume is not
+ * in it).
+ */
 export interface Sound {
   item: MediaItem | AudioItem;
   srcTime: number;
+  fade: number;
+}
+
+/** A picture layer at the frame: a media item and the VOD second / source frame it shows. */
+export interface LayerView {
+  item: MediaItem;
+  srcTime: number;
+  srcFrame: number;
 }
 
 /** Everything the preview needs at one frame. */
@@ -23,15 +42,22 @@ export interface FrameView {
   picture: Picture | null;
   /** Text items at the frame, TEXT 1 first, so later ones draw on top. */
   texts: TextItem[];
-  /** Audible items at the frame: not muted, volume > 0, track not hidden, media only at speed 1. */
+  /**
+   * Audible items at the frame: not muted, volume > 0, track not hidden, media only at speed 1; under
+   * a transition also a's tail and b's head (plan.ts audio).
+   */
   sounds: Sound[];
+  /** The media layers drawn (plan.ts): one, or a and b inside a transition window (black ones left out). */
+  layers: LayerView[];
+  /** The transition at the frame, or null. */
+  trans: TransAt | null;
 }
 
 const covers = (it: { start: number; dur: number }, frame: number) => it.start <= frame && frame < itemEnd(it);
 
 /** VOD second shown at `frame` by a clip item. */
 function srcTimeAt(p: Project, it: MediaItem | AudioItem, frame: number): number {
-  return it.srcIn + ((frame - it.start) / p.fps) * it.speed;
+  return it.srcIn + ((frame - it.start) / srcRate(p)) * it.speed;
 }
 
 /** Visible tracks of a kind, in display order. */
@@ -39,7 +65,37 @@ function visible(p: Project, kind: Track["kind"]): Track[] {
   return p.tracks.filter((t) => t.kind === kind && !t.hidden).sort(compareTracks);
 }
 
-/** The picture, texts and sounds at `frame`. */
+const plans = new WeakMap<Project, { plan: RenderPlan; items: Map<string, MediaItem | AudioItem> }>();
+
+/** The project's render plan for the preview's own needs (no ctx: default crops), memoised per project. */
+export function previewPlan(p: Project): RenderPlan {
+  return planEntry(p).plan;
+}
+
+function planEntry(p: Project): { plan: RenderPlan; items: Map<string, MediaItem | AudioItem> } {
+  let e = plans.get(p);
+  if (!e) {
+    const items = new Map<string, MediaItem | AudioItem>();
+    for (const it of p.items) if (it.kind !== "text") items.set(it.id, it);
+    e = { plan: renderPlan(p, { sources: {} }, PLAN_OUT[p.aspect] ?? PLAN_OUT["16x9"]), items };
+    plans.set(p, e);
+  }
+  return e;
+}
+
+/** A span's media layers as views (black ones left out). */
+function layerViews(span: VSpan | null, f: number, plan: RenderPlan, items: Map<string, MediaItem | AudioItem>): LayerView[] {
+  if (!span) return [];
+  const out: LayerView[] = [];
+  for (const l of spanLayers(span, f, plan.rate)) {
+    if (l === "black") continue;
+    const item = items.get(l.item);
+    if (item && item.kind === "media") out.push({ item, srcTime: l.srcTime, srcFrame: l.srcFrame });
+  }
+  return out;
+}
+
+/** The picture, texts, sounds and layers at `frame`. */
 export function resolveFrame(p: Project, frame: number): FrameView {
   let picture: Picture | null = null;
   for (const t of visible(p, "media").reverse()) {
@@ -53,16 +109,47 @@ export function resolveFrame(p: Project, frame: number): FrameView {
   for (const t of visible(p, "text")) {
     for (const it of p.items) if (it.kind === "text" && it.trackId === t.id && covers(it, frame)) texts.push(it);
   }
+  const { plan, items } = planEntry(p);
+  const at = Math.floor(frame);
   const sounds: Sound[] = [];
-  for (const t of [...visible(p, "media"), ...visible(p, "audio")]) {
-    for (const it of p.items) {
-      if (it.kind === "text" || it.trackId !== t.id || !covers(it, frame)) continue;
-      if (it.muted || !(it.volume > 0) || (it.kind === "media" && it.speed !== 1)) continue;
-      sounds.push({ item: it, srcTime: srcTimeAt(p, it, frame) });
-    }
+  for (const a of plan.audio) {
+    if (at < a.f0 || at >= a.f1) continue;
+    const item = items.get(a.item);
+    if (item) sounds.push({ item, srcTime: srcTimeAt(p, item, frame), fade: a.gain > 0 ? soundGain(a, frame) / a.gain : 0 });
   }
-  return { picture, texts, sounds };
+  const i = spanIndexAt(plan, frame);
+  const span = i < 0 ? null : plan.video[i];
+  return { picture, texts, sounds, layers: layerViews(span, frame, plan, items), trans: span ? transAt(span, frame) : null };
 }
+
+/** The next change of layers: the frame, all layers drawn from there, and those not drawn at `frame`. */
+export interface NextLayers {
+  frame: number;
+  layers: LayerView[];
+  fresh: LayerView[];
+}
+
+/**
+ * The first span after the one at `frame` that draws a media layer not drawn at `frame` (the ones to
+ * preload; plan.ts spans): a transition window's incoming clip, the clip after a cut, an overlay, or
+ * the clip under an overlay coming back mid-clip. Black spans are skipped. Null when none.
+ */
+export function nextLayersAt(p: Project, frame: number): NextLayers | null {
+  const { plan, items } = planEntry(p);
+  const i = spanIndexAt(plan, frame);
+  const start = i < 0 ? plan.video.findIndex((s) => s.f0 > frame) : i + 1;
+  if (start < 0) return null;
+  const now = new Set(i < 0 ? [] : layerViews(plan.video[i], frame, plan, items).map((l) => l.item.id));
+  for (let j = start; j < plan.video.length; j++) {
+    const s = plan.video[j];
+    const layers = layerViews(s, s.f0, plan, items);
+    const fresh = layers.filter((l) => !now.has(l.item.id));
+    if (fresh.length) return { frame: s.f0, layers, fresh };
+  }
+  return null;
+}
+
+
 
 /** The next change of picture: the item that becomes the picture, at which frame, showing which VOD second. */
 export interface NextPicture {

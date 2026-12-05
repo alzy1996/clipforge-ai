@@ -2,9 +2,9 @@ name: engine-tests
 
 on:
   push:
-    paths: ["engine/**", "tools/yamnet_to_onnx.py", "tools/fetch_fonts.py", "tools/dev_bridge.py", "tools/win/build_bundle.py", "app/src-tauri/tauri.conf.json", ".github/workflows/engine-tests.yml"]
+    paths: ["engine/**", "tools/yamnet_to_onnx.py", "tools/fetch_fonts.py", "tools/dev_bridge.py", "tools/win/build_bundle.py", "tools/parity/**", "app/src/editor/model/types.ts", "app/src-tauri/tauri.conf.json", ".github/workflows/engine-tests.yml"]
   pull_request:
-    paths: ["engine/**", "tools/yamnet_to_onnx.py", "tools/fetch_fonts.py", "tools/dev_bridge.py", "tools/win/build_bundle.py", "app/src-tauri/tauri.conf.json", ".github/workflows/engine-tests.yml"]
+    paths: ["engine/**", "tools/yamnet_to_onnx.py", "tools/fetch_fonts.py", "tools/dev_bridge.py", "tools/win/build_bundle.py", "tools/parity/**", "app/src/editor/model/types.ts", "app/src-tauri/tauri.conf.json", ".github/workflows/engine-tests.yml"]
 
 permissions:
   contents: read

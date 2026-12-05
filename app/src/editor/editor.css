@@ -884,3 +884,223 @@
   align-items: stretch;
   pointer-events: none;
 }
+
+/* ---------- T3: Transitions and Text panes (docs/05 §8.7) ---------- */
+/* Tiles are buttons here (click / Enter / drag): the Media pane's tile, without the button look. */
+.tp-tile {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  min-height: 44px;
+  padding: 0 0 4px;
+  border-radius: 14px;
+}
+.tp-tile[draggable="true"] {
+  cursor: grab;
+}
+.tp-tile[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ed .tp-tile:focus-visible {
+  outline: 2px solid var(--ed-focus);
+  outline-offset: 2px;
+}
+.tp-pic {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: #1c1d20;
+}
+.tp-pic canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+/* Not display: none, so the canvas keeps its size for the first draw. */
+.tp-pic canvas.is-off {
+  visibility: hidden;
+}
+.tp-pic.is-loading {
+  animation: tp-pulse 1.1s ease-in-out infinite alternate;
+}
+@keyframes tp-pulse {
+  from {
+    background: #1c1d20;
+  }
+  to {
+    background: #2a2b2f;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tp-pic.is-loading {
+    animation: none;
+  }
+}
+.tp-icon {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #b9bbbf;
+}
+.tp-tile:hover .tp-pic {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+.tp-tile.is-current .tp-pic {
+  box-shadow: 0 0 0 2px #fff;
+}
+/* Names: 12 px (13 px in Arabic), up to two lines, never cut with an ellipsis. */
+.ed .tp-tile .tp-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: normal;
+  text-overflow: clip;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  color: var(--ed-ink-2);
+}
+.ed[data-lang="ar"] .tp-tile .tp-name {
+  font-size: 13px;
+  line-height: 1.35;
+}
+.tp-tile.is-current .tp-name {
+  color: #fff;
+  font-weight: 700;
+}
+.tp-group {
+  display: flex;
+  flex-direction: column;
+}
+.tp-group h3,
+.ta-head {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 800;
+  color: #d4d5d8;
+}
+.tp-tiles {
+  margin-top: 8px;
+  row-gap: 10px;
+}
+.mp-pane .tp-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #1f2023;
+  color: #e3e4e6;
+}
+.tp-state svg {
+  flex: none;
+  margin-top: 2px;
+}
+/* The Text pane's buttons are the 44 px minimum. */
+.ed .ta-big {
+  min-height: 44px;
+}
+.ta-big[aria-busy="true"] {
+  cursor: progress;
+}
+.ta-spin {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---------- T3: inspector (Text Setting tabs, Animation, Transition Setting) ---------- */
+.in-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--ed-field);
+}
+.in-tab {
+  flex: 1;
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: #b9bbbf;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.in-tab[aria-selected="true"] {
+  background: #fbfbfb;
+  color: #141517;
+}
+.in-tab:hover:not([aria-selected="true"]) {
+  background: #2b2c2f;
+  color: #fff;
+}
+.ed .in-tab:focus-visible {
+  outline: 2px solid var(--ed-focus);
+  outline-offset: 2px;
+}
+.an-select {
+  flex: 1;
+  position: relative;
+  height: 44px;
+  padding: 0;
+}
+.an-select select {
+  width: 100%;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ed-field);
+  color: #e6e7e9;
+  font: inherit;
+  font-size: 13px;
+  color-scheme: dark;
+  cursor: pointer;
+}
+.an-dirs {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+}
+.ed .an-dir {
+  height: 44px;
+  min-width: 44px;
+}
+.an-len {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.an-len .in-num {
+  flex: 1;
+  height: 44px;
+}
+.ts-fields .in-btn,
+.ts-remove .in-btn {
+  height: 44px;
+  width: 100%;
+}
+.ts-where {
+  margin-top: -4px;
+}
+.an-words {
+  padding: 0 4px;
+}
+/* Four 44 px direction buttons do not fit beside the label: they take their own line. */
+.in-row:has(> .in-ctl > .an-dirs) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.in-row:has(> .in-ctl > .an-dirs) > span {
+  flex-basis: 100%;
+}

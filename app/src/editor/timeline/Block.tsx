@@ -46,6 +46,12 @@ export interface BlockProps {
   dy?: number;
   /** The fake engine (sample waveforms). */
   fake: boolean;
+  /**
+   * A transition chip sits on this block's end / start cut (MEDIA 1, T3): the end tab and the trim
+   * zones keep to the top 40 px of the lane so the chip's 22 px band below stays the chip's.
+   */
+  chipEnd?: boolean;
+  chipStart?: boolean;
 }
 
 /**
@@ -90,7 +96,7 @@ function Wave({ clipId, srcIn, srcLen, blockW, alone, fake }: { clipId: string; 
   );
 }
 
-export const Block = memo(function Block({ item, fps, zoom, name, thumb, selected, locked, room, prevEnd, dx = 0, dy = 0, fake }: BlockProps) {
+export const Block = memo(function Block({ item, fps, zoom, name, thumb, selected, locked, room, prevEnd, dx = 0, dy = 0, fake, chipEnd, chipStart }: BlockProps) {
   const { t } = useT();
   const { left, width } = blockBox((item.start / fps) * zoom, (item.dur / fps) * zoom, room);
   // The start zone begins after the end tab of the block before it, which stays that block's end.
@@ -104,6 +110,8 @@ export const Block = memo(function Block({ item, fps, zoom, name, thumb, selecte
     selected && "is-sel",
     locked && "is-locked",
     moving && "is-moving",
+    chipEnd && "has-chip-end",
+    chipStart && "has-chip-start",
   ]
     .filter(Boolean)
     .join(" ");

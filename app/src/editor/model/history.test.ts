@@ -115,7 +115,7 @@ describe("trimForSave", () => {
 
   it("VOD #1 projects (1.9 KB each): 60 reorders keep the newest 50 under 600 KB", () => {
     const { project, ctx } = vod1Project();
-    expect(bytes(project)).toBe(1901);
+    expect(bytes(project)).toBe(1973); // T3: + rate, transitions, fadeIn / fadeOut and four text fields
     let h = emptyHistory<Project>();
     let cur = project;
     for (let i = 0; i < 60; i++) {

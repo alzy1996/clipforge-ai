@@ -14,13 +14,20 @@
  * - Wheel scrolls sideways, Ctrl + wheel (and a trackpad pinch) zooms around the mouse; Shift +
  *   wheel, or the wheel over the track names, scrolls the tracks up and down.
  * - Clips dragged from the media panel drop onto media / audio tracks (timeline/dnd.ts).
+ * - Transitions (T3, docs/05 §8.7): a chip on each MEDIA 1 cut that has one (timeline/TransitionChip),
+ *   a half-chip for the fade in / out. Press selects (Ctrl toggles, Shift adds); a selected chip's
+ *   handles stretch it (the length applies once on release; Esc cancels); Enter selects a focused
+ *   chip, Delete / Backspace removes it and the focus moves to the clip after the cut; right-click
+ *   opens Use on every cut / Remove transition. A Transitions-pane tile dragged over the timeline
+ *   shows a marker on every cut, the glow and a ghost chip on the cut in reach, else "Drop on a cut".
  *
  * Time runs left to right in both languages. Drags draw from local state; the project changes once,
  * on release. The playhead parts subscribe to the playhead alone (timeline/Ruler.tsx).
  */
 import type { LucideIcon } from "lucide-react";
-import { Copy, CopyPlus, Eye, EyeOff, Lock, Scissors, SlidersHorizontal, SquarePlus, Trash2, Unlink } from "lucide-react";
+import { Copy, CopyCheck, CopyPlus, Eye, EyeOff, Lock, Scissors, SlidersHorizontal, SquarePlus, Trash2, Unlink } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -49,27 +56,39 @@ import {
   trimLimits,
 } from "./model/ops";
 import { SNAP_PX, pxToFrames, snapDelta, snapTargets } from "./model/snap";
+import { edgeDefaultFrames, transDefaultFrames } from "./model/catalog";
+import { mainTrack } from "./model/ops";
+import { srcRate } from "./model/time";
+import { EDGE_IN, EDGE_OUT, cuts, edgeWindows, mainOrder, transitionLimits, transitionWindow } from "./model/transitions";
 import type { Item, Project, Track, TrackKind } from "./model/types";
 import { canSplitAtPlayhead, useEditor } from "./state";
 import { Block } from "./timeline/Block";
 import { ContextMenu, type MenuAnchor, type MenuEntry } from "./timeline/ContextMenu";
 import { SpeedControl, ZoomPill } from "./timeline/Controls";
-import { draggingClip, hasClipDrag, readClipDrag } from "./timeline/dnd";
+import { draggingClip, draggingTrans, hasClipDrag, hasTransDrag, mainEnd, readClipDrag, readTransDrag, transDropTarget, type TransTarget } from "./timeline/dnd";
 import {
   DRAG_PX,
   GUTTER_W,
   HEAD_W,
   ROW_H,
   blockBox,
+  chipBox,
   cssScale,
+  edgeChipBox,
   frameAtX,
   framesToPx,
   rowAtY,
   rowsInBand,
+  stretchDur,
+  type ChipBox,
 } from "./timeline/geometry";
 import { PlayheadHandle, PlayLine, Ruler } from "./timeline/Ruler";
+import { TransitionChip } from "./timeline/TransitionChip";
 import { VScroll } from "./timeline/VScroll";
+import { addTransitionAt, applyEdgeFade, kindName, lenText } from "./TransitionPane";
+import { removeTransition, useOnEveryCut } from "./TransitionSetting";
 import "./timeline.css";
+import "./timeline/transitions.css";
 
 const KIND_KEY: Record<TrackKind, string> = { media: "editor.track.media", audio: "editor.track.audio", text: "editor.track.text" };
 const HINT_KEY: Record<TrackKind, string> = { media: "editor.hint.media", audio: "editor.hint.audio", text: "editor.hint.text" };
@@ -117,13 +136,37 @@ type Gesture = {
       delta: number;
     }
   | { kind: "box"; y0: number; additive: boolean; base: string[] }
+  | {
+      kind: "stretch";
+      /** Transition id, or EDGE_IN / EDGE_OUT. */
+      id: string;
+      /** Which handle: "end" lengthens to the right, "start" to the left. */
+      handle: "start" | "end";
+      /** 2 for a transition (both halves move), 1 for an edge fade. */
+      sides: 1 | 2;
+      dur0: number;
+      dur: number;
+      lim: { min: number; max: number };
+      /** The chip as drawn at the press. */
+      box0: ChipBox;
+      /** Shift held: single frames instead of 0.1 s steps. */
+      fine: boolean;
+    }
 );
 
 /** What a drag in progress draws. */
 type DragView =
   | { kind: "move"; ids: Set<string>; dx: number; dy: number; target: string; ok: boolean; snapAt: number | null }
   | { kind: "trim"; draft: Project; snapAt: number | null }
-  | { kind: "box"; x0: number; x1: number; y0: number; y1: number };
+  | { kind: "box"; x0: number; x1: number; y0: number; y1: number }
+  | { kind: "stretch"; id: string; box: ChipBox; live: string; snapAt: null };
+
+/** A Transitions-pane tile being dragged: its kind, the cut it would land on, the pointer (client px / scale). */
+interface TransDropView {
+  kind: string;
+  target: TransTarget | null;
+  pt: { x: number; y: number } | null;
+}
 
 interface MenuState {
   anchor: MenuAnchor;
@@ -194,6 +237,13 @@ function nearestBoundary(p: Project, trackId: string, frame: number): number {
   return best;
 }
 
+/** Whether two drop targets are the same cut / edge. */
+function sameTarget(a: TransTarget | null, b: TransTarget | null): boolean {
+  if (!a || !b) return a === b;
+  if (a.type === "cut" && b.type === "cut") return a.a === b.a;
+  return a.type === "edge" && b.type === "edge" && a.side === b.side && a.became === b.became;
+}
+
 export function Timeline() {
   const { t } = useT();
   const project = useEditor((s) => s.project) as Project;
@@ -206,6 +256,8 @@ export function Timeline() {
   const [drag, setDrag] = useState<DragView | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [drop, setDrop] = useState<{ trackId: string; ok: boolean; x: number } | null>(null);
+  const [transDrop, setTransDrop] = useState<TransDropView | null>(null);
+  const { lang } = useT();
   const section = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -364,6 +416,23 @@ export function Timeline() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [drag, cancelGesture]);
 
+  // A transition tile drag: the markers show from its start to its end, wherever the pointer is.
+  useEffect(() => {
+    const onStart = (e: globalThis.DragEvent) => {
+      const d = hasTransDrag(e.dataTransfer) ? draggingTrans() : null;
+      if (d) setTransDrop({ kind: d.kind, target: null, pt: null });
+    };
+    const onEnd = () => setTransDrop(null);
+    window.addEventListener("dragstart", onStart);
+    window.addEventListener("dragend", onEnd);
+    window.addEventListener("drop", onEnd);
+    return () => {
+      window.removeEventListener("dragstart", onStart);
+      window.removeEventListener("dragend", onEnd);
+      window.removeEventListener("drop", onEnd);
+    };
+  }, []);
+
   // --- ruler: seek --------------------------------------------------------------------------
   const seekTo = (clientX: number) => {
     const s = ed();
@@ -398,6 +467,27 @@ export function Timeline() {
       lastX: e.clientX,
       lastY: e.clientY,
     };
+    const chipEl = el.closest<HTMLElement>("[data-trans]");
+    if (chipEl) {
+      const id = chipEl.dataset.trans ?? "";
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod || e.shiftKey) {
+        s.select([id], mod ? "toggle" : "add");
+        return;
+      }
+      const handle = el.closest<HTMLElement>("[data-stretch]")?.dataset.stretch;
+      if (!s.selection.includes(id) || s.selection.length > 1) s.select([id], "set");
+      if ((handle !== "start" && handle !== "end") || mainTrack(p)?.locked) return;
+      const st = stretchStart(p, id, handle);
+      if (!st) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      // The preview shows the window's middle while the length changes.
+      s.pause();
+      s.setPlayhead(st.mid);
+      gesture.current = { ...base, started: true, kind: "stretch", id, handle, sides: st.sides, dur0: st.dur, dur: st.dur, lim: st.lim, box0: st.box, fine: e.shiftKey };
+      setDrag({ kind: "stretch", id, box: st.box, live: lenText(st.dur, srcRate(p), lang), snapAt: null });
+      return;
+    }
     const blockEl = el.closest<HTMLElement>("[data-item]");
     if (!blockEl) {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -497,6 +587,23 @@ export function Timeline() {
       return;
     }
     const raw = frameAtX(laneX(g.lastX), s.scrollX, p.fps, s.zoom) - g.startFrame;
+    if (g.kind === "stretch") {
+      const ppf = s.zoom / p.fps;
+      const moved = raw * ppf;
+      const rate = srcRate(p);
+      const step = g.fine ? 1 : Math.max(1, Math.round(0.1 * rate));
+      const r = stretchDur(g.dur0, g.handle === "end" ? moved : -moved, ppf, step, g.lim, g.sides);
+      g.dur = r.dur;
+      // The handle stays under the pointer: the chip grows by what the pointer moved (both sides
+      // for a transition, centred on its cut), clamped where the limits stop it.
+      const b = g.box0;
+      let box: ChipBox;
+      if (g.sides === 2) box = { ...b, left: b.left - r.grow, width: Math.max(0, b.width + 2 * r.grow) };
+      else if (g.id === EDGE_IN) box = { ...b, width: Math.max(0, b.width + r.grow) };
+      else box = { ...b, left: b.left - r.grow, width: Math.max(0, b.width + r.grow) };
+      setDrag({ kind: "stretch", id: g.id, box, live: lenText(r.dur, rate, lang), snapAt: null });
+      return;
+    }
     if (g.kind === "trim") {
       const at = (g.edge === "start" ? g.item.start : itemEnd(g.item)) + raw;
       let delta = Math.round(raw);
@@ -561,6 +668,11 @@ export function Timeline() {
     if (!g || e.pointerId !== g.pointerId) return;
     g.lastX = e.clientX;
     g.lastY = e.clientY;
+    if (g.kind === "stretch") {
+      g.fine = e.shiftKey;
+      follow(g);
+      return;
+    }
     if (!g.started) {
       const sc = scale();
       if (Math.hypot((e.clientX - g.startX) / sc, (e.clientY - g.startY) / sc) <= DRAG_PX) return;
@@ -585,18 +697,80 @@ export function Timeline() {
       s.apply((p) => moveItems(p, s.ctx, ids, g.delta, ids.length === 1 ? g.target : undefined));
     } else if (g.kind === "trim" && g.delta !== 0) {
       s.apply((p) => trimItem(p, s.ctx, g.item.id, g.edge, g.delta));
+    } else if (g.kind === "stretch" && g.dur !== g.dur0) {
+      if (g.id === EDGE_IN || g.id === EDGE_OUT) s.setEdgeFade(g.id === EDGE_IN ? "in" : "out", g.dur);
+      else s.setTransitionDur(g.id, g.dur);
     }
   };
 
   // Enter / Space on a focused block selects it (Ctrl toggles, Shift adds).
   // Enter selects a focused block; Space stays play / pause (keys.ts).
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const chip = (e.target as HTMLElement).closest<HTMLElement>("[data-trans]");
+    if (chip) {
+      onChipKey(e, chip.dataset.trans ?? "");
+      return;
+    }
     if (e.key !== "Enter") return;
     const id = (e.target as HTMLElement).closest<HTMLElement>("[data-item]")?.dataset.item;
     if (!id) return;
     e.preventDefault();
     e.stopPropagation();
     ed().select([id], e.ctrlKey || e.metaKey ? "toggle" : e.shiftKey ? "add" : "set");
+  };
+
+  /** A focused chip: Enter selects it; Delete / Backspace (Shift too) removes it, focus to the clip after its cut. */
+  const onChipKey = (e: KeyboardEvent<HTMLDivElement>, id: string) => {
+    const mods = e.ctrlKey || e.metaKey ? "toggle" : e.shiftKey ? "add" : "set";
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      ed().select([id], mods);
+      return;
+    }
+    if (e.key !== "Delete" && e.key !== "Backspace") return;
+    // Ours, not the editor's Delete (which would delete the selected clips).
+    e.preventDefault();
+    e.stopPropagation();
+    const p = ed().project;
+    if (!p || mainTrack(p)?.locked) return;
+    const order = mainOrder(p);
+    let next: string | undefined;
+    if (id === EDGE_IN) next = order[0]?.id;
+    else if (id === EDGE_OUT) next = order[order.length - 1]?.id;
+    else {
+      const a = p.transitions.find((x) => x.id === id)?.a;
+      const i = order.findIndex((it) => it.id === a);
+      next = order[i + 1]?.id;
+    }
+    const target = next ? section.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(next)}"]`) : null;
+    (target ?? section.current)?.focus({ preventScroll: true });
+    removeTransition(id);
+  };
+
+  /** A press on a selected chip's handle: what the stretch starts from, or null. */
+  const stretchStart = (p: Project, id: string, handle: "start" | "end") => {
+    const s = ed();
+    const zoomNow = s.zoom;
+    const px = (f: number) => framesToPx(f, p.fps, zoomNow);
+    if (id === EDGE_IN || id === EDGE_OUT) {
+      const side = id === EDGE_IN ? "in" : "out";
+      if ((side === "in" && handle !== "end") || (side === "out" && handle !== "start")) return null;
+      const dur = side === "in" ? p.fadeIn : p.fadeOut;
+      const lim = s.limitsFor(id);
+      if (dur === null || !lim) return null;
+      const w = edgeWindows(p)[side];
+      const end = mainEnd(p);
+      const box = side === "in" ? edgeChipBox("in", 0, w ? px(w.f1 - w.f0) : 0) : edgeChipBox("out", px(end), w ? px(w.f1 - w.f0) : 0);
+      const mid = w ? Math.floor((w.f0 + w.f1) / 2) : side === "in" ? 0 : end;
+      return { dur, lim, box, sides: 1 as const, mid };
+    }
+    const tr = p.transitions.find((x) => x.id === id);
+    const w = tr ? transitionWindow(p, tr) : null;
+    if (!tr || !w) return null;
+    const lim = transitionLimits(p, s.ctx, id);
+    if (lim.max < lim.min) return null;
+    return { dur: tr.dur, lim, box: chipBox(px(w.w0), px(w.w1)), sides: 2 as const, mid: Math.floor((w.w0 + w.w1) / 2) };
   };
 
   // --- menus --------------------------------------------------------------------------------
@@ -637,6 +811,17 @@ export function Timeline() {
     ];
   };
 
+  /** A chip's menu: Use on every cut, then Remove transition alone below the menu's line. */
+  const chipMenu = (id: string): MenuEntry[] => {
+    const p = ed().project;
+    const locked = !p || (mainTrack(p)?.locked ?? false);
+    const edge = id === EDGE_IN || id === EDGE_OUT;
+    return [
+      ...(edge ? [] : [{ label: t("editor.trans.useAll"), icon: CopyCheck, disabled: locked, onSelect: () => useOnEveryCut(id) }]),
+      { label: t("editor.trans.remove"), icon: Trash2, danger: true, disabled: locked, onSelect: () => removeTransition(id) },
+    ];
+  };
+
   const trackMenu = (tr: Track): MenuEntry[] => {
     const p = ed().project;
     return [
@@ -657,6 +842,13 @@ export function Timeline() {
     if (!p) return;
     const sc = scale();
     const anchor = { x: e.clientX / sc, y: e.clientY / sc };
+    const chipEl = el.closest<HTMLElement>("[data-trans]");
+    const chipId = chipEl?.dataset.trans;
+    if (chipEl && chipId) {
+      if (!ed().selection.includes(chipId)) ed().select([chipId], "set");
+      setMenu({ anchor, label: t("editor.trans.menu"), items: chipMenu(chipId), back: chipEl });
+      return;
+    }
     const blockEl = el.closest<HTMLElement>("[data-item]");
     const id = blockEl?.dataset.item;
     if (id && itemById(p, id)) {
@@ -721,7 +913,43 @@ export function Timeline() {
     return { track: tr, ok, frame: tr.main ? nearestBoundary(p, tr.id, free) : free };
   };
 
+  /** A transition tile over the timeline: the cut it would land on (none when MEDIA 1 is locked). */
+  const transOver = (e: DragEvent<HTMLDivElement>) => {
+    const s = ed();
+    const p = s.project;
+    const d = draggingTrans();
+    if (!p || !d) return;
+    const sc = scale();
+    const pt = { x: e.clientX / sc, y: e.clientY / sc };
+    const locked = mainTrack(p)?.locked ?? false;
+    const x = laneX(e.clientX);
+    const target = locked || x < 0 ? null : transDropTarget(p, x + s.scrollX, s.zoom / p.fps, d.kind);
+    if (target) e.preventDefault();
+    e.dataTransfer.dropEffect = target ? "copy" : "none";
+    setTransDrop((cur) =>
+      cur && cur.kind === d.kind && sameTarget(cur.target, target) && cur.pt && Math.abs(cur.pt.x - pt.x) < 1 && Math.abs(cur.pt.y - pt.y) < 1
+        ? cur
+        : { kind: d.kind, target, pt },
+    );
+  };
+
+  const transDropped = (e: DragEvent<HTMLDivElement>) => {
+    const s = ed();
+    const p = s.project;
+    const d = readTransDrag(e.dataTransfer);
+    setTransDrop(null);
+    if (!p || !d) return;
+    e.preventDefault();
+    if (mainTrack(p)?.locked) return;
+    const x = laneX(e.clientX);
+    const target = x < 0 ? null : transDropTarget(p, x + s.scrollX, s.zoom / p.fps, d.kind);
+    if (!target) return;
+    if (target.type === "edge") applyEdgeFade(target.side, target.became);
+    else addTransitionAt(target.a, d.kind);
+  };
+
   const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (hasTransDrag(e.dataTransfer)) return transOver(e);
     if (!hasClipDrag(e.dataTransfer)) return;
     const d = dropAt(e.clientX, e.clientY, draggingClip()?.as ?? null);
     if (!d) {
@@ -735,6 +963,7 @@ export function Timeline() {
   };
 
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (hasTransDrag(e.dataTransfer)) return transDropped(e);
     setDrop(null);
     const clip = readClipDrag(e.dataTransfer);
     if (!clip) return;
@@ -744,11 +973,121 @@ export function Timeline() {
     ed().insertClip(clip.clipId, d.track.id, d.frame);
   };
 
+  // --- transition chips ---------------------------------------------------------------------
+  /**
+   * The MEDIA 1 chips: after each clip the chip on its end cut (so Tab reaches it right after the
+   * clip), the fade in before the first clip, the fade out after the last; and which clips have a
+   * chip on their end / start cut (their end tab keeps to the top 40 px).
+   */
+  function renderChips() {
+    const p = view;
+    const order = mainOrder(p);
+    const rate = srcRate(p);
+    const px = (f: number) => framesToPx(f, fps, zoom);
+    const locked = mainTrack(p)?.locked ?? false;
+    const after = new Map<string, JSX.Element>();
+    const ends = new Set<string>();
+    const starts = new Set<string>();
+    const nameOf = (it: Item | undefined) => (it ? sourceName(it) : "");
+    const live = drag?.kind === "stretch" ? drag : null;
+    const dimmed = (ids: (string | undefined)[]) => !!moving && ids.some((id) => id !== undefined && moving.ids.has(id));
+    for (const tr of p.transitions) {
+      const w = transitionWindow(p, tr);
+      if (!w) continue;
+      const i = order.findIndex((it) => it.id === tr.a);
+      const a = order[i];
+      const b = order[i + 1];
+      ends.add(tr.a);
+      if (b) starts.add(b.id);
+      const box = live?.id === tr.id ? live.box : chipBox(px(w.w0), px(w.w1));
+      after.set(
+        tr.a,
+        <TransitionChip
+          key={tr.id}
+          id={tr.id}
+          kind={tr.kind}
+          box={box}
+          label={t("editor.trans.chip", { kind: kindName(tr.kind, lang), len: lenText(tr.dur, rate, lang), a: nameOf(a), b: nameOf(b) })}
+          selected={selected.has(tr.id)}
+          locked={locked}
+          dim={dimmed([a?.id, b?.id])}
+          live={live?.id === tr.id ? live.live : null}
+        />,
+      );
+    }
+    const edges = edgeWindows(p);
+    const end = order.length ? itemEnd(order[order.length - 1]) : 0;
+    const edgeChip = (side: "in" | "out") => {
+      const value = side === "in" ? p.fadeIn : p.fadeOut;
+      if (value === null || !order.length) return null;
+      const id = side === "in" ? EDGE_IN : EDGE_OUT;
+      const w = edges[side];
+      const len = w ? px(w.f1 - w.f0) : 0;
+      const box = live?.id === id ? live.box : edgeChipBox(side, side === "in" ? 0 : px(end), len);
+      if (side === "in") starts.add(order[0].id);
+      else ends.add(order[order.length - 1].id);
+      return (
+        <TransitionChip
+          key={id}
+          id={id}
+          kind={id}
+          edge={side}
+          box={box}
+          label={t("editor.trans.chipEdge", { kind: kindName(id, lang), len: lenText(value, rate, lang) })}
+          selected={selected.has(id)}
+          locked={locked}
+          inert={!w}
+          dim={dimmed([side === "in" ? order[0].id : order[order.length - 1].id])}
+          live={live?.id === id ? live.live : null}
+        />
+      );
+    };
+    return { after, ends, starts, edgeIn: edgeChip("in"), edgeOut: edgeChip("out") };
+  }
+
+  /** While a tile is dragged: a marker on every cut (and the start / end), the glow and ghost chip on the target. */
+  function renderDropMarks() {
+    if (!transDrop) return null;
+    const p = view;
+    const order = mainOrder(p);
+    if (!order.length || mainTrack(p)?.locked) return null;
+    const rate = srcRate(p);
+    const px = (f: number) => framesToPx(f, fps, zoom);
+    const end = itemEnd(order[order.length - 1]);
+    const target = transDrop.target;
+    const marks = [
+      { key: "start", frame: 0, on: target?.type === "edge" && target.side === "in" },
+      ...cuts(p).map((c) => ({ key: c.a, frame: c.frame, on: target?.type === "cut" && target.a === c.a })),
+      { key: "end", frame: end, on: target?.type === "edge" && target.side === "out" },
+    ];
+    let ghost: ChipBox | null = null;
+    if (target?.type === "cut") {
+      const lim = transitionLimits(p, ctx, target.a, transDrop.kind);
+      const dur = Math.max(lim.min, Math.min(lim.max, transDefaultFrames(transDrop.kind, rate)));
+      ghost = chipBox(px(target.frame - Math.floor(dur / 2)), px(target.frame - Math.floor(dur / 2) + dur));
+    } else if (target?.type === "edge") {
+      const cur = target.side === "in" ? p.fadeIn : p.fadeOut;
+      const dur = Math.min(cur ?? edgeDefaultFrames(target.side, rate), target.side === "in" ? order[0].dur : order[order.length - 1].dur);
+      ghost = edgeChipBox(target.side, target.side === "in" ? 0 : px(end), px(dur));
+    }
+    return (
+      <>
+        {marks.map((m) => (
+          <i key={`m-${m.key}`} className={`tc-mark${m.on ? " is-on" : ""}${m.key === "start" ? " tc-mark-start" : m.key === "end" ? " tc-mark-end" : ""}`} style={{ left: px(m.frame) }} aria-hidden="true" />
+        ))}
+        {ghost ? <i className="tc-ghost" style={{ left: ghost.left, width: ghost.width }} aria-hidden="true" /> : null}
+      </>
+    );
+  }
+
   // --- render -------------------------------------------------------------------------------
   const moving = drag?.kind === "move" ? drag : null;
   const snapAt = drag && drag.kind !== "box" ? drag.snapAt : null;
   const sourceName = (it: Item) =>
     it.kind === "text" ? it.text.trim() || t("editor.text.empty") : (ctx.sources[it.clipId]?.name ?? it.clipId);
+  const trackName = (tr: Track) => (tr.role === "captions" ? t("editor.text.captionsTrack") : t(KIND_KEY[tr.kind], { n: tr.n }));
+  const chips = renderChips();
+  const dropMarks = renderDropMarks();
 
   return (
     <section
@@ -790,7 +1129,7 @@ export function Timeline() {
           onPointerDown={onPointerDown}
           onMouseDown={(e) => {
             // A pressed block does not take the focus (Space keeps playing); a field loses it.
-            if (!(e.target as HTMLElement).closest("[data-item]")) return;
+            if (!(e.target as HTMLElement).closest("[data-item], [data-trans]")) return;
             e.preventDefault();
             if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
           }}
@@ -804,7 +1143,9 @@ export function Timeline() {
           onContextMenu={onContextMenu}
           onDragOver={onDragOver}
           onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrop(null);
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            setDrop(null);
+            setTransDrop((cur) => (cur ? { ...cur, target: null, pt: null } : cur));
           }}
           onDrop={onDrop}
         >
@@ -822,7 +1163,7 @@ export function Timeline() {
                     type="button"
                     className="ed-track-name tl-track-name"
                     aria-haspopup="menu"
-                    aria-label={t("editor.trackMenuOf", { name: t(KIND_KEY[tr.kind], { n: tr.n }) })}
+                    aria-label={t("editor.trackMenuOf", { name: trackName(tr) })}
                     title={t("editor.trackMenu")}
                     onClick={(e) => openTrackMenu(e.currentTarget, tr)}
                     onKeyDown={(e) => {
@@ -833,7 +1174,7 @@ export function Timeline() {
                     }}
                     {...noMouseFocus}
                   >
-                    <bdi>{t(KIND_KEY[tr.kind], { n: tr.n })}</bdi>
+                    <bdi>{trackName(tr)}</bdi>
                   </button>
                   <button
                     type="button"
@@ -858,9 +1199,12 @@ export function Timeline() {
                 </div>
                 <div className="ed-lane" data-track={tr.id}>
                   <div className="tl-content" style={{ transform: `translateX(${-scrollX}px)` }}>
+                    {tr.main ? chips.edgeIn : null}
                     {items.map((it, i) => (
+                      <Fragment key={it.id}>
                       <Block
-                        key={it.id}
+                        chipEnd={tr.main && chips.ends.has(it.id)}
+                        chipStart={tr.main && chips.starts.has(it.id)}
                         item={it}
                         fps={fps}
                         zoom={zoom}
@@ -874,7 +1218,11 @@ export function Timeline() {
                         dy={moving?.ids.has(it.id) ? moving.dy : 0}
                         fake={fake}
                       />
+                      {tr.main ? (chips.after.get(it.id) ?? null) : null}
+                      </Fragment>
                     ))}
+                    {tr.main ? chips.edgeOut : null}
+                    {tr.main && transDrop ? dropMarks : null}
                     {drop && drop.trackId === tr.id && drop.ok ? <i className="tl-insert" style={{ left: drop.x }} /> : null}
                   </div>
                   {items.length === 0 ? (
@@ -907,6 +1255,11 @@ export function Timeline() {
         <ZoomPill />
       </div>
       {menu ? <ContextMenu anchor={menu.anchor} label={menu.label} items={menu.items} onClose={closeMenu} /> : null}
+      {transDrop?.pt && !transDrop.target ? (
+        <span className="tc-drop-label" role="status" style={{ left: transDrop.pt.x, top: transDrop.pt.y }}>
+          {t(mainTrack(project)?.locked ? "editor.trans.locked" : "editor.trans.dropHere")}
+        </span>
+      ) : null}
     </section>
   );
 }

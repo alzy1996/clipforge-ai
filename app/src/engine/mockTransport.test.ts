@@ -282,8 +282,10 @@ describe("MockTransport project.get / project.save (docs/05 §7.4)", () => {
     const ok = project(job);
     const bad = (arg: string) => ({ code: "BAD_ARGS", key: "err.bad_args", params: { arg } });
     const cases: [unknown, unknown, string][] = [
-      [{ ...ok, v: 2 }, undefined, "project"],
+      [{ ...ok, v: 3 }, undefined, "project"],
       [{ ...ok, v: "1" }, undefined, "project"],
+      [{ ...ok, v: 1.5 }, undefined, "project"],
+      [{ ...ok, v: 0 }, undefined, "project"],
       [{ ...ok, jobId: JOB_IDS.b }, undefined, "project"],
       [{ ...ok, tracks: null }, undefined, "project"],
       [{ ...ok, items: {} }, undefined, "project"],
@@ -358,5 +360,39 @@ describe("MockTransport project.get / project.save (docs/05 §7.4)", () => {
     await expect(failing.c.call("project.get", { job_id: job })).resolves.toEqual(EMPTY_PROJECT);
     const hanging = await connect({ hang: ["project.get"] });
     await expect(hanging.c.call("project.get", { job_id: job }, { timeoutMs: 60 })).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+});
+
+describe("MockTransport project versions and clip.words (docs/05 §8.2)", () => {
+  it("saves a project of any version from 1 to PROJECT_VERSION", async () => {
+    const { c } = await connect();
+    const job = JOB_IDS.vod1;
+    await expect(c.call("project.save", { job_id: job, project: project(job) })).resolves.toMatchObject({ rev: 1 });
+    await expect(c.call("project.save", { job_id: job, project: { ...project(job), v: 2 } })).resolves.toMatchObject({ rev: 2 });
+  });
+
+  it("gives the two demo clips EN / AR words inside their final span, in order; other clips none", async () => {
+    const { c } = await connect();
+    const { clips } = await c.call("clips.list", { job_id: JOB_IDS.vod1 });
+    const byId = new Map(clips.map((x) => [x.id, x]));
+    for (const id of ["c_55ebb8815734", "c_999f64053d06"]) {
+      const clip = byId.get(id);
+      expect(clip).toBeDefined();
+      const { words, captions } = await c.call("clip.words", { clip_id: id });
+      expect(words.length).toBeGreaterThan(5);
+      words.forEach((w, i) => {
+        expect(w.i).toBe(i);
+        expect(w.t1_s).toBeGreaterThan(w.t0_s);
+        expect(w.t0_s).toBeGreaterThanOrEqual(clip!.in_s);
+        expect(w.t1_s).toBeLessThanOrEqual(clip!.out_s);
+        if (i) expect(w.t0_s).toBeGreaterThanOrEqual(words[i - 1].t1_s);
+      });
+      expect(captions.words_per_line).toEqual([1, 3]);
+      expect(captions.caption_y).toEqual({ "169": 0.85, "916_A": 0.25 });
+    }
+    expect((await c.call("clip.words", { clip_id: "c_999f64053d06" })).words[0].text).toMatch(/[؀-ۿ]/);
+    const other = clips.find((x) => !["c_55ebb8815734", "c_999f64053d06"].includes(x.id))!;
+    expect((await c.call("clip.words", { clip_id: other.id })).words).toEqual([]);
+    await expect(c.call("clip.words", { clip_id: "c_nope" })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

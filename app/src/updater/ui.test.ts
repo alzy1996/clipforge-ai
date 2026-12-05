@@ -634,3 +634,11 @@ describe("update store", () => {
     expect(S().version).toBe("0.1.42");
   });
 });
+
+describe("montage export keeps the update waiting (T3)", () => {
+  it("isBusy covers every running montage phase", async () => {
+    const { isBusy } = await import("../editor/export/exportStore");
+    for (const p of ["preparing", "staging", "queued", "running"] as const) expect(isBusy(p)).toBe(true);
+    for (const p of ["idle", "done", "failed"] as const) expect(isBusy(p as never)).toBe(false);
+  });
+});

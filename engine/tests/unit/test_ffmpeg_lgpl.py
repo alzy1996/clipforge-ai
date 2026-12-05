@@ -77,3 +77,51 @@ def test_layout_c_graph_runs_in_ffmpeg(tmp_path):
     v = next(s for s in probe["streams"] if s["codec_type"] == "video")
     assert (v["width"], v["height"]) == (ow, oh)
 
+
+
+def test_montage_filters_are_lgpl_and_in_the_bundle_smoke_list():
+    """T3 (docs/05 §8.8): every filter the montage graph, its chunks, the sprite overlay and the mixer
+    use is LGPL and checked on the shipped ffmpeg by tools/win/smoke_bundle.py."""
+    import importlib.util
+    import json as _json
+
+    from clipforge_engine import mixer, timeline
+    from clipforge_engine.core import load_catalog
+    root = Path(__file__).resolve().parents[3]
+    spec = importlib.util.spec_from_file_location("smoke_bundle", root / "tools" / "win" / "smoke_bundle.py")
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    cat = load_catalog()
+    used: set[str] = set()
+    for kind in timeline.kinds_by_id(cat).values():
+        used |= _filters_in(timeline.chunk_graph(kind, 4, 30, 1, 640, 360, catalog=cat, tag="t1"))
+    lay = {"clip": "c", "srcIn": 1.0, "speed": 1.5, "crop": {"x": 0, "y": 0, "w": 640, "h": 360}}
+    part = timeline.layer_part(lay, 8, 0, 30, 1)
+    used |= _filters_in(timeline.pick_chain(part, 1080, 1920, 30, 1, "5:5:0.6:5:5:0.0", True))
+    used |= _filters_in(timeline.pick_chain(part, 1080, 1920, 30, 1, None, False))
+    used |= _filters_in(timeline.black_chain(4, 64, 64, 30, 1))
+    a = {"oversample": 4, "limit": 0.79, "attack_ms": 5, "release_ms": 50}
+    used |= _filters_in(mixer.loud_chain(-1.0, a)) | {"ebur128"}
+    used |= {"overlay", "concat", "fps", "scale", "format"}            # build_video's own tail
+    assert not used & GPL_ONLY
+    assert used <= smoke.FILTERS, sorted(used - smoke.FILTERS)
+    assert set(cat["filters"]["lgpl_new"]) <= smoke.FILTERS and set(cat["filters"]["lgpl_proven"]) <= smoke.FILTERS
+    assert set(cat["filters"]["demuxers_new"]) <= smoke.DEMUXERS
+    assert set(cat["filters"]["decoders_new"]) <= smoke.DECODERS
+    assert set(cat["filters"]["gpl_forbidden"]) <= GPL_ONLY | {"cover_rect"}
+    assert _json.loads(smoke.CATALOG.read_text(encoding="utf-8"))["schema"] == cat["schema"]
+
+
+def test_smoke_reads_xfade_names_from_ffmpeg_help():
+    import importlib.util
+    root = Path(__file__).resolve().parents[3]
+    spec = importlib.util.spec_from_file_location("smoke_bundle", root / "tools" / "win" / "smoke_bundle.py")
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    text = ("xfade AVOptions:\n   transition        <int>        ..FV....... set cross fade transition (default fade)\n"
+            "     custom          -1           ..FV....... custom transition\n"
+            "     fade            0            ..FV....... fade transition\n"
+            "     wipeleft        1            ..FV....... wipeleft transition\n"
+            "   duration          <duration>   ..FV....... set cross fade duration (default 1)\n")
+    cls = next(v for v in vars(smoke).values() if isinstance(v, type) and hasattr(v, "xfade_names"))
+    assert cls.xfade_names(text) == {"custom", "fade", "wipeleft"}

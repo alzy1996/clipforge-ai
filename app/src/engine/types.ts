@@ -360,6 +360,36 @@ export interface ExportCancelReply {
   status: "cancelled" | "cancelling";
 }
 
+// --- the montage export (docs/05 §8.8): stage the plans + sprites, then one batch on the heavy lane ---
+
+/** `export.stage {job_id}` → a folder in the engine's cache the montage's files are put into. */
+export interface ExportStageReply {
+  stage_id: string;
+}
+
+/** `export.put {stage_id, name, data, part?, parts?}`: `data` = base64 (≤ 700,000 chars); a bigger
+ *  file comes in numbered parts 0 … parts − 1, in order. `bytes` = the file's size so far. */
+export interface ExportPutReply {
+  bytes: number;
+}
+
+export interface ExportStageDropReply {
+  stage_id: string;
+  dropped: boolean;
+}
+
+/** `export.timeline {stage_id, job_id, rev, formats, out_dir}`: the stage holds plan_<fmt>.json,
+ *  gfx_<fmt>.json and its PNGs for each format. */
+export interface ExportTimelineReply {
+  batch_id: string;
+  queue_position: number;
+}
+
+export interface ExportTimelineCancelReply {
+  batch_id: string;
+  status: "cancelled" | "cancelling";
+}
+
 /** `settings.get {key}`: unset keys the app uses come back with their default and is_default: true. */
 export interface SettingsGetReply<T = unknown> {
   key: string;
@@ -394,12 +424,48 @@ export interface ProjectGetReply {
  * `project.save {job_id, project, history?, backup?}`: rev goes up by one per save. Each save replaces both
  * the project and the history (no history = none kept). `backup: true` first copies the row it replaces
  * into the engine's project_backups table (the editor asks for it when the saved project could not be
- * opened). BAD_ARGS {arg: "project" | "history" | "backup"} when the project is not a v1 project of this
- * job, history is not an object, backup is not a boolean, or their JSON passes 900 000 bytes.
+ * opened). BAD_ARGS {arg: "project" | "history" | "backup"} when the project's `v` is not an integer in
+ * 1 … PROJECT_VERSION (app/src/editor/model/types.ts; a newer project is refused) or not of this job,
+ * history is not an object, backup is not a boolean, or their JSON passes 900 000 bytes.
  */
 export interface ProjectSaveReply {
   rev: number;
   updated_at: string;
+}
+
+/** One caption word (clip.words): VOD seconds; the user's own text when they edited it. */
+export interface WordRow {
+  i: number;
+  t0_s: number;
+  t1_s: number;
+  text: string;
+}
+
+/**
+ * The job profile's caption preset as clip.words sends it (docs/05 §8.2): the profile's
+ * `tuning.captions` without its font fields, plus `caption_y` from its `vertical` block.
+ */
+export interface CaptionPresetWire {
+  words_per_line: [number, number];
+  gap_new_line_s: number;
+  hold_after_s: number;
+  min_line_s: number;
+  uppercase_en: boolean;
+  strip_chars: string;
+  colors: { text: string; current: string; outline: string };
+  size_pct: { "916": { en: number; ar: number }; "169": { en: number; ar: number } };
+  caption_y: Record<string, number>;
+}
+
+/**
+ * `clip.words {clip_id}` (docs/05 §8.2): the clip's caption words (VOD seconds), in order, hidden and
+ * empty words left out, the user's own text winning; [] when it has none. `captions` is the job
+ * profile's preset.
+ * NOT_FOUND for an unknown clip.
+ */
+export interface ClipWordsReply {
+  words: WordRow[];
+  captions: CaptionPresetWire;
 }
 
 /** Command name → [args, reply]. */
@@ -421,11 +487,20 @@ export interface CommandMap {
   "clips.list": [{ job_id: string }, ClipsListReply];
   "clip.preview": [{ clip_id: string }, ClipPreviewReply];
   "clip.preview.cancel": [{ clip_id: string }, ClipPreviewCancelReply];
+  "clip.words": [{ clip_id: string }, ClipWordsReply];
   "labels.set": [{ clip_id: string; verdict: "KEEP" | "DELETE" | "NONE" }, LabelsSetReply];
   "project.get": [{ job_id: string }, ProjectGetReply];
   "project.save": [{ job_id: string; project: unknown; history?: unknown; backup?: boolean }, ProjectSaveReply];
   "export.start": [{ clip_ids: string[]; formats: Format[]; layout: Layout916; out_dir: string }, ExportStartReply];
   "export.cancel": [{ batch_id: string }, ExportCancelReply];
+  "export.stage": [{ job_id: string }, ExportStageReply];
+  "export.put": [{ stage_id: string; name: string; data: string; part?: number; parts?: number }, ExportPutReply];
+  "export.stage.drop": [{ stage_id: string }, ExportStageDropReply];
+  "export.timeline": [
+    { stage_id: string; job_id: string; rev: number; formats: Format[]; out_dir: string },
+    ExportTimelineReply,
+  ];
+  "export.timeline.cancel": [{ batch_id: string }, ExportTimelineCancelReply];
   "settings.get": [{ key: string }, SettingsGetReply];
   "settings.set": [{ key: string; value: unknown }, SettingsSetReply];
   "logs.export": [Record<string, never>, LogsExportReply];
@@ -527,7 +602,50 @@ export interface ExportFailedEvent extends WireError {
   batch_id: string;
 }
 
-/** Every 5 s, idle too: the "engine alive" signal. stage is "export" during an export batch. */
+/** Montage export events (docs/05 §8.8): their own names, so T2's per-clip rows are never touched. */
+export type TimelineExportStage = "audio" | "video" | "qc";
+
+export interface TimelineProgressEvent {
+  batch_id: string;
+  /** null while the sound (shared by both formats) is mixed. */
+  format: Format | null;
+  stage: TimelineExportStage;
+  files_done: number;
+  files_total: number;
+  file_pct: number;
+  overall_pct: number;
+}
+
+export interface TimelineFileEvent {
+  batch_id: string;
+  format: Format;
+  path: string | null;
+  frames: number | null;
+  duration_s: number | null;
+  lufs: number | null;
+  true_peak_db: number | null;
+  qc_pass: boolean;
+  encoder: string | null;
+  size_bytes: number | null;
+  /** The file failed (path null) or its check failed (QC_FAILED {what}). */
+  error: WireError | null;
+}
+
+export interface TimelineDoneEvent {
+  batch_id: string;
+  out_dir: string;
+  files_ok: number;
+  files_failed: number;
+  /** Parts whose source timestamps were not steady (the timestamp frame pick was used). */
+  timestamp_parts?: number;
+}
+
+export interface TimelineFailedEvent extends WireError {
+  batch_id: string;
+}
+
+/** Every 5 s, idle too: the "engine alive" signal. stage is "export" during an export batch
+ *  (a clip export or a montage export: batch_id names it). */
 export interface HeartbeatEvent {
   job_id?: string | null;
   batch_id?: string | null;
@@ -549,6 +667,10 @@ export interface EventMap {
   "export.file": ExportFileEvent;
   "export.done": ExportDoneEvent;
   "export.failed": ExportFailedEvent;
+  "export.timeline.progress": TimelineProgressEvent;
+  "export.timeline.file": TimelineFileEvent;
+  "export.timeline.done": TimelineDoneEvent;
+  "export.timeline.failed": TimelineFailedEvent;
   "engine.heartbeat": HeartbeatEvent;
 }
 
