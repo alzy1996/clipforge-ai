@@ -1,0 +1,232 @@
+/* The montage export card and the Export button's chip (docs/05 §8.8 "App side"). Logical
+   properties only: the card mirrors in Arabic; the stills (pictures) never do. */
+.mx-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: start end;
+  padding: 72px 16px 16px;
+}
+.mx-card {
+  position: relative;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 96px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--ed-panel, #18191b);
+  color: var(--ed-ink, #f2f3f5);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+  outline: none;
+}
+.mx-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mx-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+.mx-formats {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mx-formats legend,
+.mx-label {
+  margin-block-end: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ed-ink-2, #c3c4c6);
+}
+.mx-format-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+}
+.mx-format {
+  flex: 1 1 0;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--ed-field, #212224);
+  color: inherit;
+  cursor: pointer;
+  text-align: center;
+}
+.mx-format.is-on {
+  border-color: var(--ed-focus, #b48cff);
+}
+.mx-format:focus-visible {
+  outline: 2px solid var(--ed-focus, #b48cff);
+  outline-offset: 2px;
+}
+.mx-format small {
+  font-size: 12px;
+  color: var(--ed-ink-3, #8f9294);
+}
+.mx-format-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+.mx-still {
+  display: block;
+  border-radius: 6px;
+  background: #000;
+}
+.mx-folder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+}
+.mx-folder .mx-label {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.mx-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.mx-notes {
+  margin: 0;
+  padding-inline-start: 18px;
+  font-size: 13px;
+  color: var(--ed-ink-2, #c3c4c6);
+}
+.mx-notes li + li {
+  margin-block-start: 4px;
+}
+.mx-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ed-ink-2, #c3c4c6);
+}
+.mx-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.mx-actions .btn {
+  min-height: 44px;
+}
+.mx-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 120px;
+}
+.mx-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mx-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+}
+.mx-line.is-ok svg {
+  color: var(--ed-green, #5bff93);
+}
+.mx-line.is-error svg {
+  color: #ff6b6b;
+}
+.mx-code {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--ed-ink-3, #8f9294);
+}
+.mx-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+.mx-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mx-files li small {
+  margin-inline-start: auto;
+  color: var(--ed-ink-3, #8f9294);
+}
+.mx-files li.is-error svg {
+  color: #ff6b6b;
+}
+/* T6: the file was rendered once more after a failed check (its own line under the file). */
+.mx-files li {
+  flex-wrap: wrap;
+}
+.mx-files li small.mx-redo {
+  flex-basis: 100%;
+  margin-inline-start: 24px;
+}
+/* T6: a row per format while the export runs: name · bar · state. */
+.mx-fmt-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.mx-fmt-rows li {
+  display: grid;
+  grid-template-columns: minmax(64px, auto) minmax(0, 1fr) minmax(56px, auto);
+  align-items: center;
+  gap: 10px;
+  color: var(--ed-ink-2, #c3c4c6);
+}
+.mx-fmt-rows li.is-now {
+  color: var(--ed-ink, #f2f3f5);
+}
+.mx-fmt-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mx-fmt-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The chip on the Export button while a montage export runs: "Exporting 42 %". */
+.ed-export.is-exporting {
+  font-variant-numeric: tabular-nums;
+}
+/* The app's own buttons in the cards (export and Auto Montage): editor.css gives every .ed button the
+   text colour around it, which left the primary button's label white on white. */
+.ed .mx-card .btn {
+  font: revert-layer;
+  color: revert-layer;
+}

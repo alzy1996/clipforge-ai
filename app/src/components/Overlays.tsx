@@ -1,13 +1,15 @@
 /**
  * Global feedback (docs/03 §7): one toast at a time (bottom centre, 4 s; with an action 5 s),
  * confirm dialogs for destructive actions only, and the engine banner (stopped / restarting /
- * not responding).
+ * not responding; while an update installs, its "restarts by itself" line instead).
  */
+import { MiddleText } from "./MiddleText";
 import { CircleCheck, CircleX, Info, OctagonExclamationPoint, RotateCcw, TriangleExclamationPoint, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n/useT";
 import { restartEngine } from "../state/actions";
 import { useApp } from "../state/store";
+import { useUpdates } from "../updater/store";
 import { Banner, Button, Icon, IconButton, Spinner, cx } from "./ui";
 
 const TOAST_ICON = { ok: CircleCheck, error: CircleX, warn: TriangleExclamationPoint, info: Info } as const;
@@ -38,7 +40,7 @@ export function ToastHost() {
           <Icon as={TOAST_ICON[toast.tone]} size={18} className={TOAST_COLOR[toast.tone]} />
           <div className="min-w-0">
             <p>{tx(toast.msg)}</p>
-            {toast.detail ? <p className="t-meta ltr text-text-3">{tx(toast.detail)}</p> : null}
+            {toast.detail ? <MiddleText text={tx(toast.detail)} className="t-meta text-text-3" /> : null}
           </div>
           {toast.action ? (
             <Button
@@ -93,7 +95,7 @@ export function ConfirmHost() {
           {tx(c.title)}
         </h2>
         {c.body ? (
-          <p id="dlg-body" className="text-text-2">
+          <p id="dlg-body" className="text-balance text-text-2">
             {tx(c.body)}
           </p>
         ) : null}
@@ -109,7 +111,6 @@ export function ConfirmHost() {
           </Button>
           <Button
             variant={c.danger ? "danger" : "primary"}
-            className={c.danger ? undefined : "h-9"}
             onClick={() => {
               close();
               c.onConfirm(checked);
@@ -128,7 +129,23 @@ export function EngineBanner() {
   const { t } = useT();
   const engine = useApp((s) => s.engine);
   const booted = useApp((s) => s.booted);
+  // The update stops the engine on purpose before its installer runs: no "Engine stopped" and no
+  // Restart then, only what happens next.
+  const installing = useUpdates((u) => u.state.status === "installing");
   if (!booted) return null;
+
+  if (installing) {
+    return (
+      <div className="px-4 pt-3">
+        <Banner tone="info" icon={null} live>
+          <span className="flex items-center gap-3">
+            <Spinner />
+            {t("updates.installing")}
+          </span>
+        </Banner>
+      </div>
+    );
+  }
 
   if (engine.state === "stopped") {
     return (
@@ -137,7 +154,7 @@ export function EngineBanner() {
           tone="error"
           icon={OctagonExclamationPoint}
           actions={
-            <Button icon={RotateCcw} onClick={() => void restartEngine()}>
+            <Button variant="primary" icon={RotateCcw} onClick={() => void restartEngine()}>
               {t("action.restart")}
             </Button>
           }

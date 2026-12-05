@@ -1,0 +1,391 @@
+{
+  "schema": "clipforge.catalog/1",
+  "_note": "One catalog for app and engine (docs/05 §8.2): transition and text-animation kinds, their defaults and limits, and the FFmpeg filter lists. The engine reads it with importlib.resources; the app imports this same file through vite. Seconds here; the app turns them into frames at the recording's exact rate (round(s × num / den)).",
+  "transitions": {
+    "min_s": 0.1,
+    "min_frames": 2,
+    "max_s": 3.0,
+    "groups": ["soft", "fast", "moves", "shapes"],
+    "kinds": [
+      {"id": "fade",        "family": "fade",      "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:fade",        "psnr": "G1", "handles": true},
+      {"id": "fadegrays",   "family": "fadegrays", "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:fadegrays",   "psnr": "G1", "handles": true},
+      {"id": "dipBlack",    "family": "dipBlack",  "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:fadeblack",   "psnr": "G1", "handles": true},
+      {"id": "dipWhite",    "family": "dipWhite",  "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:fadewhite",   "psnr": "G1", "handles": true},
+      {"id": "flash",       "family": "flash",     "dir": null,    "default_s": 0.3, "max_s": 3.0, "export": "flash",             "psnr": "G1", "handles": false},
+      {"id": "wipeL",       "family": "wipe",      "dir": "left",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:wipeleft",    "psnr": "G3", "handles": true},
+      {"id": "wipeR",       "family": "wipe",      "dir": "right", "default_s": 0.4, "max_s": 3.0, "export": "xfade:wiperight",   "psnr": "G3", "handles": true},
+      {"id": "wipeU",       "family": "wipe",      "dir": "up",    "default_s": 0.4, "max_s": 3.0, "export": "xfade:wipeup",      "psnr": "G3", "handles": true},
+      {"id": "wipeD",       "family": "wipe",      "dir": "down",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:wipedown",    "psnr": "G3", "handles": true},
+      {"id": "softWipe",    "family": "softWipe",  "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:smoothleft",  "psnr": "G2", "handles": true},
+      {"id": "pushL",       "family": "push",      "dir": "left",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:slideleft",   "psnr": "G3", "handles": true},
+      {"id": "pushR",       "family": "push",      "dir": "right", "default_s": 0.4, "max_s": 3.0, "export": "xfade:slideright",  "psnr": "G3", "handles": true},
+      {"id": "pushU",       "family": "push",      "dir": "up",    "default_s": 0.4, "max_s": 3.0, "export": "xfade:slideup",     "psnr": "G3", "handles": true},
+      {"id": "pushD",       "family": "push",      "dir": "down",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:slidedown",   "psnr": "G3", "handles": true},
+      {"id": "slideL",      "family": "slide",     "dir": "left",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:coverleft",   "psnr": "G3", "handles": true},
+      {"id": "slideR",      "family": "slide",     "dir": "right", "default_s": 0.4, "max_s": 3.0, "export": "xfade:coverright",  "psnr": "G3", "handles": true},
+      {"id": "slideU",      "family": "slide",     "dir": "up",    "default_s": 0.4, "max_s": 3.0, "export": "xfade:coverup",     "psnr": "G3", "handles": true},
+      {"id": "slideD",      "family": "slide",     "dir": "down",  "default_s": 0.4, "max_s": 3.0, "export": "xfade:coverdown",   "psnr": "G3", "handles": true},
+      {"id": "zoomIn",      "family": "zoom",      "dir": "in",    "default_s": 0.5, "max_s": 3.0, "export": "xfade:zoomin",      "psnr": "G1", "handles": true},
+      {"id": "zoomOut",     "family": "zoom",      "dir": "out",   "default_s": 0.5, "max_s": 1.0, "export": "zoomout",           "psnr": "G1", "handles": true},
+      {"id": "circleOpen",  "family": "circle",    "dir": "open",  "default_s": 0.5, "max_s": 3.0, "export": "xfade:circleopen",  "psnr": "G2", "handles": true},
+      {"id": "circleClose", "family": "circle",    "dir": "close", "default_s": 0.5, "max_s": 3.0, "export": "xfade:circleclose", "psnr": "G2", "handles": true},
+      {"id": "clock",       "family": "clock",     "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:radial",      "psnr": "G2", "handles": true},
+      {"id": "pixelate",    "family": "pixelate",  "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:pixelize",    "psnr": "G1", "handles": true},
+      {"id": "blur",        "family": "blur",      "dir": null,    "default_s": 0.5, "max_s": 3.0, "export": "xfade:hblur",       "psnr": "G2", "handles": true},
+      {"id": "whipL",       "family": "whip",      "dir": "left",  "default_s": 0.3, "max_s": 3.0, "export": "whip:slideleft",    "psnr": "G2", "handles": true},
+      {"id": "whipR",       "family": "whip",      "dir": "right", "default_s": 0.3, "max_s": 3.0, "export": "whip:slideright",   "psnr": "G2", "handles": true}
+    ],
+    "edge": {
+      "in":  {"default_s": 0.5, "export": "xfade:fade"},
+      "out": {"default_s": 1.0, "export": "xfade:fade"}
+    },
+    "tiles": [
+      {"family": "fade",      "group": "soft",   "kinds": ["fade"]},
+      {"family": "dipBlack",  "group": "soft",   "kinds": ["dipBlack"]},
+      {"family": "edgeIn",    "group": "soft",   "kinds": [], "edge": "in"},
+      {"family": "edgeOut",   "group": "soft",   "kinds": [], "edge": "out"},
+      {"family": "dipWhite",  "group": "soft",   "kinds": ["dipWhite"]},
+      {"family": "fadegrays", "group": "soft",   "kinds": ["fadegrays"]},
+      {"family": "whip",      "group": "fast",   "kinds": ["whipL", "whipR"]},
+      {"family": "zoom",      "group": "fast",   "kinds": ["zoomIn", "zoomOut"]},
+      {"family": "flash",     "group": "fast",   "kinds": ["flash"]},
+      {"family": "wipe",      "group": "moves",  "kinds": ["wipeL", "wipeR", "wipeU", "wipeD"]},
+      {"family": "push",      "group": "moves",  "kinds": ["pushL", "pushR", "pushU", "pushD"]},
+      {"family": "slide",     "group": "moves",  "kinds": ["slideL", "slideR", "slideU", "slideD"]},
+      {"family": "softWipe",  "group": "moves",  "kinds": ["softWipe"]},
+      {"family": "circle",    "group": "shapes", "kinds": ["circleOpen", "circleClose"]},
+      {"family": "clock",     "group": "shapes", "kinds": ["clock"]},
+      {"family": "pixelate",  "group": "shapes", "kinds": ["pixelate"]},
+      {"family": "blur",      "group": "shapes", "kinds": ["blur"]}
+    ],
+    "default_kind": "fade",
+    "whip_blur_frac": 0.045,
+    "flash_color": "#FFFFFF"
+  },
+  "text_anims": {
+    "min_frames": 2,
+    "pop_s": 0.2,
+    "kinetic_read_s": 0.5,
+    "kinds": [
+      {"id": "fade",       "family": "fade",       "dir": null,    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "pop",        "family": "pop",        "dir": null,    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "typewriter", "family": "typewriter", "dir": null,    "in": true, "out": true,  "default_s": 1.0},
+      {"id": "slideUp",    "family": "slide",      "dir": "up",    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "slideDown",  "family": "slide",      "dir": "down",  "in": true, "out": true,  "default_s": 0.4},
+      {"id": "slideLeft",  "family": "slide",      "dir": "left",  "in": true, "out": true,  "default_s": 0.4},
+      {"id": "slideRight", "family": "slide",      "dir": "right", "in": true, "out": true,  "default_s": 0.4},
+      {"id": "bounce",     "family": "bounce",     "dir": null,    "in": true, "out": true,  "default_s": 0.6},
+      {"id": "glitch",     "family": "glitch",     "dir": null,    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "zoom",       "family": "zoom",       "dir": null,    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "blur",       "family": "blur",       "dir": null,    "in": true, "out": true,  "default_s": 0.4},
+      {"id": "kinetic",    "family": "kinetic",    "dir": null,    "in": true, "out": false, "default_s": null}
+    ],
+    "tiles": [
+      {"family": "fade",       "kinds": ["fade"]},
+      {"family": "pop",        "kinds": ["pop"]},
+      {"family": "typewriter", "kinds": ["typewriter"]},
+      {"family": "slide",      "kinds": ["slideUp", "slideDown", "slideLeft", "slideRight"]},
+      {"family": "bounce",     "kinds": ["bounce"]},
+      {"family": "glitch",     "kinds": ["glitch"]},
+      {"family": "zoom",       "kinds": ["zoom"]},
+      {"family": "blur",       "kinds": ["blur"]},
+      {"family": "kinetic",    "kinds": ["kinetic"]}
+    ]
+  },
+  "text": {
+    "k916": 0.75,
+    "edge_frac": 0.015
+  },
+  "captions": {
+    "track_role": "captions",
+    "y_169": 0.85,
+    "y_916": 0.68,
+    "font": {"en": {"font": "Inter", "weight": 800}, "ar": {"font": "Cairo", "weight": 900}}
+  },
+  "effects": {
+    "_note": "T4 (docs/05 §9.1): effect items on the FX track, applied to the picture under them, never to graphics. amount 0 … 1; params are each kind's own numbers ({default, min, max}). Never automatic.",
+    "default_s": 1.0,
+    "kinds": [
+      {
+        "id": "shake",
+        "default_amount": 0.5,
+        "params": {
+          "freq": {
+            "default": 8.0,
+            "min": 1.0,
+            "max": 30.0
+          },
+          "seed": {
+            "default": 1,
+            "min": 0,
+            "max": 9999
+          }
+        }
+      },
+      {
+        "id": "blur",
+        "default_amount": 0.5,
+        "params": {}
+      },
+      {
+        "id": "glow",
+        "default_amount": 0.3,
+        "params": {
+          "threshold": {
+            "default": 0.7,
+            "min": 0.3,
+            "max": 0.95
+          }
+        }
+      },
+      {
+        "id": "rgbSplit",
+        "default_amount": 0.4,
+        "params": {}
+      }
+    ],
+    "tiles": [
+      "shake",
+      "blur",
+      "glow",
+      "rgbSplit",
+      "facecam"
+    ]
+  },
+  "looks": {
+    "_note": "10 looks as 33³ .cube files (data/looks/<id>.cube, made by looks.py). Colour = look at strength, then exposure / contrast / saturation.",
+    "size": 33,
+    "kinds": [
+      {
+        "id": "warm"
+      },
+      {
+        "id": "cool"
+      },
+      {
+        "id": "tealOrange"
+      },
+      {
+        "id": "vivid"
+      },
+      {
+        "id": "matte"
+      },
+      {
+        "id": "noir"
+      },
+      {
+        "id": "bleach"
+      },
+      {
+        "id": "sunset"
+      },
+      {
+        "id": "night"
+      },
+      {
+        "id": "helldiver"
+      }
+    ],
+    "default_strength": 1.0
+  },
+  "stickers": {
+    "_note": "Shapes the app draws into the graphics overlay (TEXT tracks). size = height as a share of the frame's shorter side at scale 1.",
+    "default_s": 2.0,
+    "size": 0.2,
+    "kinds": [
+      {
+        "id": "arrow",
+        "color": "#FFD400"
+      },
+      {
+        "id": "circle",
+        "color": "#FF3B30"
+      },
+      {
+        "id": "ring",
+        "color": "#FF3B30"
+      },
+      {
+        "id": "box",
+        "color": "#5BFF93"
+      },
+      {
+        "id": "killBadge",
+        "color": "#FFFFFF"
+      }
+    ],
+    "counts_max": 32
+  },
+  "keyframes": {
+    "max_per_prop": 64,
+    "zoom_punch": {
+      "peak": 1.25,
+      "rise_s": 0.133,
+      "end_s": 0.4,
+      "ease_rise": "out",
+      "ease_fall": "inOut"
+    }
+  },
+  "speed": {
+    "min": 0.25,
+    "max": 4.0,
+    "ramp_points_max": 32,
+    "ramp_presets": [
+      {
+        "id": "slowmoHit",
+        "points": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            0.35,
+            1.0
+          ],
+          [
+            0.5,
+            0.25
+          ],
+          [
+            0.7,
+            0.25
+          ],
+          [
+            0.85,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      {
+        "id": "speedUp",
+        "points": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            0.25,
+            2.5
+          ],
+          [
+            0.75,
+            2.5
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      {
+        "id": "rampIn",
+        "points": [
+          [
+            0.0,
+            3.0
+          ],
+          [
+            0.6,
+            3.0
+          ],
+          [
+            0.8,
+            0.5
+          ],
+          [
+            1.0,
+            0.5
+          ]
+        ]
+      }
+    ]
+  },
+  "freeze": {
+    "default_s": 1.0
+  },
+  "pip": {
+    "x": 0.86,
+    "y": 0.18,
+    "scale": 0.25,
+    "radius": 0.12
+  },
+  "import": {
+    "_note": "T5: an imported image becomes a still this long (seconds); video and audio come in at their full length.",
+    "image_default_s": 3.0
+  },
+  "music": {
+    "_note": "T5 (docs/05 §9.2): an imported song's default level sits bedLu LU under the timeline's game sound: gain_dB = clamp((L_game + bedLu) - L_music, gain_min_db, gain_max_db).",
+    "bedLu": -12,
+    "gain_min_db": -30,
+    "gain_max_db": 6
+  },
+  "duck": {
+    "_note": "T5: music / SFX under the voice, from the computed envelope (never sidechaincompress). Linear in dB between breakpoints; attack from speech onset, release after it.",
+    "db": -12,
+    "attack_s": 0.15,
+    "release_s": 0.4
+  },
+  "volume_line": {
+    "points_max": 64,
+    "db_min": -60,
+    "db_max": 6
+  },
+  "sfx": {
+    "_note": "T5: SFX made in code by sfx.py (numpy, fixed seeds, no licences, no AI). Seconds, 44.1 kHz, peak -3 dBFS, 3 variants each; ids are '<kind>_<variant>'. An added SFX's default level sits relLu LU from the timeline's game sound: gain_dB = clamp((L_game + relLu) - L_sfx, music.gain_min_db, music.gain_max_db); volume 1 when either loudness is unknown.",
+    "relLu": 0,
+    "rate": 44100,
+    "peak_dbfs": -3,
+    "variants": 3,
+    "kinds": [
+      {"id": "whoosh", "dur_s": 0.6},
+      {"id": "hit", "dur_s": 0.35},
+      {"id": "riser", "dur_s": 2.0},
+      {"id": "boom", "dur_s": 1.5}
+    ]
+  },
+  "filters": {
+    "_note": "FFmpeg names the T3 graphs use (docs/05 §8.5, §8.6, §8.8). lgpl_proven: in the shipped LGPL n8.1.3 smoke lists already; lgpl_new: LGPL, proven by T3's own [win-build] (T3) and added for T4 (§9.1 export: hflip … rgbashift, each checked by tools/win/smoke_bundle.py); gpl_forbidden: never in a graph (the shipped build has none of them).",
+    "lgpl_proven": ["avgblur", "color", "crop", "format", "fps", "overlay", "scale", "setsar", "unsharp"],
+    "lgpl_new": ["concat", "reverse", "sendcmd", "setpts", "settb", "trim", "xfade",
+                 "alphamerge", "blend", "colorchannelmixer", "hflip", "lut3d", "lutrgb", "lutyuv", "null", "rgbashift",
+                 "rotate", "split", "tpad", "vflip"],
+    "demuxers_new": ["concat", "image2"],
+    "decoders_new": ["png"],
+    "xfade_names": ["fade", "fadegrays", "fadeblack", "fadewhite", "wipeleft", "wiperight", "wipeup", "wipedown",
+                    "smoothleft", "slideleft", "slideright", "slideup", "slidedown", "coverleft", "coverright",
+                    "coverup", "coverdown", "zoomin", "circleopen", "circleclose", "radial", "pixelize", "hblur"],
+    "xfade_forbidden": ["custom", "dissolve", "wind"],
+    "gpl_forbidden": ["blackframe", "boxblur", "boxblur_opencl", "colormatrix", "cover_rect", "cropdetect", "delogo",
+                      "eq", "find_rect", "fspp", "histeq", "hqdn3d", "interlace", "kerndeint", "mcdeint",
+                      "mpdecimate", "mptestsrc", "nnedi", "owdenoise", "perspective", "phase", "pp7", "pullup",
+                      "repeatfields", "sab", "signature", "smartblur", "spp", "stereo3d", "super2xsai",
+                      "tinterlace", "uspp", "vaguedenoiser"]
+  },
+  "montage": {
+    "_note": "T6 Auto Montage (docs/05 \u00a79.3): app/src/editor/model/autoMontage.ts reads this. Seconds; the app turns them into frames at the recording's exact rate. Never adds shake, flash, zoom punch, RGB split or a speed change.",
+    "order": "score",
+    "orders": ["score", "rank", "interleave"],
+    "default_pace": "calm",
+    "default_length": "all",
+    "paces": {
+      "calm": {"window": null},
+      "fast": {"window": {"before_s": 2.5, "after_s": 1.5}}
+    },
+    "beat_snap": {"reach_s": 0.5, "min_clip_s": 3.0, "min_after_anchor_s": 1.0},
+    "transition": {"kind": "fade", "every": 3, "dur_s": 0.5},
+    "fade_in_s": 0.5,
+    "fade_out_s": 1.0,
+    "title": {"track_n": 1, "start_s": 0.0, "dur_s": 3.0, "y_169": 0.33, "at916_y": 0.40, "in": "pop", "out": "fade",
+              "key": "editor.montage.title"},
+    "music": {"track_n": 2, "fade_out_s": 2.0, "loop": false},
+    "captions": true
+  },
+  "limits": {
+    "timeline_max_inputs": 48
+  }
+}

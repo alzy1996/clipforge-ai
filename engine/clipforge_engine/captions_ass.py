@@ -21,7 +21,6 @@ from __future__ import annotations
 import functools
 import re
 import shutil
-import subprocess
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -272,7 +271,7 @@ def render_gray(ass_text: str, w: int, h: int, fonts_dir: Path, work: Path, toke
     args = media.ffmpeg_base() + ["-v", "verbose", "-f", "lavfi", "-i", f"color=black:s={w}x{h}:d=1:r=10",
                                   "-vf", burn_filter("probe.ass"), "-ss", f"{t:.2f}", "-frames:v", "1",
                                   "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"]
-    r = subprocess.run(args, cwd=work, capture_output=True, timeout=60)
+    r = token.run(args, timeout=60, cwd=work)
     log = r.stderr.decode("utf-8", "replace")
     if r.returncode != 0 or len(r.stdout) != w * h:
         raise RuntimeError(f"libass render failed: {log[-600:]}")

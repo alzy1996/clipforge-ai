@@ -90,12 +90,13 @@ How the PRD's 6 agents map to these stages (nothing is lost):
 | Engine can't outlive the app | Rust core creates a **Job Object** (`KILL_ON_JOB_CLOSE`), starts the engine with `CREATE_NO_WINDOW`, assigns it to the job **before** the `hello` handshake. The engine starts no child process before `hello` → no race. Every child the engine starts (ffmpeg, whisper worker, llama-server) inherits the job. App closes or crashes → all die. |
 | Second safety layer | stdin EOF (parent gone) → engine stops children and exits within 2 s. |
 | The app itself is NOT in the job | So a video player the user opens from ClipForge is not killed when ClipForge closes. |
-| stdout = protocol only | At start the engine keeps a private copy of fd 1 for the protocol and points fd 1 at stderr. Any stray `print` from a library goes to the log, never into the protocol. |
+| stdin / stdout = protocol only | At start (`stdio.py`, before any thread or library) the engine keeps private copies of fd 0 and fd 1 for the protocol, points fd 1 at stderr and fd 0 at NUL, and on Windows sets the process's standard input handle to NUL. Any stray `print` from a library goes to the log, never into the protocol. Nothing else can touch the command pipe. On Windows, while the main thread waits in a read of that pipe, `PeekNamedPipe` and the C runtime's `fstat(0)` on it wait until the read returns, and so does numpy's first import (measured in Windows CI run 11). In run 4 that left the first commands to load numpy unanswered (see the decision log). Children inherit NUL as stdin. |
+| Stuck command | A command still running after 120 s puts every thread's stack in the engine log, once ("Export logs" carries it). Jobs and exports run on the heavy lane, not on command threads. |
 | Logs | Engine → `logs\engine-YYYYMMDD.log` (7 days). Rust core captures engine stderr (Python tracebacks) into `logs\app-YYYYMMDD.log`. |
 | Hung engine | The engine sends `engine.heartbeat` every 5 s, idle too (§7.1). No line from the engine for 60 s → Rust core calls `TerminateJobObject` (the engine and all its children die together), creates a NEW Job Object, starts the engine again, and the job resumes (§13). 3 restarts within 60 s → the core stops trying and the app shows a Restart button. Exit code 0 (asked to stop) or 2 (start-up error, `engine.fatal`) is never restarted automatically. |
 | llama-server | Started only in DIRECTOR. `-m <model.gguf> --mmproj <mmproj.gguf> -ngl 99 --device <dGPU> --host 127.0.0.1 --port <free port> --api-key <random 32 bytes> -c 4096 --parallel 1`. `--device` names the discrete GPU from `--list-devices`, so an integrated GPU is never used (flag names checked against the pinned build in P3). Poll `/health` (timeout 120 s). `finally`: terminate → wait 5 s → kill. |
 | Whisper | P3: `<engine python> -m clipforge_engine --worker whisper <task.json>` child process (v0.1 runs WORDS in-process). Loads the model once, does all windows, writes JSON, exits → CUDA memory returned. |
-| ffmpeg / ffprobe | One subprocess per operation, args as a list (never a shell string), `-nostdin -hide_banner`, progress read from ffmpeg's own pipe. Unique exe names (review fix B3). |
+| ffmpeg / ffprobe | One subprocess per operation, args as a list (never a shell string), `-nostdin -hide_banner`, progress read from ffmpeg's own pipe. Unique exe names (review fix B3). Every child (ffmpeg, ffprobe, nvidia-smi) starts through `procs.CancelToken`: `CREATE_NO_WINDOW`, stdin NUL, cancel-aware, and at most 5 s of waiting after a kill. |
 | Work queue | **Heavy lane:** jobs + exports, one at a time (GPU). **Light lane:** proxy/thumbnail regeneration and words for a trim extension; runs between heavy steps. The UI shows the queue position: `queue_position` (from `job.start`, `job.resume`, `job.status`, `export.start`) is 0 when the item runs now and n when it is n-th in line; the UI shows "queued" only for n > 0. |
 | Cancel | Flag + terminate the current child process → stage marked `cancelled`, partial files deleted. |
 | Resume | Each stage writes its artifact to `tmp\` then renames it into place (atomic) and records a `stage_runs` row. On restart, finished stages with a valid artifact are skipped. |
@@ -430,7 +431,7 @@ DIRECTOR (P3)
 
 ## 7. IPC protocol (app ⇄ engine)
 
-One JSON object per line · UTF-8 · `\n` · ≤ 1 MiB per line · `"v": 1` on every message.
+One JSON object per line · UTF-8 · `\n` · ≤ 1 MiB per line · `"v": 1` on every message. A longer line is skipped unread and answered `LINE_TOO_LONG {max_bytes}` with the request's `id` when its first 256 bytes carry one (else `id: null`); the app never sends one (its client refuses it at once with the same code).
 
 ```json
 {"v":1,"id":"c17","cmd":"job.start","args":{"vod_id":"v_3f2a9c1e0b7d","mode":"both","formats":["16x9","9x16"],"caption_lang":"auto"}}
@@ -448,8 +449,8 @@ The four lines are, in order: a command from the app, a success reply, an error 
 | `hello` | `{app_version}` → `{engine_version, protocol, pid}` |
 | `system.hardware` | → `{gpus[{name,vendor,vram_mb,driver}], tier, vulkan_ok, cuda_ok, driver_min, encoders[], disk_free_mb}` (`cuda_ok` includes the driver check; `driver_min` is the CUDA 12 minimum for this OS: 527.41 on Windows) |
 | `models.status` · `models.download` · `models.cancel` | → model list · progress via events (exact shapes: §7.1) |
-| `vod.add` | `{path}` → `{vod_id, probe, game{id,source,confidence}, tracks[{index,role,lufs}], warnings[keys]}` |
-| `vod.list` · `vod.remove` | `{vod_id, delete_cache}` |
+| `vod.add` | `{path}` → `{vod_id, probe, game{id,source,confidence}, tracks[{index,role,lufs}], warnings[keys], existing, thumb_path}`. `thumb_path`: the recording's picture, a 320×180 JPEG taken about 10 % in (the most typical of 30 frames), absolute path, or `null` when ffmpeg could not make one (never an error). A recording added before pictures existed gets one the next time it is added. |
+| `vod.list` · `vod.remove` | `vod.list` rows carry `thumb_path` too (`null` when the picture is missing) · `vod.remove {vod_id, delete_cache}` |
 | `job.start` | `{vod_id, mode, formats, game_id?, mic_track?, caption_lang}` → `{job_id, queue_position}` |
 | `job.cancel` · `job.resume` · `job.status` | `{job_id}` |
 | `clips.list` | `{job_id, filter?}` → `[clip]` |
@@ -487,17 +488,20 @@ The app uses these exact shapes. Real samples from VOD #1 are in `app/src/engine
 | `models.download` | `{name}` → `{name, state: "downloading"}`. Events: `models.progress {name, done_bytes, total_bytes, pct}`, then `models.done {name}` or `models.failed {name, code, key, params}`. Resumes a partial download. |
 | `models.cancel` | `{name}` → `{name, state: "cancelling"}` while it downloads, else its current state. The partial file is kept for resume; the download then ends with `models.failed {code: "CANCELLED"}`. |
 | `vod.remove` | `{vod_id, delete_cache?: false}` → `{vod_id, removed: true}`. Refused with `BUSY` while a job of that VOD is queued or running. |
-| `clips.list` | each clip row also carries `thumb_path`, `proxy_path` (absolute, or `null` if not made) and `proxy_t0_s` (the VOD time where the proxy starts) |
-| `clip.preview` | `{clip_id}` → `{clip_id, proxy_path, proxy_t0_s, proxy_duration_s, thumb_path, wave_path}`. Re-makes the proxy if it is missing. Proxy: H.264 + AAC MP4, 540 px high, `[in − 10 s, out + 10 s]`. |
+| `clips.list` | each clip row also carries `thumb_path`, `proxy_path` (absolute, or `null` if not made) and `proxy_t0_s` (the VOD time of the proxy's first frame) |
+| `clip.preview` | `{clip_id}` → `{clip_id, proxy_path, proxy_t0_s, proxy_duration_s, thumb_path, wave_path}`. Re-makes the proxy if it is missing, no longer covers the clip, or was made before `proxy.json` version 2. Proxy: H.264 + AAC MP4, 540 px high, `[in − 10 s, out + 10 s]`. Builds run one at a time, the newest request first, and one clip is never built twice at once (T2 review: nine at once took 38 to 62 s each on 4 cores); a proxy that exists answers at once. The app allows `clip.preview` 10 minutes. `proxy_t0_s` is exact (to the µs): the start is snapped to the source frame k at or before `in − 10 s` and ffmpeg seeks a quarter frame before it, so frame k is the first frame whether the file stores exact or millisecond-rounded frame times (the old `-ss` rounded to 3 decimals started a frame late on one kind and 0.3 ms early on the other). |
+| `clip.preview.cancel` | `{clip_id}` → `{clip_id, cancelled}`. Stops every `clip.preview` of that clip still waiting for the build slot or building (ffmpeg is stopped, the part file removed); each answers `CANCELLED`, and `cancelled` counts them (0: nothing to stop). The editor sends it for a clip the playhead has left while the clip under it still needs its proxy (T2 review REAL-1 / R1-2). |
 | `export.start` | `{clip_ids, formats, layout: "A"\|"C", out_dir}` → `{batch_id, queue_position}`. Same encode + QC as RENDER (§12). Files are never overwritten (`_v2`, `_v3`). |
 | `export.cancel` | `{batch_id}` → `{batch_id, status: "cancelled"\|"cancelling"}`. A batch still in the queue is `cancelled` at once and also sends `export.failed {code: "CANCELLED"}`; a running one stops after the current file is cleaned up (no `.part` file left). |
 | `job.list` | `{limit?: 20}` → `{jobs[{job_id, vod_id, vod_name, vod_path, status, stage, mode, formats, created_at, finished_at, error_code, clips, kept, deleted}]}`, newest first (Home) |
 | `settings.get` | `{key}` → `{key, value, is_default}`. An unset key the app uses returns its default with `is_default: true` (e.g. `export.out_dir` = `<Videos>\ClipForge`). |
 | `logs.export` | → `{zip_path}` (a zip of the log folder in `<data>\exports\`; the user decides where to send it) |
+| `project.get` | `{job_id}` → `{project, rev, history, updated_at}`: the scan's saved editor project (T2, `docs/05` §7.4). Never saved: `project: null`, `rev: 0`, `history: null`, `updated_at: null`. `NOT_FOUND` when the job does not exist. |
+| `project.save` | `{job_id, project, history?, backup?: false}` → `{rev, updated_at}`. Replaces the project and its undo history (no `history` = none kept); `rev` goes up by one per save. With `backup: true` the row being replaced is first copied to `project_backups` (migration 0004; the app asks for it when it could not open the saved project, so nothing is lost silently); `BAD_ARGS {arg: "backup"}` when it is not a boolean. `BAD_ARGS {arg: "project"}` unless `project.v == 1`, `project.jobId == job_id` and `tracks` / `items` are lists; `BAD_ARGS {arg: "history"}` when `history` is not an object. The JSON of project + history may be at most 900 000 bytes (so the `project.get` reply stays under the 1 MiB line), else `BAD_ARGS` naming the one that passed it. `NOT_FOUND` when the job does not exist. Table `projects` (migration 0003), one row per job; removing the recording removes it. |
 
 **Export events:**
 - `export.progress {batch_id, clip_id, format, files_done, files_total, overall_pct}`: as each file starts (a clip's first file starts with its loudness passes, so its row shows a progress bar from the first second, not "queued")
-- `export.file {batch_id, clip_id, format, path, lufs, true_peak_db, qc_pass, captions: "burned"\|"srt"\|"none"}`, one per file. A file that failed has `path: null` and `error {code, key, params}`; the batch goes on with the next file.
+- `export.file {batch_id, clip_id, format, path, lufs, true_peak_db, qc_pass, target_lufs, tp_max_db, captions: "burned"\|"srt"\|"none"}`, one per file. `target_lufs` and `tp_max_db` are the sound check's own targets from the game profile (the app shows them under a failed check, never its own copy); `null` when the file failed before the check. A file that failed has `path: null` and `error {code, key, params}`; the batch goes on with the next file.
 - `export.done {batch_id, out_dir, files_ok, files_failed}`, once per batch
 - `export.failed {batch_id, code, key, params}`, when the batch stops
 
@@ -672,6 +676,24 @@ CREATE TABLE models (
   status TEXT NOT NULL CHECK (status IN ('missing','downloading','ready','corrupt')),
   updated_at TEXT NOT NULL
 );
+
+-- 0003 (T2, docs/05 §7.4): the editor project of a scan, one row per job, autosaved by the app.
+CREATE TABLE projects (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  project_json TEXT NOT NULL,                  -- timeline model v 1 (app/src/editor/model/types.ts)
+  history_json TEXT,                           -- last undo steps, or NULL
+  rev INTEGER NOT NULL DEFAULT 0,              -- +1 per save
+  updated_at TEXT NOT NULL
+);
+
+-- 0004 (T2): a saved project the app could not open is copied here before it is replaced.
+CREATE TABLE project_backups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  project_json TEXT NOT NULL, history_json TEXT,
+  rev INTEGER NOT NULL, updated_at TEXT NOT NULL, backed_up_at TEXT NOT NULL
+);
+CREATE INDEX project_backups_job ON project_backups(job_id);
 ```
 
 **Folders**
@@ -684,7 +706,7 @@ CREATE TABLE models (
 ├─ clipforge.db (+ -wal, -shm)
 ├─ models\<name>\…                  ~4–5 GB at T1 · ~8 GB at T2 (approx — exact sizes + SHA-256 in the manifest)
 ├─ cache\<fingerprint>\
-│  ├─ probe.json · hear.npz · see.npz · ocr.jsonl · director.json
+│  ├─ probe.json · poster.jpg · hear.npz · see.npz · ocr.jsonl · director.json
 │  ├─ words\<clip>.json
 │  ├─ proxies\<clip>.mp4 · <clip>.jpg · <clip>.wave.json      ~3–6 MB per clip
 │  └─ tmp\                         emptied after every stage
@@ -909,7 +931,7 @@ The clip above is an **illustration of the format** (Bot Drop seen at 10:28 = 62
 | Frame rate | Same as the source (VFR → CFR at the rounded average) |
 | 16:9 size | Source size (setting: Source / 1080p). VOD #1 → 1280×720 |
 | Bitrate | YouTube's recommended upload rates, chosen by the short side and fps (≤ 30 / > 30): 720 → 5 / 7.5 · 1080 → 8 / 12 · 1440 → 16 / 24 · 2160 → 35 / 53 Mbps. 9:16 1080×1920 = 1080p rate at source fps. maxrate 1.5×, bufsize 2×, GOP 2 s (`tuning.render`). |
-| Encoder order | `h264_nvenc` → `h264_amf` → `h264_qsv` → `h264_mf` → `libx264`. `libx264` is the dev / CI fallback only, because the shipped LGPL build has none. A 1-s test encode runs on first use (at most 20 s per encoder: a hung driver counts as a fail; each probe is logged before and after); the result is cached in `encoders.json` per ffmpeg build + NVIDIA driver. |
+| Encoder order | `h264_nvenc` → `h264_amf` → `h264_qsv` → `h264_mf` → `libx264`. `libx264` is the dev / CI fallback only, because the shipped LGPL build has none. A 1-s test encode with **the same video arguments an export uses** runs on first use (at most 20 s per encoder: a hung driver counts as a fail; each test is logged before and after, with ffmpeg's reason when it fails); the result is cached in `encoders.json` per ffmpeg build + NVIDIA driver + test arguments. High profile is `-profile:v high`, except `h264_mf`: it has no profile option of its own, and FFmpeg's generic one takes only the number (`100`); without it Media Foundation writes Baseline. |
 | Audio mix | mic 0 dB + game −3 dB when separate, else the mix |
 | Loudness | **Measured method** (tested on VOD #1, §18): gain → `aresample=176400` (4× oversample) → `alimiter=limit=0.7943:attack=5:release=50:level=disabled` (ceiling −2.0 dBFS) → back to the source rate → AAC. Pass 1 gain = −14 − I(source clip). Each pass measures the **encoded** file; next gain = g + (−14 − I) / slope, with the slope from the last 2 passes (first 0.5, kept 0.2–1.0). Stop when I is within −14 ± 0.5, max 4 passes. Two-pass `loudnorm` linear was rejected: it fell back to dynamic mode on these clips and missed −14. |
 | Audio codec | AAC 192 kbps stereo |
@@ -1048,6 +1070,8 @@ clipforge-ai/
 │  ├─ pyproject.toml
 │  ├─ clipforge_engine/
 │  │  ├─ __main__.py                 protocol loop (stdin/stdout)
+│  │  ├─ stdio.py                    private protocol pipes; fd 0 / standard input → NUL
+│  │  ├─ stdio_probe.py              Windows: which calls on stdin wait while the main thread reads it
 │  │  ├─ protocol.py                 message types + validation
 │  │  ├─ db.py · migrations/         SQLite (single writer)
 │  │  ├─ hardware.py                 nvidia-smi / DXGI / Vulkan · tiers · free VRAM
@@ -1252,3 +1276,6 @@ How it was measured:
 | 2026-12-04 | §3 / §7: `queue_position` 1 = next / now (engine) | **0 = runs now, n = n-th in line**, as the UI, the mock and `job.status` already counted. With 1 on an idle lane the app showed a running export as "Waits for the current scan". A clip's first `export.progress` now comes before its loudness passes, so its row never sits on "Queued" while it is being made. |
 | 2026-12-04 | §12: layout C = `boxblur` + `eq` | **`avgblur` (two passes per plane) + `lutyuv` (31 of 255 off the luma).** `boxblur` and `eq` are GPL-only in FFmpeg's configure, so the shipped LGPL build has neither: the first Windows smoke test failed on `boxblur`, and `eq` was not on its list. Same look: PSNR 47 dB against the P2 chain on a VOD #1 frame. `tests/unit/test_ffmpeg_lgpl.py` fails on any GPL-only filter in the engine; the smoke list adds `alimiter`, `avgblur`, `lutyuv`. |
 | 2026-12-04 | §12: test encode timeout 60 s per encoder | **20 s**, each probe logged before and after. On the GPU-less Windows runner `system.hardware` gave no reply in 300 s (4 hardware encoders × 60 s + kill waits). A child that outlives its kill is no longer waited for. |
+| 2026-12-04 | §3: the engine reads commands from fd 0 | **From a private copy of fd 0; fd 0 and the standard input handle point at NUL** (`stdio.py`). Windows CI run 4 showed the real cause of the run-3 hang, and it was not the encoder test (row above): no test encode was ever logged. On Windows, while the main thread waited in a read of the stdin pipe, the two commands that are first to load numpy on their thread never answered: `system.hardware` got no reply in 300 s (it ended only when the smoke test closed stdin), and `vod.add` none in 20 s in `test_engine_loop.py`; the other commands in the same batch answered. **Windows CI run 7 (`v0.1.0-test.7`) confirms the fix:** the smoke test's `system.hardware` answers (`h264_mf` tested in 0.2 s), and that test plus the new first-import test pass on Windows. **It also disproved the explanation written here before that run:** `GetFileType` on the stdin pipe answered in 0.00 s while a read of it was pending (`test_std_input_queries_do_not_wait_for_the_protocol_read`), so it is not the call that waited. **Windows CI run 11 (`v0.1.0-test.11`) measured the calls that do wait** (`stdio_probe.py`, printed by the smoke test). With fd 0 as before `stdio.py`, `PeekNamedPipe` (5.27 s), the C runtime's `fstat(0)` (5.28 s) and numpy's first import (5.36 s) each returned only after the pending read did, when the smoke test wrote its next line; `GetFileType` took 0.0 s. With fd 0 as the engine has it now, all four return at once (numpy's import 0.08 s), and the smoke test fails if one of them ever waits. So in run 4 the circle was: the read waited for the smoke test's next line, the smoke test waited for `system.hardware`'s reply, and that command waited in numpy's import for the read, until stdin closed. Which call inside numpy's import touches fd 0 is not traced (not needed: nothing in the engine can reach the pipe now). A child started without its own stdin also inherited the pipe and could eat a command (now a test). A command running 120 s or more now logs every thread's stack. |
+| 2026-12-04 | §12: the test encode is `-c:v <encoder>` alone | **The export's own video arguments.** On the GPU-less runner the bare test passed `h264_mf`, then every proxy and export failed on `-profile:v high` (`h264_mf` takes only `100`, checked in the shipped `avcodec-62.dll`: its own options are `rate_control`, `scenario`, `hw_encoding` and no `profile`). An encoder that cannot take the export arguments is now skipped. The cache key includes the test arguments, so an old `encoders.json` is tested again. |
+| 2026-12-04 | §3: `nvidia-smi`, `ffmpeg -version` and the libass check use `subprocess.run` | **Through `procs.CancelToken`** like every other child: no console window, stdin NUL, cancel-aware, bounded wait after a kill (`subprocess.run` waits without a limit after its kill on Windows). |

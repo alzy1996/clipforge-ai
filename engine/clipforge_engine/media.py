@@ -159,7 +159,52 @@ def decode_with_loudness(path: str, token: CancelToken, audio_index: int, start:
 
 def version_line() -> str:
     try:
-        r = subprocess.run([find_tool("ffmpeg"), "-hide_banner", "-version"], capture_output=True, timeout=20)
+        r = CancelToken().run([find_tool("ffmpeg"), "-hide_banner", "-version"], timeout=20)
         return r.stdout.decode("utf-8", "replace").splitlines()[0]
     except (OSError, subprocess.TimeoutExpired, EngineError, IndexError):
         return ""
+
+
+def decode_audio_stereo(path: str, token: CancelToken, audio_index: int, start: float, dur: float,
+                        rate: int = 44100, timeout: float = 600) -> np.ndarray:
+    """One audio track's excerpt as stereo float32 samples (n, 2) at `rate`, first sample at `start`
+    (written to the microsecond, docs/05 §8.8). The montage mixer slices these sample-accurately; unlike
+    `decode_audio` (mono, millisecond start) it is fit for an export."""
+    args = ffmpeg_base() + ["-v", "error", "-ss", f"{max(0.0, start):.6f}", "-t", f"{dur:.6f}", "-i", str(path),
+                            "-map", f"0:a:{audio_index}", "-ac", "2", "-ar", str(rate), "-f", "f32le", "-"]
+    r = token.run(args, timeout=timeout)
+    if r.returncode != 0:
+        raise EngineError("FFMPEG_FAILED", {"step": "decode_audio"}, detail=r.stderr.decode("utf-8", "replace")[-500:])
+    a = np.frombuffer(r.stdout, dtype="<f4")
+    return a[: a.size - a.size % 2].reshape(-1, 2).copy()
+
+
+_MAJOR_CACHE: dict[str, int] = {}
+_VERSION_RE = re.compile(r"ffmpeg version (?:n|N-)?(\d+)\.")
+
+
+def ffmpeg_major(tool: str | None = None) -> int:
+    """The ffmpeg's major version (6 for the dev host's 6.1.1, 8 for the shipped n8.1.3); 0 when the
+    first line names none (a git build without a release number)."""
+    exe = tool or find_tool("ffmpeg")
+    if exe not in _MAJOR_CACHE:
+        line = ""
+        try:
+            r = CancelToken().run([exe, "-hide_banner", "-version"], timeout=20)
+            line = r.stdout.decode("utf-8", "replace").splitlines()[0]
+        except (OSError, subprocess.TimeoutExpired, IndexError):
+            pass
+        m = _VERSION_RE.search(line)
+        _MAJOR_CACHE[exe] = int(m.group(1)) if m else 0
+    return _MAJOR_CACHE[exe]
+
+
+def filter_script_args(script: str | Path, major: int | None = None) -> list[str]:
+    """The arguments that read a filtergraph from a file (docs/05 §8.8: a montage graph passes the
+    32,767-character Windows command line): `-/filter_complex <file>` on ffmpeg 7 and later,
+    `-filter_complex_script <file>` on 6.x. A build whose version cannot be read (a git build) is taken
+    as new."""
+    major = ffmpeg_major() if major is None else major
+    if major >= 7 or major == 0:
+        return ["-/filter_complex", str(script)]
+    return ["-filter_complex_script", str(script)]

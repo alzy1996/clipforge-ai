@@ -1,9 +1,14 @@
 """The engine as the app sees it: a child process speaking JSON lines (docs/02 §3, §7)."""
 
 import json
+import logging
+import os
 import subprocess
 import sys
+import threading
 import time
+
+import pytest
 
 ENGINE_DIR = __import__("pathlib").Path(__file__).resolve().parents[2]
 
@@ -110,3 +115,107 @@ def test_stray_prints_go_to_stderr_not_protocol(tmp_path):
     finally:
         if p.poll() is None:
             p.kill()
+
+
+def test_a_command_threads_first_import_does_not_wait_for_the_next_command(tmp_path):
+    """Windows CI run 4: while the main thread waited on the stdin pipe, a command thread's first
+    `import numpy` waited too, until the app sent another line (c7 above got no reply, system.hardware
+    none in 300 s). vod.add loads the ingest stage (numpy) on its command thread; nothing else is sent."""
+    p = spawn(tmp_path)
+    try:
+        talk(p, ['{"v":1,"id":"c1","cmd":"hello"}'], 1)
+        r = talk(p, ['{"v":1,"id":"c2","cmd":"vod.add","args":{"path":"relative.mp4"}}'], 1, timeout=30)
+        assert [m["id"] for m in r] == ["c2"] and r[0]["error"]["code"] == "BAD_ARGS"
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+def test_children_get_nul_as_stdin_never_the_protocol_pipe(tmp_path):
+    """A child started without an explicit stdin reads EOF at once; it neither waits on nor eats the
+    app's next command (stdio.py)."""
+    code = (
+        "import subprocess, sys\n"
+        "from clipforge_engine import core, __main__\n"
+        "orig = core.Core.hello\n"
+        "def hello(self, app_version=None):\n"
+        "    r = subprocess.run([sys.executable, '-c', 'import sys; print(len(sys.stdin.buffer.read()))'],\n"
+        "                       capture_output=True, timeout=20)\n"
+        "    return {**orig(self, app_version), 'child_read': r.stdout.decode().strip()}\n"
+        "core.Core.hello = hello\n"
+        "sys.exit(__main__.main(['--data-dir', sys.argv[1]]))\n"
+    )
+    p = spawn(tmp_path, code)
+    try:
+        r = by_id(talk(p, ['{"v":1,"id":"c1","cmd":"hello"}',
+                           '{"v":1,"id":"c2","cmd":"settings.get","args":{"key":"ui.lang"}}'], 2, timeout=40))
+        assert r["c1"]["data"]["child_read"] == "0"
+        assert r["c2"]["ok"]
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+def stdio_probe(mode: str, name: str):
+    return subprocess.Popen([sys.executable, "-m", "clipforge_engine.stdio_probe", mode, name], cwd=ENGINE_DIR,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows pipe behaviour")
+def test_nothing_on_std_input_waits_for_the_protocol_read():
+    """Detached (stdio.py), no probe on the standard input waits while the main thread reads the protocol
+    pipe: not the handle's type (NUL, a character device), not PeekNamedPipe, not the C runtime's fstat(0),
+    not numpy's first import. And the protocol line still arrives on the private copy. (Which of them
+    waits with the plain pipe is measured by tools/win/smoke_bundle.py, not asserted: that is Windows'
+    behaviour, not ours.)"""
+    from clipforge_engine.stdio_probe import PROBES
+    runs = {name: stdio_probe("detached", name) for name in PROBES}
+    time.sleep(6.0)  # every probe has run by now, unless it waits for the read
+    for name, p in runs.items():
+        out, err = p.communicate(b"line\n", timeout=60)
+        assert p.returncode == 0, (name, err.decode("utf-8", "replace")[-2000:])
+        r = json.loads(out.decode("utf-8").strip().splitlines()[-1])
+        assert r["line"] == "line" and r["waited"] is False, r
+        if name == "GetFileType":
+            assert r["result"] == "type 2", r  # FILE_TYPE_CHAR: NUL, not the pipe (FILE_TYPE_PIPE = 3)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Windows run is the test above")
+def test_stdio_probe_says_it_is_windows_only_elsewhere():
+    p = stdio_probe("detached", "GetFileType")
+    out, _ = p.communicate(b"line\n", timeout=30)
+    assert p.returncode == 2 and json.loads(out)["error"] == "Windows only"
+    p = stdio_probe("sideways", "GetFileType")
+    _, err = p.communicate(b"", timeout=30)
+    assert p.returncode == 2 and b"usage:" in err
+
+
+def test_a_stuck_command_logs_every_thread_stack_once(caplog):
+    from clipforge_engine import engine as E
+    from clipforge_engine import protocol
+
+    class IdleCore:
+        def heartbeat(self):
+            return {}
+
+    gate = threading.Event()
+    fd = os.open(os.devnull, os.O_WRONLY)
+    eng = E.Engine(IdleCore(), protocol.Writer(fd))
+    try:
+        eng.handlers["test.stuck"] = lambda a: gate.wait(30) and {}
+        eng.greeted = True
+        eng.dispatch({"cmd": "test.stuck", "id": "s1", "args": {}})
+        deadline = time.monotonic() + 5
+        while not eng._running and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert eng.report_slow() == []  # just started
+        later = time.monotonic() + E.SLOW_COMMAND_S + 1
+        with caplog.at_level(logging.WARNING, logger="clipforge.engine"):
+            assert eng.report_slow(later) == ["test.stuck"]
+            assert eng.report_slow(later + 60) == []  # once per command
+        assert "command test.stuck (id s1) still running" in caplog.text
+        assert "gate.wait(30)" in caplog.text  # the stuck thread's own frame
+    finally:
+        gate.set()
+        eng.stopping.set()
+        os.close(fd)

@@ -73,7 +73,7 @@ export const ClipCard = memo(function ClipCard({
         {deleted ? (
           <div className="absolute end-1 top-1">
             <Button
-              className="h-8 px-2.5 text-[13px]"
+              className="px-3"
               icon={Undo2}
               tabIndex={-1}
               {...noMouseFocus}
@@ -94,8 +94,9 @@ export const ClipCard = memo(function ClipCard({
         {clip.rank !== null ? <span className="num ltr text-text-2">{t("review.rank", { n: clip.rank })}</span> : null}
         {clip.status === "exported" ? <span className="t-meta text-ok">{t("review.exported")}</span> : null}
         {/* Start time only, like the reference card; the player header says "at …" in full. */}
-        <span className="t-meta ms-auto num ltr whitespace-nowrap text-text-2" title={t("review.at", { t: fmtClock(clipIn(clip)) })}>
-          {fmtClock(clipIn(clip))}
+        {/* The outer span takes the page direction, so ms-auto pushes it to the far end in Arabic too. */}
+        <span className="t-meta ms-auto whitespace-nowrap text-text-2" title={t("review.at", { t: fmtClock(clipIn(clip)) })}>
+          <span className="num ltr">{fmtClock(clipIn(clip))}</span>
         </span>
       </div>
       <p className="t-meta clamp-2 min-h-[32px] text-text-2">{cue ? t("review.cue", { cue: tx(cue.label), t: cue.t }) : ""}</p>

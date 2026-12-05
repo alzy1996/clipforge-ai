@@ -21,6 +21,8 @@ export interface DevParams {
   clip: string | null;
   tab: string | null;
   section: string | null;
+  /** Dev and demo builds only: force the update UI into a state (updater/dev.ts). */
+  update: string | null;
   hang: string[];
   /** Commands that fail with err.internal (error states). */
   fail: string[];
@@ -42,6 +44,7 @@ export function readDevParams(search: string): DevParams {
     clip: q.get("clip"),
     tab: q.get("tab"),
     section: q.get("section"),
+    update: q.get("update"),
     hang: list(q.get("hang")),
     fail: list(q.get("fail")),
     speed: Number.isFinite(speed) && speed > 0 ? speed : 1,

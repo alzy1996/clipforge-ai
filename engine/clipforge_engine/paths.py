@@ -74,3 +74,7 @@ class Paths:
     def cache_for(self, fingerprint: str) -> Path:
         """cache\\<fingerprint>\\ — the hex part of 'sha256:<hex>'."""
         return self.cache / fingerprint.split(":", 1)[-1]
+
+    def poster_for(self, fingerprint: str) -> Path:
+        """The recording's picture (stages/ingest.make_poster), made by `vod.add`."""
+        return self.cache_for(fingerprint) / "poster.jpg"

@@ -7,7 +7,7 @@ import { AudioLines, Box, CircleCheck, Download, Gpu, Pause, RotateCcw, Triangle
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ModelRow, WireError } from "../engine/types";
-import { fmtPct, sizeMsg } from "../i18n/format";
+import { etaMsg, fmtPct, sizeMsg } from "../i18n/format";
 import { errMsg, hasKey } from "../i18n/i18n";
 import { useT } from "../i18n/useT";
 import { call } from "../state/actions";
@@ -24,6 +24,9 @@ export interface ModelView {
   total: number;
   pct: number;
   error?: WireError;
+  /** Measured speed (bytes/s) and time left (s) while downloading; unset until measured. */
+  rateBps?: number;
+  etaS?: number;
 }
 
 /** On-disk state (models.status) + what the events said since. */
@@ -35,7 +38,7 @@ export function modelView(row: ModelRow, live: LiveModel | undefined): ModelView
     const pct = live.pct || (total ? (done / total) * 100 : 0);
     switch (live.phase) {
       case "downloading":
-        return { ...base, state: "downloading", done, pct };
+        return { ...base, state: "downloading", done, pct, rateBps: live.rateBps, etaS: live.etaS };
       case "cancelling":
         return { ...base, state: "cancelling", done, pct };
       case "paused":
@@ -75,6 +78,8 @@ export async function downloadModel(v: ModelView): Promise<void> {
     totalBytes: v.total,
     pct: fresh ? 0 : v.pct,
     error: undefined,
+    rateBps: undefined,
+    etaS: undefined,
   });
   try {
     await call("models.download", { name: v.row.name });
@@ -152,6 +157,8 @@ function ModelItem({ v }: { v: ModelView }) {
 
   let status: ReactNode;
   let action: ReactNode = null;
+  // One-line states sit at the end of the row, next to the button (or in its place when there is none).
+  const short = off || v.state === "ready" || v.state === "missing" || v.state === "broken";
   if (off) {
     status = <span className="text-text-3">{t("models.state.notNeeded")}</span>;
   } else if (v.state === "ready") {
@@ -194,10 +201,24 @@ function ModelItem({ v }: { v: ModelView }) {
           ) : (
             <>
               <span className="num">{line}</span>
-              <span className="num ltr ms-auto text-text">{fmtPct(v.pct)}</span>
+              <span className="ms-auto text-text">
+                <span className="num ltr">{fmtPct(v.pct)}</span>
+              </span>
             </>
           )}
         </span>
+        {v.state === "downloading" ? (
+          // "4.8 MB/s – about 3 minutes left" once the speed is measured (owner review SHOULD-FIX 1).
+          <span className="t-meta flex flex-wrap gap-x-2 text-text-3" aria-live="off">
+            {v.rateBps ? (
+              <>
+                <span className="num whitespace-nowrap">{t("models.rate", { size: size(v.rateBps) })}</span>
+                <span aria-hidden="true">–</span>
+              </>
+            ) : null}
+            <span className="whitespace-nowrap">{tx(etaMsg(v.rateBps ? v.etaS : null))}</span>
+          </span>
+        ) : null}
       </span>
     );
     action =
@@ -237,15 +258,15 @@ function ModelItem({ v }: { v: ModelView }) {
       <span className="mrow-icon">
         <Icon as={ICONS[v.row.name] ?? Box} size={20} />
       </span>
+      {/* Name on its own line; the size leads the line below, so it never wraps under the name. */}
       <span className="grid min-w-0 gap-0.5">
-        <span className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-semibold">{t(nameKey(v.row.name, "name"))}</span>
-          <span className="t-meta num whitespace-nowrap text-text-3">{size(v.row.size_bytes)}</span>
+        <span className="font-semibold text-balance">{t(nameKey(v.row.name, "name"))}</span>
+        <span className="t-meta text-text-2">
+          <span className="num whitespace-nowrap">{size(v.row.size_bytes)}</span> – {t(nameKey(v.row.name, "desc"))}
         </span>
-        <span className="t-meta text-text-2">{t(nameKey(v.row.name, "desc"))}</span>
       </span>
-      <span className="min-w-0">{status}</span>
-      <span className="flex min-w-[112px] justify-end">{action}</span>
+      <span className={cx("min-w-0", !action && "col-span-2", short && "justify-self-end text-end")}>{status}</span>
+      {action ? <span className="flex min-w-[112px] justify-end">{action}</span> : null}
     </li>
   );
 }

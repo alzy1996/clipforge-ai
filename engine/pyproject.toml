@@ -28,7 +28,7 @@ clipforge = "clipforge_engine.cli:main"
 include = ["clipforge_engine*"]
 
 [tool.setuptools.package-data]
-clipforge_engine = ["migrations/*.sql"]
+clipforge_engine = ["migrations/*.sql", "data/*.json", "data/looks/*.cube"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

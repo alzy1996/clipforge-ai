@@ -1,0 +1,406 @@
+/* T4 UI (docs/05 §9.1): panes, inspector tabs and cards, timeline FX lane / keys / badge, Crop mode.
+   Buttons are at least 44 px; icons are line icons; Arabic is never letter-spaced. */
+
+/* ---------- panes (Effects, Shapes, Looks) ---------- */
+.fx-pic {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #2a2d33, #15171a);
+}
+.fx-img {
+  position: absolute;
+  inset: 0;
+  background: center / cover no-repeat;
+}
+.fx-split {
+  mix-blend-mode: screen;
+  opacity: 0.55;
+}
+.fx-split-r {
+  transform: translateX(4px);
+  filter: sepia(1) saturate(6) hue-rotate(-50deg);
+}
+.fx-split-c {
+  transform: translateX(-4px);
+  filter: sepia(1) saturate(6) hue-rotate(150deg);
+}
+.fx-pip {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 34%;
+  height: 34%;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #0e0f11 center / cover no-repeat;
+  box-shadow: 0 0 0 1.5px #fff;
+  color: #fff;
+}
+.sh-pic {
+  display: grid;
+  place-items: center;
+  background: #0e0f11;
+}
+.fx-tile,
+.lk-tile,
+.sh-tile {
+  min-height: 44px;
+}
+
+/* ---------- inspector ---------- */
+.in-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.in-panel > .in-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.ed-inspector .in-tab {
+  padding: 0 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ed-inspector .in-row {
+  min-height: 44px;
+}
+.ed-inspector .in-btn {
+  min-height: 44px;
+  height: auto;
+  padding-block: 6px;
+  text-align: center;
+  line-height: 1.25;
+}
+.in-panel .in-row button.ed-field,
+.in-panel .in-toggle {
+  height: 44px;
+}
+.in-panel .in-toggle {
+  flex-basis: 44px;
+}
+.mv-key {
+  flex: 0 0 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: #8f9294;
+  cursor: pointer;
+}
+.mv-key:hover:not(:disabled) {
+  background: #2b2c2f;
+}
+.mv-key.is-off {
+  color: #e9c46a;
+}
+.mv-key.is-on {
+  color: #ffb020;
+}
+.mv-key.is-on svg {
+  fill: currentColor;
+}
+.mv-sq {
+  flex: 0 0 44px;
+  width: 44px;
+  padding: 0;
+}
+.mv-grow {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.mv-nav {
+  gap: 6px;
+}
+.mv-head {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+}
+.mv-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mv-group h4 {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ed-ink-2);
+}
+.mv-keyrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+}
+.mv-keyrow.is-out {
+  opacity: 0.55;
+}
+.mv-keyrow .ed-field {
+  height: 44px;
+  flex: 1;
+}
+.mv-time {
+  flex: 0 0 auto;
+  min-width: 76px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.mv-last {
+  flex: 1;
+  font-size: 12px;
+  color: var(--ed-ink-3);
+}
+.sk-shapes .sk-shape {
+  height: 44px;
+}
+.sc-curve {
+  position: relative;
+  border-radius: 10px;
+  background: var(--ed-pill);
+  overflow: hidden;
+}
+.sc-curve svg {
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+}
+.sc-curve.is-off {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.sc-curve .in-hint {
+  padding: 4px 8px 8px;
+  direction: inherit;
+}
+.ed[data-lang="ar"] .sc-curve .in-hint {
+  direction: rtl;
+}
+.sc-grid {
+  stroke: #2b2d30;
+  stroke-width: 1;
+}
+.sc-one {
+  stroke: #4a4d52;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.sc-label {
+  font-size: 9.5px;
+  fill: #8f9294;
+}
+.sc-line {
+  fill: none;
+  stroke: var(--ed-green);
+  stroke-width: 2;
+}
+.sc-pt {
+  fill: #141517;
+  stroke: var(--ed-green);
+  stroke-width: 2;
+  cursor: grab;
+}
+.sc-pt.is-flat {
+  stroke: #c3c4c6;
+}
+.sc-pt:focus-visible {
+  outline: none;
+  stroke: var(--ed-focus);
+  stroke-width: 3;
+}
+.sc-presets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.sc-preset {
+  justify-content: flex-start;
+  min-width: 0;
+}
+.sc-voice {
+  color: #e9c46a;
+}
+.in-hint svg {
+  vertical-align: -2px;
+}
+
+/* ---------- timeline: FX lane, shapes, freeze frames, keys, badge ---------- */
+.ed-track-fx .ed-track-name {
+  color: #e7a83a;
+}
+.ed-block-effect {
+  background: #b9771a;
+  color: #140c02;
+  padding-inline-start: 10px;
+  gap: 8px;
+}
+.ed-block-effect .ed-edge {
+  background: #f0c070;
+}
+.ed-block-sticker {
+  background: #c2417d;
+  color: #fff;
+  padding-inline-start: 10px;
+  gap: 8px;
+}
+.ed-block-sticker .ed-edge {
+  background: #f0a0c6;
+}
+.ed-block-still {
+  background: #6a3fb0;
+  padding: 6px;
+  gap: 14px;
+  color: #fff;
+}
+.ed-block-still .ed-thumb {
+  flex: none;
+  align-self: stretch;
+  border-radius: 12px;
+  background: #0e0f11 center / cover no-repeat;
+}
+.ed-block-still .ed-edge {
+  background: var(--ed-media-edge);
+}
+.tl-glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.tl-anim {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  margin-inline-end: 6px;
+  border-radius: 9px;
+  background: rgba(14, 15, 17, 0.55);
+  color: #ffd27a;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.tl-keys {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 10px;
+  pointer-events: none;
+}
+.tl-key {
+  position: absolute;
+  top: 1px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  background: #ffb020;
+  box-shadow: 0 0 0 1px #141517;
+  transform: rotate(45deg);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* ---------- preview: Crop mode ---------- */
+.pv.is-cropping [data-pill] {
+  display: none;
+}
+.pv.is-cropping .pv-text,
+.pv.is-cropping .pv-grip {
+  opacity: 0.35;
+  pointer-events: none;
+}
+.cr-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  touch-action: none;
+}
+.cr-pic {
+  position: absolute;
+  inset: 0;
+  background: #0e0f11 center / cover no-repeat;
+}
+.cr-dim {
+  position: absolute;
+  background: rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+.cr-box {
+  position: absolute;
+  box-shadow: inset 0 0 0 2px #fff;
+  cursor: move;
+}
+.cr-grip {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  padding: 5px;
+}
+.cr-grip i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 2px #141517;
+}
+/* Every handle sits inside the box (the frame's rounded corners would hide one on the edge). */
+.cr-tl { left: 0; top: 0; place-items: start; cursor: nwse-resize; }
+.cr-t { left: 50%; top: 0; margin-left: -22px; place-items: start center; cursor: ns-resize; }
+.cr-tr { right: 0; top: 0; place-items: start end; cursor: nesw-resize; }
+.cr-r { right: 0; top: 50%; margin-top: -22px; place-items: center end; cursor: ew-resize; }
+.cr-br { right: 0; bottom: 0; place-items: end; cursor: nwse-resize; }
+.cr-b { left: 50%; bottom: 0; margin-left: -22px; place-items: end center; cursor: ns-resize; }
+.cr-bl { left: 0; bottom: 0; place-items: end start; cursor: nesw-resize; }
+.cr-l { left: 0; top: 50%; margin-top: -22px; place-items: center start; cursor: ew-resize; }
+.cr-done {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 28px);
+  padding: 4px 4px 4px 14px;
+  border-radius: 26px;
+  background: rgba(43, 43, 43, 0.9);
+  font-size: 12.5px;
+}
+.ed[data-lang="ar"] .cr-done {
+  direction: rtl;
+  padding: 4px 14px 4px 4px;
+}
+.cr-say {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.ed .cr-done-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 22px;
+  background: #fbfbfb;
+  color: #141517;
+  font-weight: 800;
+  cursor: pointer;
+}

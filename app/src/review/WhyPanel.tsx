@@ -1,5 +1,5 @@
 /** "Why this clip?": score, what happened (with times), the strongest signals as bars, the span. */
-import { Circle, Diamond } from "lucide-react";
+import { Circle, Diamond, Info } from "lucide-react";
 import { Icon, cx } from "../components/ui";
 import type { ClipRow } from "../engine/types";
 import { fmtClock, fmtLength, fmtScore } from "../i18n/format";
@@ -67,7 +67,9 @@ export function WhyPanel({ clip, headingId = "why-h" }: { clip: ClipRow | null; 
                 <span className="sigbar" aria-hidden="true">
                   <i style={{ width: `${Math.round(b.value * 100)}%` }} />
                 </span>
-                <span className="num ltr text-end text-text-2">{fmtScore(b.value)}</span>
+                <span className="text-end text-text-2">
+                  <span className="num ltr">{fmtScore(b.value)}</span>
+                </span>
               </li>
             ))}
           </ul>
@@ -78,5 +80,25 @@ export function WhyPanel({ clip, headingId = "why-h" }: { clip: ClipRow | null; 
         {t("review.span", { a: fmtClock(clipIn(clip)), b: fmtClock(clipOut(clip)), len: fmtLength(clipLength(clip)) })}
       </p>
     </section>
+  );
+}
+
+/**
+ * Below 1440 px the why panel folds into the rail; this one line under the player keeps the reason in
+ * view (plan §2: "why this clip" on S4): the score and what happened. "Details" opens the full panel.
+ */
+export function WhyLine({ clip, open, onMore }: { clip: ClipRow; open: boolean; onMore: () => void }) {
+  const { t, tx } = useT();
+  const labels = [...new Set(moments(clip, 3).map((a) => tx(anchorLabel(a))))];
+  return (
+    <div className="flex items-center gap-3 rounded-card bg-panel-2 ps-3 pe-1">
+      <Icon as={Info} size={16} className="text-text-2" />
+      <p className="truncate-1 min-w-0 flex-1 text-text-2">
+        <span className="font-semibold text-text">{t("review.why")}</span> {[t("review.score", { n: score(clip) }), ...labels].join(" – ")}
+      </p>
+      <button type="button" className="link-btn flex-none px-2" aria-expanded={open} aria-controls="why-over" onClick={onMore}>
+        {t("review.whyMore")}
+      </button>
+    </div>
   );
 }

@@ -1,6 +1,8 @@
 """Logging: stderr + logs/engine-YYYYMMDD.log, files kept 7 days (docs/02 §3).
 
-stdout is reserved for the protocol, so nothing here ever writes to it.
+stdout is reserved for the protocol, so nothing here ever writes to it. The app copies stderr into its
+own log but skips the INFO and DEBUG lines in this format, since this file already has them
+(app/src-tauri/src/applog.rs `engine_info_line`; tests/unit/test_log.py pins the format).
 """
 
 from __future__ import annotations

@@ -20,10 +20,17 @@ export interface Transport {
   pickVideo(): Promise<string | null>;
   pickFolder(): Promise<string | null>;
   /**
+   * Optional (T5): files to import (asset.import). "music" filters to sound files, "any" to every
+   * format the engine imports (video, picture, sound). Empty when the dialog was closed.
+   */
+  pickMedia?(kind: "music" | "any"): Promise<string[]>;
+  /**
    * "Show in folder": the OS file manager opens the item's folder with the item selected.
    * Never launches the file itself. Pass a file when there is one; a folder is shown inside its parent.
    */
   showInFolder(absPath: string): Promise<void>;
+  /** Optional: the folder that holds the app's and the engine's log files ("Show the logs folder"). */
+  logsFolder?(): Promise<string | null>;
   onFileDrop(cb: (paths: string[]) => void): () => void;
   /**
    * Optional: the OS drag is over the window (true) or left it (false).
@@ -35,6 +42,11 @@ export interface Transport {
 
 /** Video files the pickers and the drop zone accept. */
 export const VIDEO_EXTENSIONS = ["mp4", "mkv", "mov", "flv", "avi", "webm", "ts", "m4v"] as const;
+
+/** Sound files the Import music picker offers (engine assets.py imports these). */
+export const MUSIC_EXTENSIONS = ["mp3", "wav", "flac", "ogg", "opus", "m4a"] as const;
+/** Every file the Library Import picker offers: video, picture and sound (no WebP / GIF). */
+export const IMPORT_EXTENSIONS = ["mp4", "mov", "mkv", "png", "jpg", "jpeg", ...MUSIC_EXTENSIONS] as const;
 
 export function isVideoPath(path: string): boolean {
   const m = /\.([A-Za-z0-9]+)$/.exec(path.trim());

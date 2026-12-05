@@ -11,6 +11,8 @@ Endpoints (127.0.0.1 only):
 - ws://127.0.0.1:8792/engine   one text frame = one protocol JSON line, both ways.
     server → client: engine stdout lines, {"_bridge":"started"}, {"_bridge":"exit","code":N}
     client → server: protocol lines (to engine stdin), {"_bridge":"restart"}
+    Like the Tauri core, "started" means a restart: a client that connects sends hello by itself and
+    is not told "started" for the engine it found (or that its connection started), so it says hello once.
 - GET  /media?path=<abs>        file bytes with HTTP Range (only under the data dir / --media-root)
 - GET  /dev/pick?kind=video|folder → {"path": ...}   (the --pick-* values; no file dialog here)
 - POST /dev/open {path}         → {"ok": true}      (logged only)
@@ -61,6 +63,16 @@ def ws_frame(payload: bytes, opcode: int = 0x1) -> bytes:
     return head + payload
 
 
+def _unmask(data: bytes, mask: bytes) -> bytes:
+    """XOR with the 4-byte mask as one big integer per payload (docs/05 §8.8): a byte loop took seconds
+    for a 700 KB export.put in dev and e2e."""
+    n = len(data)
+    if not n:
+        return b""
+    key = (mask * (n // 4 + 1))[:n]
+    return (int.from_bytes(data, "little") ^ int.from_bytes(key, "little")).to_bytes(n, "little")
+
+
 def ws_read(rfile) -> tuple[int, bytes] | None:
     """Read one (possibly fragmented) client message → (opcode, payload); None on EOF."""
     chunks: list[bytes] = []
@@ -76,11 +88,10 @@ def ws_read(rfile) -> tuple[int, bytes] | None:
         elif n == 127:
             n = struct.unpack(">Q", rfile.read(8))[0]
         mask = rfile.read(4) if masked else b"\0\0\0\0"
-        data = bytearray(rfile.read(n))
-        if len(data) < n:
+        raw = rfile.read(n)
+        if len(raw) < n:
             return None
-        for i in range(n):
-            data[i] ^= mask[i % 4]
+        data = _unmask(raw, mask) if masked else raw
         if op >= 0x8:                       # control frames are never fragmented
             return op, bytes(data)
         if first_op is None:
@@ -332,12 +343,10 @@ def make_handler(engine: EngineProc, args: argparse.Namespace):
             self.end_headers()
             self.wfile.flush()
             client = Client(self.wfile)
+            log("app connected")
+            engine.start()                       # no-op when running; "started" goes to earlier clients only
             with engine.clients_lock:
                 engine.clients.add(client)
-            log("app connected")
-            engine.start()                       # no-op when running; sends "started" to everyone
-            if engine.proc and engine.proc.poll() is None:
-                client.send_text(json.dumps({"_bridge": "started"}))
             try:
                 while client.alive:
                     msg = ws_read(self.rfile)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -285,6 +286,40 @@ def track_roles(path: str, summary: dict[str, Any], knobs: dict[str, Any], token
     return classify_tracks(stats, knobs)
 
 
+# --- poster ----------------------------------------------------------------------------
+#: The recording's picture: 96×54 on Home, larger in the job sheet (docs/03 S1, S2), sharp on 2× screens.
+POSTER = (320, 180)
+#: Taken this far into the recording (most start on menus or a loading screen) ...
+POSTER_AT = 0.1
+#: ... from the most typical of this many frames, so a fade or a flash is never the picture.
+POSTER_FRAMES = 30
+
+
+def make_poster(path: Path, duration_s: float | None, dst: Path, token: CancelToken) -> bool:
+    """Write `dst` (POSTER, cropped to fill). Best effort: False, and nothing at `dst`, when ffmpeg can't.
+    The recording is only read."""
+    w, h = POSTER
+    tmp = dst.with_name(dst.stem + ".part.jpg")
+    args = media.ffmpeg_base() + [
+        "-v", "error", "-y", "-ss", f"{max(0.0, (duration_s or 0.0) * POSTER_AT):.3f}", "-i", str(path),
+        "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1",
+        "-vf", f"thumbnail={POSTER_FRAMES},scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
+               f"crop={w}:{h},format=yuvj420p",
+        "-q:v", "3", str(tmp)]
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = token.run(args, timeout=60)
+    except subprocess.TimeoutExpired:
+        r = None
+    if r is None or r.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        _log.warning("no poster for %s: %s", path.name,
+                     "timed out" if r is None else r.stderr.decode("utf-8", "replace").strip()[-300:] or "no frame")
+        return False
+    os.replace(tmp, dst)
+    return True
+
+
 # --- vod.add ---------------------------------------------------------------------------
 def _knobs(core) -> dict[str, Any]:
     return {**TRACK_DEFAULTS, **core.profiles.get("generic").tuning.get("tracks", {})}
@@ -338,7 +373,7 @@ def warnings_for(summary: dict[str, Any], knobs: dict[str, Any]) -> list[str]:
 
 def add_vod(core, path: str, token: CancelToken, recording_check_s: float = 2.0,
             speech_fn: SpeechFn | None = None) -> dict[str, Any]:
-    """`vod.add`: returns {vod_id, probe, game, tracks, warnings, existing}."""
+    """`vod.add`: returns {vod_id, probe, game, tracks, warnings, existing, thumb_path}."""
     p = Path(path)
     if not p.is_absolute():
         raise EngineError("BAD_ARGS", {"arg": "path"}, detail="path must be absolute")
@@ -362,6 +397,9 @@ def add_vod(core, path: str, token: CancelToken, recording_check_s: float = 2.0,
         summary = probe_vod(p, token, knobs, speech_fn, recording_check_s)
         summary.update(path=str(p), fingerprint=fp, size_bytes=size)
         atomic_write_json(probe_file, summary)
+    poster = core.paths.poster_for(fp)
+    if not poster.exists():
+        make_poster(p, summary.get("duration_s"), poster, token)
     game = core.profiles.match(p)
     st = p.stat()
     mtime = datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -393,6 +431,7 @@ def add_vod(core, path: str, token: CancelToken, recording_check_s: float = 2.0,
         "mic_track": summary["mic_track"],
         "warnings": warnings_for(summary, knobs),
         "existing": bool(existing),
+        "thumb_path": str(poster) if poster.exists() else None,
     }
 
 

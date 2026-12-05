@@ -66,6 +66,11 @@ export const CODE_KEYS: Record<string, string> = {
   DB_MIGRATION_FAILED: "err.db_migration_failed",
   CANCELLED: "err.cancelled",
   INTERNAL: "err.internal",
+  PLAN_INVALID: "err.plan_invalid",
+  TIMELINE_TOO_LONG: "err.timeline_too_long",
+  QC_FAILED: "err.qc_failed",
+  INTERRUPTED: "editor.export.interrupted",
+  ASSET_UNREADABLE: "err.asset_unreadable",
 };
 
 export function codeMsg(code: string | null | undefined): Msg {

@@ -26,13 +26,13 @@
     "security": {
       "csp": {
         "default-src": "'self'",
-        "connect-src": "ipc: http://ipc.localhost",
+        "connect-src": "ipc: http://ipc.localhost asset: http://asset.localhost",
         "img-src": "'self' asset: http://asset.localhost data: blob:",
         "media-src": "'self' asset: http://asset.localhost blob:",
         "style-src": "'self' 'unsafe-inline'",
         "font-src": "'self' data:"
       },
-      "devCsp": "default-src 'self' http://localhost:5173 ws://localhost:5173; script-src 'self' 'unsafe-inline' http://localhost:5173; style-src 'self' 'unsafe-inline' http://localhost:5173; connect-src ipc: http://ipc.localhost http://localhost:5173 ws://localhost:5173; img-src 'self' asset: http://asset.localhost data: blob: http://localhost:5173; media-src 'self' asset: http://asset.localhost blob:; font-src 'self' data: http://localhost:5173",
+      "devCsp": "default-src 'self' http://localhost:5173 ws://localhost:5173; script-src 'self' 'unsafe-inline' http://localhost:5173; style-src 'self' 'unsafe-inline' http://localhost:5173; connect-src ipc: http://ipc.localhost asset: http://asset.localhost http://localhost:5173 ws://localhost:5173; img-src 'self' asset: http://asset.localhost data: blob: http://localhost:5173; media-src 'self' asset: http://asset.localhost blob:; font-src 'self' data: http://localhost:5173",
       "assetProtocol": {
         "enable": true,
         "scope": ["$APPLOCALDATA/cache/**"]
@@ -54,7 +54,19 @@
       "nsis": {
         "installMode": "currentUser",
         "languages": ["English", "Arabic"],
-        "displayLanguageSelector": true
+        "displayLanguageSelector": true,
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
+    },
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IENsaXBGb3JnZSBQTEFDRUhPTERFUiB1cGRhdGVyIGtleSwgbm8gcHJpdmF0ZSBrZXkgZXhpc3RzOyBDSSB3cml0ZXMgdGhlIHJlYWwgb25lClJXUlFURUZEUlVoTVJOUGRCeEliSDBGekxjS1cydTZyNjdQOXlVemdtRjNiRGRud3U1QXJReXlkCg==",
+      "endpoints": ["https://github.com/alzy1996/clipforge-ai/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

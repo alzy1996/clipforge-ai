@@ -3,16 +3,18 @@
  * (vod.add), then: what to find, formats, 9:16 layout, mic track, caption language, output folder,
  * warnings, Start. What the user sets stays for the next scan (settings).
  */
-import { Film, FolderOpen, Info, Mic, MicOff, TriangleExclamationPoint, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { FolderOpen, Info, Mic, MicOff, RotateCcw, TriangleExclamationPoint, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LayoutCards } from "../components/LayoutCard";
-import { Banner, Bdi, Button, CodeLine, DelayedSpinner, Icon, IconButton, Segmented } from "../components/ui";
+import { MiddleText } from "../components/MiddleText";
+import { Banner, Button, CodeLine, DelayedSpinner, Icon, IconButton, Segmented } from "../components/ui";
+import { VodThumb } from "../components/VodThumb";
 import { engine } from "../engine";
 import { SETTINGS_KEYS, type CaptionLang, type Format, type Layout916, type Mode, type VodAddReply } from "../engine/types";
 import { baseName, fmtClock, sizeMsg } from "../i18n/format";
 import { errMsg, hasKey } from "../i18n/i18n";
 import { useT } from "../i18n/useT";
-import { getSetting, setSetting, startScan } from "../state/actions";
+import { getSetting, openVod, setSetting, startScan } from "../state/actions";
 import { toastError } from "../state/engineSync";
 import { useApp } from "../state/store";
 import { useQuery } from "../state/useQuery";
@@ -46,6 +48,28 @@ async function loadPrefs(): Promise<Prefs> {
     outDir: out.value ?? "",
     outDirDefault: out.isDefault,
   };
+}
+
+/**
+ * true while a scroll box has more below its bottom edge: the footer then shows a line and a shadow,
+ * so nothing (the output folder, the last control) hides under it unseen. Re-checked after every
+ * render, on scroll and on resize.
+ */
+function useMoreBelow(ref: RefObject<HTMLElement | null>): boolean {
+  const [more, setMore] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => setMore(el.scrollTop + el.clientHeight < el.scrollHeight - 4);
+    check();
+    el.addEventListener("scroll", check, { passive: true });
+    window.addEventListener("resize", check);
+    return () => {
+      el.removeEventListener("scroll", check);
+      window.removeEventListener("resize", check);
+    };
+  });
+  return more;
 }
 
 function Section({ title, children, id }: { title: string; children: ReactNode; id: string }) {
@@ -83,12 +107,11 @@ export function JobSheet() {
       <div className="scrim" onClick={close} />
       <aside className="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
         <header className="flex items-start gap-3 border-b border-line p-4">
-          <div className="tile">
-            <Icon as={Film} size={22} />
-          </div>
+          <VodThumb path={sheet.reply?.thumb_path} />
           <div className="grid min-w-0 flex-1 gap-0.5">
-            <h2 id="sheet-title" className="t-section [overflow-wrap:anywhere]">
-              <Bdi>{name}</Bdi>
+            {/* One line, never split inside the name (owner review MUST-FIX 5). */}
+            <h2 id="sheet-title" className="t-section">
+              <MiddleText text={name} />
             </h2>
             {sheet.phase === "ready" && sheet.reply ? <Facts reply={sheet.reply} /> : null}
           </div>
@@ -105,11 +128,24 @@ export function JobSheet() {
             <div className="flex-1 p-4">
               <Banner tone={sheet.error?.code === "VOD_STILL_RECORDING" ? "warn" : "error"}>
                 <p>{tx(errMsg(sheet.error))}</p>
+                {sheet.error?.code === "VOD_UNREADABLE" ? <p className="text-text-2">{t("sheet.convertHint")}</p> : null}
                 <CodeLine code={sheet.error?.code} />
               </Banner>
             </div>
-            <footer className="flex gap-3 border-t border-line p-4">
-              <Button onClick={close}>{t("action.close")}</Button>
+            <footer className="flex items-center gap-3 border-t border-line p-4">
+              {sheet.error?.code === "VOD_STILL_RECORDING" ? (
+                <>
+                  <Button variant="primary" icon={RotateCcw} onClick={() => void openVod(sheet.path)}>
+                    {t("action.tryAgain")}
+                  </Button>
+                  <div className="flex-1" />
+                  <Button variant="ghost" onClick={close}>
+                    {t("action.close")}
+                  </Button>
+                </>
+              ) : (
+                <Button onClick={close}>{t("action.close")}</Button>
+              )}
             </footer>
           </>
         ) : sheet.reply ? (
@@ -157,6 +193,8 @@ function SheetForm({ reply, onClose }: { reply: VodAddReply; onClose: () => void
   const [capLang, setCapLang] = useState<CaptionLang | null>(null);
   const [outDir, setOutDir] = useState<{ path: string; isDefault: boolean } | null>(null);
   const [starting, setStarting] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const more = useMoreBelow(body);
 
   const modeV: Mode = noAudio ? "skill" : (mode ?? p?.mode ?? "both");
   const formatsV = formats ?? p?.formats ?? ["16x9", "9x16"];
@@ -190,7 +228,7 @@ function SheetForm({ reply, onClose }: { reply: VodAddReply; onClose: () => void
 
   return (
     <>
-      <div className="grid flex-1 content-start gap-5 overflow-auto p-4">
+      <div ref={body} className="grid min-h-0 flex-1 content-start gap-4 overflow-auto p-4">
         {reply.existing ? (
           <Banner tone="info" icon={Info}>
             <p>{t("sheet.existing")}</p>
@@ -255,7 +293,8 @@ function SheetForm({ reply, onClose }: { reply: VodAddReply; onClose: () => void
 
         <Section id="sh-out" title={t("sheet.outDir")}>
           <div className="flex items-center gap-3">
-            <p className="min-w-0 flex-1 text-[13px]">
+            {/* A path is its own left-aligned LTR block, also in Arabic (owner review SHOULD-FIX 18). */}
+            <p dir="ltr" className="min-w-0 flex-1 text-start text-[13px]">
               <span className="path">{outV?.path ?? "…"}</span>
             </p>
             {outV?.isDefault ? <span className="chip">{t("sheet.defaultTag")}</span> : null}
@@ -265,21 +304,30 @@ function SheetForm({ reply, onClose }: { reply: VodAddReply; onClose: () => void
           </div>
         </Section>
 
-        {notes.length ? (
-          <Section id="sh-notes" title={t("sheet.notes")}>
-            <ul className="grid gap-2">
-              {notes.map((w) => (
-                <li key={w} className="flex items-start gap-2">
-                  <Icon as={TriangleExclamationPoint} size={18} className="mt-0.5 text-warn" />
-                  <span>{t(w, { height: reply.probe.height })}</span>
-                </li>
-              ))}
-            </ul>
-          </Section>
-        ) : null}
       </div>
 
-      <footer className="flex items-center gap-3 border-t border-line p-4">
+      {/* The warnings stay in view just above Start, whatever the window height (owner review SHOULD-FIX 3). */}
+      {notes.length ? (
+        <section
+          className="foot-more grid max-h-[40%] flex-none gap-2 overflow-auto border-t border-line px-4 py-3"
+          data-more={more}
+          aria-labelledby="sh-notes"
+        >
+          <h3 id="sh-notes" className="t-meta font-semibold text-text-2">
+            {t("sheet.notes")}
+          </h3>
+          <ul className="grid gap-1.5">
+            {notes.map((w) => (
+              <li key={w} className="flex items-start gap-2">
+                <Icon as={TriangleExclamationPoint} size={18} className="mt-0.5 text-warn" />
+                <span>{t(w, { height: reply.probe.height })}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <footer className="foot-more flex items-center gap-3 border-t border-line p-4" data-more={more && !notes.length}>
         <Button variant="primary" busy={starting} disabled={!formatsV.length || !p} onClick={() => void start()}>
           {starting ? t("sheet.starting") : t("action.start")}
         </Button>

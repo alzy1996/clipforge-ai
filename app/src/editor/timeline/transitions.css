@@ -1,0 +1,171 @@
+/* Transition chips on MEDIA 1, the tile-drag markers and the stretch label (docs/05 §8.7). The timeline
+   runs left to right in both languages, so these use physical left / right. */
+
+/* The chip's press area: the full 22 px band, at least 32 px wide, above the blocks and their end tabs. */
+.tc-chip {
+  position: absolute;
+  z-index: 3;
+  cursor: pointer;
+  touch-action: none;
+  border-radius: 7px;
+  outline: none;
+}
+.tc-body {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: #17181b;
+  color: #e6dcf8;
+  box-shadow:
+    inset 0 0 0 1px rgba(214, 196, 245, 0.55),
+    0 1px 4px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.tc-chip:hover .tc-body {
+  background: #232428;
+}
+/* Selected: T2's white 2 px outline. */
+.tc-chip.is-sel .tc-body {
+  box-shadow:
+    inset 0 0 0 2px #fff,
+    0 1px 4px rgba(0, 0, 0, 0.45);
+  color: #fff;
+}
+/* Keyboard focus: lilac, off the chip, never the white of the selection. */
+.ed .tc-chip:focus-visible .tc-body {
+  outline: 2px solid var(--ed-focus);
+  outline-offset: 2px;
+}
+.tc-chip.is-locked {
+  cursor: default;
+}
+.tc-chip.is-locked .tc-body {
+  background: #2a2b2e;
+  color: #8a8c90;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+.tc-chip.is-inert .tc-body {
+  opacity: 0.55;
+  background: repeating-linear-gradient(135deg, #17181b 0 4px, #26272b 4px 8px);
+}
+/* A clip on either side is being moved: the chip steps back. */
+.tc-chip.is-dim {
+  opacity: 0.35;
+}
+.tc-edge-in .tc-body {
+  border-radius: 12px 6px 6px 12px;
+}
+.tc-edge-out .tc-body {
+  border-radius: 6px 12px 12px 6px;
+}
+.tc-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  cursor: ew-resize;
+}
+.tc-handle::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: 4px;
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+/* The live length while stretching, above the chip. */
+.tc-live {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(10, 10, 12, 0.92);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Where a chip sits, the clip's end tab keeps to the top 40 px and the trim zones end above the band. */
+.tl-block.has-chip-end .ed-edge {
+  top: 8px;
+  transform: none;
+}
+.tl-block.has-chip-end .tl-trim-end,
+.tl-block.has-chip-start .tl-trim-start {
+  bottom: 22px;
+}
+
+/* While a tile is dragged: a marker on every cut, the glow on the one in reach, and a ghost chip. */
+.tc-mark {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 0;
+  margin-left: -1px;
+  border-left: 2px dashed rgba(255, 255, 255, 0.5);
+  z-index: 4;
+  pointer-events: none;
+}
+.tc-mark.is-on {
+  border-left: 2px solid #fff;
+  box-shadow: 0 0 10px 3px rgba(180, 140, 255, 0.85);
+}
+.tc-mark-start {
+  margin-left: 0;
+}
+.tc-mark-end {
+  margin-left: -2px;
+}
+.tc-ghost {
+  position: absolute;
+  top: 40px;
+  height: 22px;
+  z-index: 4;
+  border-radius: 6px;
+  border: 2px dashed #fff;
+  background: rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+/* "Drop on a cut": follows the pointer while no cut is in reach. */
+.tc-drop-label {
+  position: fixed;
+  z-index: 50;
+  transform: translate(14px, 18px);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #1b1c1f;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+.ed[data-lang="ar"] .tc-drop-label {
+  transform: translate(calc(-100% - 14px), 18px);
+}
+
+/* A timeline menu's Remove / Delete sits alone below a line, apart from what adds or changes. */
+.tl-menu .menu-item-danger:not(:first-child) {
+  position: relative;
+  margin-top: 9px;
+}
+.tl-menu .menu-item-danger:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 8px;
+  right: 8px;
+  height: 1px;
+  background: var(--line, rgba(255, 255, 255, 0.12));
+}

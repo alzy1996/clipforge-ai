@@ -1,6 +1,7 @@
 /**
  * Small building blocks used by every screen. Looks follow docs/03 §5 and the approved preview:
- * buttons 36 px (primary 44 px), radius 10, icons Lucide 16/20 px with a thin stroke.
+ * every button and icon button is at least 44 px (Sam's rule), radius 10, icons Lucide 16/20 px
+ * with a thin stroke.
  */
 import type { LucideIcon } from "lucide-react";
 import { CircleCheck, CircleX, Info, TriangleExclamationPoint } from "lucide-react";
@@ -94,7 +95,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   );
 });
 
-/** A choice of a few options (36 px). */
+/** A choice of a few options (44 px options). */
 export function Segmented<T extends string>({
   value,
   options,
@@ -169,11 +170,14 @@ export function DelayedSpinner({ size, className, ms = 1000 }: { size?: number; 
   return shown ? <Spinner size={size} className={className} /> : <span style={{ width: size ?? 18, height: size ?? 18 }} className="inline-block shrink-0" aria-hidden="true" />;
 }
 
-/** "code: FFMPEG_FAILED" — the only place an engine code is shown. */
+/**
+ * "code: FFMPEG_FAILED" — the only place an engine code is shown. The line follows the page direction
+ * (in Arabic "الرمز:" comes first, on the right); the message formatter isolates the code itself as LTR.
+ */
 export function CodeLine({ code, className }: { code: string | null | undefined; className?: string }) {
   const { t } = useT();
   if (!code) return null;
-  return <p className={cx("t-meta text-text-3 ltr", className)}>{t("err.code", { code })}</p>;
+  return <p className={cx("t-meta text-text-3", className)}>{t("err.code", { code })}</p>;
 }
 
 const BANNER_ICONS = {
@@ -230,10 +234,10 @@ export function SkeletonRows({ rows = 3, thumb = true, height = 64 }: { rows?: n
   );
 }
 
-/** An empty state: a short line, an optional detail and action. */
+/** An empty state on a solid panel (dashed lines belong to the drop zone only): a short line, an optional detail and action. */
 export function Empty({ title, body, action, icon }: { title: ReactNode; body?: ReactNode; action?: ReactNode; icon?: LucideIcon }) {
   return (
-    <div className="grid justify-items-center gap-2 rounded-card border border-dashed border-line-input px-4 py-8 text-center text-text-2">
+    <div className="grid justify-items-center gap-2 rounded-card bg-panel-2 px-4 py-8 text-center text-text-2">
       {icon ? <Icon as={icon} size={24} className="text-text-3" /> : null}
       <p className="font-semibold text-text">{title}</p>
       {body ? <p className="max-w-[46ch]">{body}</p> : null}

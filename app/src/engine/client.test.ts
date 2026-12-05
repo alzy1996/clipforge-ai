@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EngineClient, EngineErr, type ClientOptions } from "./client";
+import { EngineClient, EngineErr, MAX_LINE_BYTES, type ClientOptions } from "./client";
 import { Listeners, type Transport } from "./transport";
 
 interface Sent {
@@ -143,6 +143,48 @@ describe("EngineClient", () => {
     await vi.advanceTimersByTimeAsync(90_000);
     expect(await slowErr).toMatchObject({ code: "TIMEOUT", params: { cmd: "vod.add" } });
     expect(c.pendingCount()).toBe(0);
+  });
+
+  it("gives clip.preview 10 minutes: a proxy build can wait behind the others (T2 review REAL-1)", async () => {
+    vi.useFakeTimers();
+    const t = new FakeTransport();
+    const c = new EngineClient(t, { appVersion: "0.1.0", aliveTimeoutMs: 0 });
+    c.start();
+    await vi.advanceTimersByTimeAsync(0);
+    t.reply(t.last("hello").id, HELLO);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const p = c.call("clip.preview", { clip_id: "c_1" });
+    const err = p.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(62_000); // the 38 to 62 s builds of the review
+    expect(c.pendingCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(600_000 - 62_000);
+    expect(await err).toMatchObject({ code: "TIMEOUT", params: { cmd: "clip.preview" } });
+  });
+
+  it("never sends a line over 1 MiB: LINE_TOO_LONG at once, not a 30 s TIMEOUT (T2 review PERSIST-5)", async () => {
+    const { t, c } = await readyClient();
+    const save = (text: string) => c.call("project.save", { job_id: "j_a", project: { text } } as never);
+    // UTF-8 bytes count, not JS characters: 530 000 Arabic letters are 1 060 000 bytes.
+    const arabic = save("ب".repeat(530_000));
+    await expect(arabic).rejects.toMatchObject({
+      code: "LINE_TOO_LONG",
+      key: "err.protocol",
+      params: { cmd: "project.save", max_bytes: MAX_LINE_BYTES },
+    });
+    expect(t.sent.filter((x) => x.cmd === "project.save")).toHaveLength(0);
+    expect(c.pendingCount()).toBe(0);
+
+    // The edge: a line of exactly 1 MiB with its newline goes out; one byte more does not.
+    const shell = JSON.stringify({ v: 1, id: "c9", cmd: "project.save", args: { job_id: "j_a", project: { text: "" } } });
+    const fits = MAX_LINE_BYTES - (shell.length + 1);
+    const ok = save("x".repeat(fits));
+    await tick();
+    expect(t.sent.filter((x) => x.cmd === "project.save")).toHaveLength(1);
+    t.reply(t.last("project.save").id, { rev: 1 });
+    await expect(ok).resolves.toEqual({ rev: 1 });
+    await expect(save("x".repeat(fits + 1))).rejects.toMatchObject({ code: "LINE_TOO_LONG" });
+    expect(t.sent.filter((x) => x.cmd === "project.save")).toHaveLength(1);
   });
 
   it("delivers events to their subscribers", async () => {

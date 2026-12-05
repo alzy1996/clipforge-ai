@@ -201,7 +201,8 @@ def qc(path: Path, token, expect_s: float, rate: float, a: dict[str, Any]) -> di
     loud = media.loudness(str(path), token, true_peak=True) if has_audio else {"i": None, "tp": None}
     i, tp = loud.get("i"), loud.get("tp")
     res = {"frames": frames, "duration_s": round(dur_v, 4), "expect_s": round(expect_s, 4),
-           "lufs": i, "true_peak_db": tp, "width": vs.get("width"), "height": vs.get("height"),
+           "lufs": i, "true_peak_db": tp, "target_lufs": a["target_lufs"], "tp_max_db": a["tp_max_db"],
+           "width": vs.get("width"), "height": vs.get("height"),
            "duration_ok": abs(dur_v - expect_s) <= 1.0 / rate + 1e-3,
            "loudness_ok": i is not None and abs(i - a["target_lufs"]) <= a["pass_lu"],
            "peak_ok": tp is not None and tp <= a["tp_max_db"]}
@@ -229,7 +230,7 @@ def render_rows(ctx, rows: list[dict[str, Any]], formats: list[str], layout: str
     folder.mkdir(parents=True, exist_ok=True)
     work = ctx.tmp
     CAP.copy_fonts(ctx.paths.fonts_dir, work / "fonts")
-    enc = encoders.choose(ctx.paths, list(rcfg["encoders"]), ctx.token)
+    enc = encoders.choose(ctx.paths, rcfg, ctx.token)
     plan = audio_plan(ctx)
     vert = ctx.profile.get("vertical", {})
     ar_check: dict[str, Any] | None = None

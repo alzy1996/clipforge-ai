@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import subprocess
 import threading
 import time
 import zipfile
@@ -485,6 +486,8 @@ def test_clip_preview_proxy_then_export_batch(ev_core, hd2_like_vod, tmp_path):
     files = ev.of("export.file")
     assert [f["format"] for f in files] == ["16x9", "9x16"]
     assert all(f["qc_pass"] and Path(f["path"]).exists() and f["captions"] == "none" for f in files)
+    # the sound check's own targets travel with each file, so the app never keeps a copy (generic profile)
+    assert {(f["target_lufs"], f["tp_max_db"]) for f in files} == {(-14, -1.0)}
     prog = ev.of("export.progress")
     assert [(p["files_done"], p["files_total"]) for p in prog] == [(0, 2), (1, 2)]
     assert not list(out.glob("*.part"))
@@ -511,3 +514,241 @@ def test_export_cancel_mid_file_leaves_no_half_file(ev_core, hd2_like_vod, tmp_p
     assert failed["code"] == "CANCELLED"
     assert not list(out.glob("*.mp4")) and not list(out.glob("*.part"))
     assert core.store.one("SELECT status FROM exports")["status"] == "cancelled"
+
+
+# --- clip.preview: where a proxy starts (T2 review REAL-2) -----------------------------------------------
+def test_proxy_start_seeks_a_quarter_frame_before_the_frame_it_names():
+    from clipforge_engine.stages.preview import proxy_start
+    for rate in (30.0, 30000 / 1001, 60.0):
+        for a in (10.0, 10 + 1 / rate, 10 + 2 / rate, 10 + 0.4 / rate, 10 + 0.6 / rate, 1992.1666667, 5.05):
+            seek, t0 = proxy_start(a, rate)
+            k = round(t0 * rate)
+            assert abs(t0 - k / rate) < 1e-9 and t0 <= a + 1e-6 < t0 + 1 / rate  # the frame at or before a
+            # Past frame k − 1 and before frame k, with room for frame times rounded to the millisecond.
+            assert (k - 1) / rate + 0.001 < seek < k / rate - 0.001
+    assert proxy_start(0.0, 30.0) == (0.0, 0.0)
+    assert proxy_start(1992.1666667, 30.0)[1] == 59765 / 30  # the review's clip: 1992.166667, not 1992.167
+
+
+def test_a_proxy_sidecar_of_an_older_version_reads_as_missing(tmp_path):
+    from clipforge_engine.stages import preview
+    mp4, meta = preview.proxy_files(tmp_path, "c_1")
+    mp4.parent.mkdir(parents=True)
+    mp4.write_bytes(b"x")
+    meta.write_text(json.dumps({"t0_s": 1992.167, "duration_s": 30.0}), encoding="utf-8")
+    assert preview.read_proxy(tmp_path, "c_1") is None  # made before PROXY_V: made again
+    meta.write_text(json.dumps({"v": preview.PROXY_V, "t0_s": 1992.166667, "duration_s": 30.0}), encoding="utf-8")
+    assert preview.read_proxy(tmp_path, "c_1")["t0_s"] == 1992.166667
+
+
+_CODED = (64, 66)  # w, h: frame number i in 11 stripes of 6 rows, bit b white when set
+
+
+def _coded_vod(path: Path, timescale: int | None) -> Path:
+    """20 s at 30 fps whose frames carry their own number; `timescale` 1000 stores frame times
+    rounded to the millisecond (like many OBS recordings), None keeps them exact (1/15360)."""
+    w, h = _CODED
+    frames = bytearray()
+    for i in range(600):
+        for b in range(11):
+            frames += (b"\xff" if (i >> b) & 1 else b"\x00") * (w * 6)
+    args = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{w}x{h}",
+            "-r", "30", "-i", "-", "-c:v", "libx264", "-qp", "0", "-g", "30", "-pix_fmt", "yuv420p"]
+    if timescale:
+        args += ["-video_track_timescale", str(timescale)]
+    subprocess.run([*args, str(path)], input=bytes(frames), check=True, capture_output=True)
+    return path
+
+
+def _frame_numbers(video: str, n: int) -> list[int]:
+    w, h = _CODED
+    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", video, "-frames:v", str(n), "-vf",
+                          f"scale={w}:{h}:flags=area", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                         capture_output=True, check=True).stdout
+    out = []
+    for f in range(len(raw) // (w * h)):
+        rows = raw[f * w * h:(f + 1) * w * h]
+        out.append(sum(1 << b for b in range(11) if sum(rows[(b * 6 + 3) * w:(b * 6 + 4) * w]) / w > 128))
+    return out
+
+
+@needs_ffmpeg
+@pytest.mark.media
+@pytest.mark.parametrize("timescale", [None, 1000], ids=["exact", "ms"])
+def test_the_proxy_first_frame_is_the_frame_t0_names(ev_core, tmp_path, timescale):
+    core, _ = ev_core
+    vod = core.add_vod(str(_coded_vod(tmp_path / f"coded_{timescale}.mp4", timescale)), recording_check_s=0.0)
+    job_id = core.create_job(vod["vod_id"], formats=["16x9"], options=dict(APP_JOB_OPTIONS))
+    # in 12.0667 s: the proxy wants [2.0667, …], frame 62. The old "-ss 2.067" with t0_s 2.067 started
+    # the exact file at frame 63 and put the ms file's t0 0.3 ms after its first frame.
+    _clip(core, job_id, "c_t0", 1, 12 + 2 / 30, 14.0)
+    pv = core.clip_preview("c_t0")
+    assert pv["proxy_t0_s"] == round(62 / 30, 6)
+    assert _frame_numbers(pv["proxy_path"], 3) == [62, 63, 64]
+
+
+# --- clip.preview: one proxy build at a time, newest first (T2 review REAL-1) -----------------------------
+def _until(cond, timeout: float = 10.0) -> None:
+    end = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.002)
+
+
+def test_build_gate_runs_one_build_at_a_time_newest_request_first():
+    from clipforge_engine.core import BuildGate
+    gate = BuildGate(1)
+    order: list[str] = []
+    release = threading.Event()
+
+    def build(key: str, hold: threading.Event | None = None) -> None:
+        with gate.slot(key):
+            order.append(key)
+            if hold:
+                assert hold.wait(10)
+
+    first = threading.Thread(target=build, args=("a", release))
+    first.start()
+    _until(lambda: order == ["a"])
+    others = []
+    for n, key in enumerate(("b", "c", "d"), start=1):  # asked for in this order while "a" builds
+        t = threading.Thread(target=build, args=(key,))
+        t.start()
+        others.append(t)
+        _until(lambda n=n: gate.waiting() == n)
+    assert order == ["a"]
+    release.set()
+    for t in [first, *others]:
+        t.join(10)
+    assert order == ["a", "d", "c", "b"] and gate.waiting() == 0
+
+
+def test_build_gate_never_builds_one_clip_twice_at_once():
+    from clipforge_engine.core import BuildGate
+    gate = BuildGate(2)
+    started: list[str] = []
+    release_x = threading.Event()
+    release_y = threading.Event()
+
+    def build(key: str, hold: threading.Event) -> None:
+        with gate.slot(key):
+            started.append(key)
+            assert hold.wait(10)
+
+    t1 = threading.Thread(target=build, args=("x", release_x))
+    t1.start()
+    _until(lambda: started == ["x"])
+    t2 = threading.Thread(target=build, args=("x", release_x))  # the same clip again: waits for the first
+    t2.start()
+    _until(lambda: gate.waiting() == 1)
+    t3 = threading.Thread(target=build, args=("y", release_y))  # another clip takes the free slot at once
+    t3.start()
+    _until(lambda: started == ["x", "y"])
+    assert gate.waiting() == 1
+    release_x.set()
+    _until(lambda: started == ["x", "y", "x"])
+    release_y.set()
+    for t in (t1, t2, t3):
+        t.join(10)
+    assert gate.waiting() == 0
+
+
+# --- clip.preview.cancel: the playhead's clip never waits for a build no one wants (T2 review R1-2) -----
+def test_build_gate_waiter_leaves_when_its_token_is_cancelled():
+    from clipforge_engine.core import BuildGate
+    gate = BuildGate(1)
+    order: list[str] = []
+    results: dict[str, str] = {}
+    release = threading.Event()
+    tokens = {k: CancelToken() for k in "abc"}
+
+    def build(key: str, hold: threading.Event | None = None) -> None:
+        try:
+            with gate.slot(key, tokens[key]):
+                order.append(key)
+                if hold:
+                    assert hold.wait(10)
+            results[key] = "built"
+        except Cancelled:
+            results[key] = "cancelled"
+
+    first = threading.Thread(target=build, args=("a", release))
+    first.start()
+    _until(lambda: order == ["a"])
+    waiters = [threading.Thread(target=build, args=(k,)) for k in "bc"]
+    for n, t in enumerate(waiters, start=1):
+        t.start()
+        _until(lambda n=n: gate.waiting() == n)
+    # c (the newest) is cancelled while it waits: it leaves at once, and b builds next.
+    tokens["c"].cancel()
+    gate.wake()
+    _until(lambda: results.get("c") == "cancelled")
+    assert gate.waiting() == 1
+    release.set()
+    for t in [first, *waiters]:
+        t.join(10)
+    assert order == ["a", "b"] and results == {"a": "built", "b": "built", "c": "cancelled"}
+
+
+def test_clip_preview_cancel_stops_the_build_and_frees_the_slot_for_the_clip_now_wanted(ev_core, tmp_path, monkeypatch):
+    from clipforge_engine.stages import preview
+    core, _ = ev_core
+    vid = _fake_vod(core, tmp_path)
+    job_id = core.create_job(vid, formats=["16x9"], options=dict(APP_JOB_OPTIONS))
+    for n, cid in enumerate(("c_left", "c_old", "c_now"), start=1):
+        _clip(core, job_id, cid, n, 10.0 * n, 10.0 * n + 5)
+    built: list[str] = []
+    started: list[str] = []
+
+    def fake_make(ctx, row):
+        started.append(row["id"])
+        ctx.token.sleep(10)  # a long build: raises Cancelled at once when its token is cancelled
+        built.append(row["id"])
+        return {"t0_s": 0.0, "duration_s": 60.0}
+
+    monkeypatch.setattr(preview, "read_proxy", lambda cache, cid: None)
+    monkeypatch.setattr(preview, "make_proxy", fake_make)
+    out: dict[str, object] = {}
+
+    def ask(cid: str) -> None:
+        try:
+            out[cid] = core.clip_preview(cid)
+        except EngineError as e:
+            out[cid] = e.code
+
+    left = threading.Thread(target=ask, args=("c_left",))
+    left.start()
+    _until(lambda: started == ["c_left"])
+    old = threading.Thread(target=ask, args=("c_old",))  # waits for the slot
+    old.start()
+    _until(lambda: core._proxy_gate.waiting() == 1)
+    # The playhead left both: the waiting one and the running build stop, and answer CANCELLED.
+    assert core.clip_preview_cancel("c_old") == {"clip_id": "c_old", "cancelled": 1}
+    old.join(10)
+    assert out["c_old"] == "CANCELLED" and core._proxy_gate.waiting() == 0
+    now = threading.Thread(target=ask, args=("c_now",))
+    now.start()
+    _until(lambda: core._proxy_gate.waiting() == 1)
+    t0 = time.monotonic()
+    assert core.clip_preview_cancel("c_left") == {"clip_id": "c_left", "cancelled": 1}
+    left.join(10)
+    assert out["c_left"] == "CANCELLED"
+    # The clip wanted now gets the slot at once (not after the 10 s build it was queued behind).
+    _until(lambda: started == ["c_left", "c_now"], timeout=2.0)
+    assert time.monotonic() - t0 < 2.0
+    assert core.clip_preview_cancel("c_now")["cancelled"] == 1
+    now.join(10)
+    assert built == [] and core._previews == {}
+    # Nothing running for a clip: nothing to stop.
+    assert core.clip_preview_cancel("c_left") == {"clip_id": "c_left", "cancelled": 0}
+
+
+def test_clip_preview_cancel_is_a_protocol_command(core):
+    from clipforge_engine.engine import Engine
+    eng = Engine(core, writer=None)  # type: ignore[arg-type]
+    try:
+        assert eng.handlers["clip.preview.cancel"]({"clip_id": "c_x"}) == {"clip_id": "c_x", "cancelled": 0}
+        with pytest.raises(EngineError):
+            eng.handlers["clip.preview.cancel"]({})
+    finally:
+        eng.stopping.set()

@@ -1,11 +1,14 @@
 /**
- * Global top bar, 56 px: product name · nav (Home / Scan / Review / Export) · Export (n) on Review ·
- * EN/AR toggle · Settings. Review and Export need a finished scan.
+ * Global top bar, 56 px: product name · nav (Home / Scan / Review / Export) · the update button
+ * (only while an update is available or on its way: updater/UpdatesUi.tsx) · Export (n) on Review ·
+ * EN/AR toggle · Settings. Review and Export need a finished scan. The update button sits right
+ * after the empty middle part, so it appears without moving anything else.
  */
-import { Clapperboard, House, ScanSearch, Settings, Upload } from "lucide-react";
+import { Clapperboard, Film, House, ScanSearch, Settings, Upload } from "lucide-react";
 import { setLang } from "../state/actions";
 import { useApp, type Screen } from "../state/store";
 import { useT } from "../i18n/useT";
+import { TopBarUpdate } from "../updater/UpdatesUi";
 import { Button, Icon, IconButton, Segmented, cx } from "./ui";
 import { Logo } from "./Logo";
 
@@ -13,6 +16,7 @@ const NAV: { screen: Screen; key: string; icon: typeof House; needsDone?: boolea
   { screen: "home", key: "nav.home", icon: House },
   { screen: "processing", key: "nav.scan", icon: ScanSearch },
   { screen: "review", key: "nav.review", icon: Clapperboard, needsDone: true },
+  { screen: "editor", key: "nav.editor", icon: Film, needsDone: true },
   { screen: "export", key: "nav.export", icon: Upload, needsDone: true },
 ];
 
@@ -56,6 +60,8 @@ export function TopBar({ minimal }: { minimal?: boolean }) {
       ) : null}
 
       <div className="flex-1" />
+
+      {!minimal ? <TopBarUpdate /> : null}
 
       {!minimal && screen === "review" && exportCount !== null ? (
         <span title={exportDisabled ? t("review.keepOne") : undefined}>

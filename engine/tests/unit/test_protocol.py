@@ -66,10 +66,25 @@ def test_read_line_limits_and_resyncs():
     big = b"x" * (protocol.MAX_LINE_BYTES + 10) + b"\n"
     stream = io.BytesIO(big + b'{"v":1,"id":"c2","cmd":"hello"}\n')
     line, too_long = protocol.read_line(stream)
-    assert too_long and line == b""
+    assert too_long and line == b"x" * protocol.HEAD_BYTES  # only the head of the long line comes back
     line, too_long = protocol.read_line(stream)
     assert not too_long and json.loads(line)["id"] == "c2"
     assert protocol.read_line(stream) == (None, False)
+
+
+def test_a_too_long_line_is_answered_with_its_own_id():
+    """PERSIST-5: the app fails that one command at once instead of waiting 30 s for a TIMEOUT."""
+    pad = "ك" * (protocol.MAX_LINE_BYTES // 2)
+    big = json.dumps({"v": 1, "id": "c41", "cmd": "project.save",
+                      "args": {"job_id": "j_1", "project": {"items": [{"id": "i4", "text": pad}]}}},
+                     ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+    assert len(big) > protocol.MAX_LINE_BYTES
+    line, too_long = protocol.read_line(io.BytesIO(big))
+    assert too_long and protocol.id_in_head(line) == "c41"
+    # An "id" inside args is never taken for the request's id; no id at all → None.
+    assert protocol.id_in_head(b'{"v":1,"cmd":"project.save","args":{"project":{"items":[{"id":"i4"') is None
+    assert protocol.id_in_head(b"x" * protocol.HEAD_BYTES) is None
+    assert protocol.id_in_head(b'{"id" : "c7", "v":1') == "c7"
 
 
 def test_writer_writes_whole_lines_to_fd():

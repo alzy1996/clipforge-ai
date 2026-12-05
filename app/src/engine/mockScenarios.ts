@@ -42,7 +42,7 @@ export interface Scenario {
   settings: Record<string, unknown>;
   hardware: HardwareReply | WireError;
   models: ModelRow[];
-  /** Model names that repeat their current progress forever (stable screenshots). */
+  /** Model names already downloading at start: slow, steady progress (0.3 % a second), so screenshots show a speed and time left. */
   frozenModels?: string[];
   vods: VodRow[];
   jobs: MockJob[];
@@ -119,6 +119,8 @@ function standardVods(): VodRow[] {
       created_at: "2026-12-01T21:03:55.000Z",
       updated_at: "2026-12-01T21:05:10.000Z",
       status: "failed",
+      // ffmpeg could not make its picture: Home shows the film icon instead.
+      thumb_path: null,
     }),
     makeVod(VD, VOD_D_NAME, { created_at: "2026-11-29T20:11:30.000Z", updated_at: "2026-11-29T20:40:02.000Z" }),
   ];

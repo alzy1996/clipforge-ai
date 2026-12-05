@@ -32,6 +32,7 @@ describe("setup hardware check", () => {
     const h = cloud();
     expect(hwVerdict(h)).toBe("noGpu");
     expect(row(h, "gpu").level).toBe("fail");
+    expect(row(h, "gpu").reason).toEqual({ key: "setup.gpu.noneHint" }); // a reason and what happens next
     expect(row(h, "vram").level).toBe("na");
     expect(row(h, "driver").level).toBe("na");
   });

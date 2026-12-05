@@ -4,8 +4,10 @@
  */
 import { CircleX, Film, FolderOpen, RotateCcw, Trash, Upload } from "lucide-react";
 import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { MenuButton } from "../components/Menu";
 import { StatusChip, type RowStatus } from "../components/StatusChip";
-import { Banner, Bdi, Button, CodeLine, Empty, Icon, IconButton, SkeletonRows } from "../components/ui";
+import { Banner, Bdi, Button, CodeLine, Empty, Icon, SkeletonRows } from "../components/ui";
+import { VodThumb } from "../components/VodThumb";
 import { devOnce } from "../dev/deepLink";
 import { engine } from "../engine";
 import { isVideoPath } from "../engine/transport";
@@ -158,7 +160,7 @@ export function HomeScreen() {
 
   return (
     <div className="h-full overflow-auto">
-      <div className="mx-auto grid max-w-[1000px] gap-4 px-4 pb-10 pt-6">
+      <div className="mx-auto grid max-w-[1000px] gap-4 px-4 pb-10 pt-6 min-[1600px]:max-w-[1160px]">
         <div
           className="drop cursor-pointer"
           data-over={over}
@@ -229,9 +231,7 @@ export function HomeScreen() {
                     : null;
                 return (
                   <li key={row.vod.id} className="rrow">
-                    <div className="tile">
-                      <Icon as={Film} size={22} />
-                    </div>
+                    <VodThumb path={row.vod.thumb_path} />
                     <div className="grid min-w-0">
                       <p className="truncate-1 font-semibold" title={name}>
                         <Bdi>{middleEllipsis(name, 56)}</Bdi>
@@ -247,14 +247,21 @@ export function HomeScreen() {
                       </p>
                     </div>
                     <StatusChip status={status} pct={status === "running" ? (live?.overallPct ?? null) : null} />
-                    <div className="flex items-center gap-1">
+                    {/* Remove sits behind "…", away from the row's main button (owner review MUST-FIX 1). */}
+                    <div className="flex items-center gap-2">
                       <RowAction row={row} status={status} onGo={go} onScan={() => void openVod(row.vod.path)} />
-                      <IconButton
-                        icon={Trash}
-                        label={t("home.remove")}
-                        size={18}
-                        onClick={() => remove(row)}
+                      <MenuButton
+                        label={t("home.more")}
                         disabled={status === "running" || status === "queued"}
+                        items={[
+                          {
+                            label: t("home.remove"),
+                            icon: Trash,
+                            danger: true,
+                            disabled: status === "running" || status === "queued",
+                            onSelect: () => remove(row),
+                          },
+                        ]}
                       />
                     </div>
                   </li>

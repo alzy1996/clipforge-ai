@@ -1,6 +1,7 @@
 /**
  * Dev-only deep links (fake engine only), for screenshots and quick checks:
  *   ?mock=<scenario>&screen=<screen>&lang=ar&job=<job_id>&state=<state>&clip=<clip_id>&tab=<tab>&section=<s>
+ *   &update=<state>   the update UI in one state (dev and demo builds only: updater/dev.ts)
  * Each screen reads its initial dev state once (`devOnce`), so normal clicks behave normally after.
  */
 import type { DevParams } from "../engine";

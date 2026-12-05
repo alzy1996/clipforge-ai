@@ -68,18 +68,26 @@ export function hardwareBelowMin(): HardwareReply {
   };
 }
 
-/** VOD #1 from the fixture. */
+/** Where the engine keeps a recording's picture: <data>\cache\<fingerprint hex>\poster.jpg (paths.poster_for). */
+export function posterPath(fingerprint: string): string {
+  return `${DATA_ROOT}\\cache\\${fingerprint.split(":").pop()}\\poster.jpg`;
+}
+
+/** VOD #1 from the fixture (recorded before pictures existed, so its poster path is added here). */
 export function vod1(): VodRow {
-  return clone(fixture.vods[0]);
+  const v = clone(fixture.vods[0]);
+  return { ...v, thumb_path: v.thumb_path ?? posterPath(v.fingerprint) };
 }
 
 /** Another recording, same shapes (1080p60 with a separate mic track). */
 export function makeVod(id: string, name: string, opts: Partial<VodRow> = {}): VodRow {
   const base = vod1();
+  const fingerprint = `sha256:${id.slice(2).padEnd(64, "0")}`;
   return {
     ...base,
     id,
-    fingerprint: `sha256:${id.slice(2).padEnd(64, "0")}`,
+    fingerprint,
+    thumb_path: posterPath(fingerprint),
     path: `${VIDEOS}\\${name}`,
     size_bytes: 3_412_665_210,
     duration_s: 3127.4,

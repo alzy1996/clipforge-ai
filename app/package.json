@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port 5173 --strictPort",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "build:demo": "node scripts/demo.cjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "preview": "vite preview --port 4173 --strictPort",
@@ -15,9 +16,11 @@
   "dependencies": {
     "@fontsource/cairo": "5.3.0",
     "@fontsource/inter": "5.3.0",
+    "@fontsource/nunito": "5.3.0",
     "@tauri-apps/api": "2.12.5",
     "@tauri-apps/plugin-dialog": "2.8.4",
     "@tauri-apps/plugin-opener": "2.7.3",
+    "@tauri-apps/plugin-updater": "2.14.1",
     "lucide-react": "1.76.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",

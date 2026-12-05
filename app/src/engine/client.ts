@@ -2,7 +2,10 @@
  * EngineClient: the typed protocol client over a Transport (docs/02 §7).
  *
  * - Command ids are c1, c2, … and every id gets exactly one reply (late or duplicate replies are dropped).
- * - Each command has a timeout (default 30 s; vod.add 120 s; logs.export 60 s).
+ * - Each command has a timeout (default 30 s; vod.add 120 s; logs.export 60 s; clip.preview 10 min,
+ *   since a proxy build waits its turn behind the others the engine is making, one at a time).
+ * - A request line over MAX_LINE_BYTES (1 MiB, newline included, as the engine counts) is never sent:
+ *   the call fails at once with LINE_TOO_LONG {cmd, max_bytes}, which the engine would answer anyway.
  * - Errors arrive as a typed EngineErr {code, key, params}; the UI shows strings[key] and a small "code: X".
  * - `hello {app_version}` goes out on start and again after every engine (re)start.
  * - A protocol other than 1 puts the client in "mismatch" → the app shows the "Please reinstall" screen.
@@ -26,7 +29,19 @@ export const DEFAULT_ALIVE_TIMEOUT_MS = 30_000;
 export const COMMAND_TIMEOUTS_MS: Partial<Record<CommandName, number>> = {
   "vod.add": 120_000,
   "logs.export": 60_000,
+  "clip.preview": 600_000,
+  // T5: a long video's 540p copy is made before the reply (it waits behind clip proxies too).
+  "asset.import": 1_800_000,
 };
+/** Longest request line the engine reads, newline included (protocol.MAX_LINE_BYTES). */
+export const MAX_LINE_BYTES = 1 << 20;
+
+/** UTF-8 bytes of a line plus its newline, counted only when it could pass `limit` (a JS char is 1 to 3 bytes). */
+function overLimit(line: string, limit: number): number | null {
+  if (line.length * 3 + 1 <= limit) return null;
+  const bytes = new TextEncoder().encode(line).length + 1;
+  return bytes > limit ? bytes : null;
+}
 
 export class EngineErr extends Error {
   readonly code: string;
@@ -184,12 +199,15 @@ export class EngineClient {
 
   private rawCall(cmd: string, args: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
     const id = `c${++this.seq}`;
+    const line = JSON.stringify({ v: PROTOCOL_VERSION, id, cmd, args });
+    if (overLimit(line, MAX_LINE_BYTES) !== null) {
+      return Promise.reject(new EngineErr("LINE_TOO_LONG", "err.protocol", { cmd, max_bytes: MAX_LINE_BYTES }));
+    }
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.pending.delete(id)) reject(new EngineErr("TIMEOUT", "err.timeout", { cmd }));
       }, timeoutMs);
       this.pending.set(id, { cmd, resolve, reject, timer });
-      const line = JSON.stringify({ v: PROTOCOL_VERSION, id, cmd, args });
       this.transport.send(line).catch(() => {
         const p = this.pending.get(id);
         if (!p) return;

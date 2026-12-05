@@ -8,6 +8,7 @@
 import { EngineErr, type EngineClient } from "../engine/client";
 import type { WireError } from "../engine/types";
 import { codeMsg, errMsg } from "../i18n/i18n";
+import { montageEngineStopped } from "../editor/export/exportStore";
 import { rowKey, useApp, type ExportRow, type ExportSession } from "./store";
 
 const S = useApp;
@@ -54,6 +55,8 @@ function onStopped(): void {
     if (m.phase === "downloading" || m.phase === "cancelling") s.patchModel(name, null);
   }
   for (const id of Object.keys(s.activeJobs)) s.patchJob(id, { paused: null, cancelling: false });
+  // The montage export (docs/05 §8.8) dies with the engine too: its card says "interrupted".
+  montageEngineStopped();
 }
 
 async function onRestarted(client: EngineClient): Promise<void> {
@@ -204,26 +207,45 @@ export function startEngineSync(client: EngineClient): () => void {
   );
 
   // --- models --------------------------------------------------------------------
+  // Download speed: bytes between progress events at least 0.5 s apart, smoothed (EMA 0.3), so the
+  // "12 MB/s – about 3 minutes left" line moves calmly. A restart from fewer bytes measures afresh.
+  const speed = new Map<string, { t: number; bytes: number; rate: number | null }>();
   unsubs.push(
     client.on("models.progress", (e) => {
       const prev = st().models[e.name];
+      const now = performance.now();
+      let s = speed.get(e.name);
+      if (!s || e.done_bytes < s.bytes || prev?.phase !== "downloading") {
+        s = { t: now, bytes: e.done_bytes, rate: null };
+        speed.set(e.name, s);
+      } else if (now - s.t >= 500) {
+        const inst = (e.done_bytes - s.bytes) / ((now - s.t) / 1000);
+        s.rate = s.rate === null ? inst : s.rate * 0.7 + inst * 0.3;
+        s.t = now;
+        s.bytes = e.done_bytes;
+      }
+      const rate = s.rate !== null && s.rate > 0 ? s.rate : undefined;
       st().patchModel(e.name, {
         doneBytes: e.done_bytes,
         totalBytes: e.total_bytes,
         pct: e.pct,
         phase: prev?.phase === "cancelling" ? "cancelling" : "downloading",
         error: undefined,
+        rateBps: rate,
+        etaS: rate ? Math.max(0, (e.total_bytes - e.done_bytes) / rate) : undefined,
       });
     }),
   );
   unsubs.push(
     client.on("models.done", (e) => {
       const prev = st().models[e.name];
-      st().patchModel(e.name, { phase: "done", pct: 100, doneBytes: prev?.totalBytes ?? 0 });
+      speed.delete(e.name);
+      st().patchModel(e.name, { phase: "done", pct: 100, doneBytes: prev?.totalBytes ?? 0, rateBps: undefined, etaS: undefined });
     }),
   );
   unsubs.push(
     client.on("models.failed", (e) => {
+      speed.delete(e.name);
       if (e.code === "CANCELLED") st().patchModel(e.name, { phase: "paused", error: undefined });
       else st().patchModel(e.name, { phase: "failed", error: { code: e.code, key: e.key, params: e.params ?? {} } });
     }),

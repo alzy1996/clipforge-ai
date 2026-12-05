@@ -58,7 +58,8 @@ const SHOTS = [
   { id: "setup-pc_no_gpu", q: { mock: "no-gpu", screen: "setup" } },
   { id: "setup-pc_error", q: { mock: "hw-error", screen: "setup" } },
   { id: "setup-models_empty", q: { mock: "first-run", screen: "setup", state: "models" } },
-  { id: "setup-models_downloading", q: { mock: "downloading", screen: "setup", state: "models" } },
+  // Long enough for two progress samples, so the speed and the time left show.
+  { id: "setup-models_downloading", q: { mock: "downloading", screen: "setup", state: "models" }, wait: 2200 },
   {
     id: "setup-models_paused",
     q: { mock: "downloading", screen: "setup", state: "models" },
@@ -91,8 +92,19 @@ const SHOTS = [
     id: "home-remove_confirm",
     q: { mock: "default", screen: "home" },
     act: async (page, s) => {
-      await page.getByRole("button", { name: s["home.remove"] }).first().click();
+      // Remove lives in the row's "…" menu, away from the row's main button.
+      await page.getByRole("button", { name: s["home.more"] }).first().click();
+      await page.waitForTimeout(200);
+      await page.getByRole("menuitem", { name: s["home.remove"] }).click();
       await page.waitForTimeout(300);
+    },
+  },
+  {
+    id: "home-more_menu",
+    q: { mock: "default", screen: "home" },
+    act: async (page, s) => {
+      await page.getByRole("button", { name: s["home.more"] }).first().click();
+      await page.waitForTimeout(250);
     },
   },
 
@@ -158,13 +170,14 @@ const SHOTS = [
   { id: "export-loading", q: { mock: "default", screen: "export", hang: "clips.list" } },
 
   // --- S6 Settings ---------------------------------------------------------------------------
-  { id: "settings-general", q: { mock: "default", screen: "settings", section: "general" } },
   { id: "settings-output", q: { mock: "default", screen: "settings", section: "output" } },
   { id: "settings-models", q: { mock: "default", screen: "settings", section: "models" } },
   { id: "settings-models_broken", q: { mock: "model-broken", screen: "settings", section: "models" } },
   { id: "settings-models_no_gpu", q: { mock: "no-gpu", screen: "settings", section: "models" } },
   { id: "settings-models_none", q: { mock: "first-run", screen: "settings", section: "models" } },
   { id: "settings-models_load_failed", q: { mock: "default", screen: "settings", section: "models", fail: "models.status" } },
+  // This build has no update hook (updater/dev.ts: dev and demo builds only), so only "off" shows here.
+  { id: "settings-updates_off", q: { mock: "default", screen: "settings", section: "updates" } },
   { id: "settings-about", q: { mock: "default", screen: "settings", section: "about" } },
 
   // --- 1920×1080 pass ------------------------------------------------------------------------
@@ -175,6 +188,14 @@ const SHOTS = [
   { id: "review-all_1920", q: { mock: "default", screen: "review" }, vp: [1920, 1080] },
   { id: "export-done_1920", q: { mock: "default", screen: "export", state: "run", speed: "10" }, vp: [1920, 1080], wait: 2400 },
   { id: "settings-models_1920", q: { mock: "default", screen: "settings", section: "models" }, vp: [1920, 1080] },
+
+  // --- 1280×720 pass: the primary button and every warning must stay reachable ------------------
+  { id: "setup-pc_ok_720", q: { mock: "first-run", screen: "setup" }, vp: [1280, 720] },
+  { id: "setup-pc_below_min_720", q: { mock: "below-min", screen: "setup" }, vp: [1280, 720] },
+  { id: "setup-models_downloading_720", q: { mock: "downloading", screen: "setup", state: "models" }, vp: [1280, 720], wait: 2200 },
+  { id: "sheet-new_720", q: { mock: "default", screen: "sheet", state: "new" }, vp: [1280, 720], wait: 1600 },
+  { id: "sheet-existing_720", q: { mock: "default", screen: "sheet" }, vp: [1280, 720], wait: 1600 },
+  { id: "sheet-no_audio_720", q: { mock: "no-audio", screen: "sheet", state: "no-audio" }, vp: [1280, 720], wait: 1600 },
 ];
 
 const MIME = {

@@ -1,0 +1,2 @@
+# Look LUTs are checked byte for byte (test_looks) and shipped as-is: never convert line endings.
+*.cube -text

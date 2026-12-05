@@ -54,6 +54,7 @@
 # --- Build output, caches, local state ---
 node_modules/
 /app/dist/
+/app/dist-demo/
 /app/src-tauri/target/
 /engine/build/
 /engine/dist/

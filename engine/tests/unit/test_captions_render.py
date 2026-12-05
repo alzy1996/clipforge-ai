@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from clipforge_engine import captions_ass as C
 from clipforge_engine import encoders
-from clipforge_engine.paths import DEFAULT_FONTS_DIR, DEFAULT_PROFILES_DIR
+from clipforge_engine.paths import DEFAULT_FONTS_DIR as _DEFAULT_FONTS_DIR, DEFAULT_PROFILES_DIR
 from clipforge_engine.procs import CancelToken
 from clipforge_engine.profiles import Registry
 from clipforge_engine.stages import render as R
 
 from ..conftest import needs_ffmpeg
+
+#: The fonts the engine itself uses (paths.Paths.make): CLIPFORGE_FONTS when set (the Windows build
+#: points it at the bundled fonts), else the repo's folder.
+DEFAULT_FONTS_DIR = Path(os.environ.get("CLIPFORGE_FONTS") or _DEFAULT_FONTS_DIR)
 
 GEN = Registry(DEFAULT_PROFILES_DIR).get("generic")
 CAP = GEN.tuning["captions"]

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import log
+from .procs import CancelToken
 
 _log = log.get("hardware")
 
@@ -44,8 +45,10 @@ def nvidia_gpus(timeout: float = 10) -> list[dict[str, Any]]:
     if not exe:
         return []
     try:
-        r = subprocess.run([exe, "--query-gpu=name,memory.total,memory.used,driver_version",
-                            "--format=csv,noheader,nounits"], capture_output=True, timeout=timeout)
+        # Through procs, like every child: no console window, stdin NUL, and a stuck driver call cannot
+        # hold the caller past the timeout (subprocess.run waits without a limit after its kill on Windows).
+        r = CancelToken().run([exe, "--query-gpu=name,memory.total,memory.used,driver_version",
+                               "--format=csv,noheader,nounits"], timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         _log.warning("nvidia-smi failed: %s", e)
         return []

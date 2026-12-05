@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { EngineClient } from "./client";
-import { createMockTransport, MOCK_NEW_VOD_PATH, type MockOptions, type MockTransport } from "./mockTransport";
+import {
+  createMockTransport,
+  MOCK_MAX_LINE_BYTES,
+  MOCK_NEW_VOD_PATH,
+  MOCK_PROJECT_MAX_BYTES,
+  type MockOptions,
+  type MockTransport,
+} from "./mockTransport";
 import { JOB_IDS } from "./mockScenarios";
 import type { EventMap, EventName } from "./types";
 
@@ -109,6 +116,8 @@ describe("MockTransport (the fake engine)", () => {
     const r = await ok.c.call("vod.add", { path: MOCK_NEW_VOD_PATH });
     expect(r.vod_id).toMatch(/^v_/);
     expect(r.game.id).toBe("helldivers2");
+    // Like the engine: the recording's picture sits in its cache folder (docs/02 vod.add).
+    expect(r.thumb_path).toMatch(/[\\/]cache[\\/][0-9a-f]{64}[\\/]poster\.jpg$/);
     const bad = await connect({ scenario: "still-recording" });
     await expect(bad.c.call("vod.add", { path: MOCK_NEW_VOD_PATH })).rejects.toMatchObject({ code: "VOD_STILL_RECORDING" });
   });
@@ -175,5 +184,215 @@ describe("MockTransport (the fake engine)", () => {
     const t = createMockTransport({ latencyMs: 1 });
     open.push({ t, c: new EngineClient(t, { appVersion: "0.1.0", aliveTimeoutMs: 0 }) });
     expect(t.mediaUrl("C:\\data\\proxies\\nothing.jpg")).toMatch(/mock\/thumb-1\.svg$/);
+    expect(t.mediaUrl(`C:\\data\\cache\\${"ab".repeat(32)}\\poster.jpg`)).toMatch(/mock\/thumb-([1-9]|10)\.svg$/);
+  });
+
+  it("lists recordings with their picture, or null when there is none", async () => {
+    const { c } = await connect();
+    const { vods } = await c.call("vod.list", {});
+    expect(vods.length).toBeGreaterThan(1);
+    for (const v of vods) expect(v.thumb_path === null || /poster\.jpg$/.test(v.thumb_path), v.id).toBe(true);
+    expect(vods.some((v) => v.thumb_path === null)).toBe(true);
+    expect(vods.filter((v) => v.thumb_path).every((v) => v.thumb_path!.includes(v.fingerprint.split(":")[1]))).toBe(true);
+  });
+});
+
+/** A small v1 editor project for a job, in the shape of app/src/editor/model/types.ts. */
+function project(jobId: string, text = "Nice shot") {
+  return {
+    v: 1,
+    jobId,
+    vodId: "v_1",
+    fps: 30,
+    aspect: "16x9",
+    tracks: [
+      { id: "t1", kind: "media", n: 1, main: true, hidden: false, locked: false },
+      { id: "t2", kind: "text", n: 1, main: false, hidden: false, locked: false },
+    ],
+    items: [{ id: "i3", kind: "text", trackId: "t2", start: 30, dur: 90, text, x: 0.5, y: 0.8 }],
+    nextId: 4,
+  };
+}
+
+const EMPTY_PROJECT = { project: null, rev: 0, history: null, updated_at: null };
+
+describe("MockTransport project.get / project.save (docs/05 §7.4)", () => {
+  it("starts empty, round-trips the project and its history, and puts rev up by one per save", async () => {
+    const { c } = await connect();
+    const job = JOB_IDS.vod1;
+    await expect(c.call("project.get", { job_id: job })).resolves.toEqual(EMPTY_PROJECT);
+    const p = project(job, "لقطة رائعة");
+    const h = { past: [{ label: "split" }], future: [] };
+    const s1 = await c.call("project.save", { job_id: job, project: p, history: h });
+    expect(s1.rev).toBe(1);
+    expect(s1.updated_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/); // the engine's utc_now format
+    await expect(c.call("project.get", { job_id: job })).resolves.toEqual({ project: p, rev: 1, history: h, updated_at: s1.updated_at });
+    const s2 = await c.call("project.save", { job_id: job, project: { ...p, aspect: "9x16" } });
+    const s3 = await c.call("project.save", { job_id: job, project: p });
+    expect([s2.rev, s3.rev]).toEqual([2, 3]);
+    // Each save replaces the history too: none sent, none kept.
+    await expect(c.call("project.get", { job_id: job })).resolves.toEqual({ project: p, rev: 3, history: null, updated_at: s3.updated_at });
+    await expect(c.call("project.get", { job_id: JOB_IDS.b })).resolves.toEqual(EMPTY_PROJECT); // per job
+  });
+
+  it("keeps its own copy: changing what was sent or what came back changes nothing stored", async () => {
+    const { c } = await connect();
+    const job = JOB_IDS.vod1;
+    const p = project(job);
+    const h: { past: unknown[] } = { past: [] };
+    await c.call("project.save", { job_id: job, project: p, history: h });
+    p.items[0].text = "changed after save";
+    p.tracks.length = 0;
+    h.past.push({ label: "changed after save" });
+    const first = await c.call("project.get", { job_id: job });
+    (first.project as ReturnType<typeof project>).items[0].text = "changed after get";
+    (first.history as { past: unknown[] }).past.push("changed after get");
+    const again = await c.call("project.get", { job_id: job });
+    expect(again.project).toEqual(project(job));
+    expect(again.history).toEqual({ past: [] });
+  });
+
+  it("keeps projects across an engine restart and drops them with their recording", async () => {
+    const { c } = await connect();
+    const job = JOB_IDS.vod1;
+    const s = await c.call("project.save", { job_id: job, project: project(job), history: { past: [] } });
+    await c.restart();
+    await expect(c.call("project.get", { job_id: job })).resolves.toEqual({
+      project: project(job),
+      rev: 1,
+      history: { past: [] },
+      updated_at: s.updated_at,
+    });
+    await expect(c.call("project.save", { job_id: job, project: project(job) })).resolves.toMatchObject({ rev: 2 });
+    const { vod_id } = await c.call("job.status", { job_id: job });
+    await c.call("vod.remove", { vod_id });
+    await expect(c.call("project.get", { job_id: job })).rejects.toMatchObject({ code: "NOT_FOUND", params: { what: "job", id: job } });
+  });
+
+  it("answers NOT_FOUND for an unknown job", async () => {
+    const { c } = await connect();
+    const notFound = { code: "NOT_FOUND", key: "err.not_found", params: { what: "job", id: "j_nope" } };
+    await expect(c.call("project.get", { job_id: "j_nope" })).rejects.toMatchObject(notFound);
+    await expect(c.call("project.save", { job_id: "j_nope", project: project("j_nope") })).rejects.toMatchObject(notFound);
+  });
+
+  it("refuses with BAD_ARGS like the engine and stores nothing", async () => {
+    const { c } = await connect();
+    const job = JOB_IDS.vod1;
+    const ok = project(job);
+    const bad = (arg: string) => ({ code: "BAD_ARGS", key: "err.bad_args", params: { arg } });
+    const cases: [unknown, unknown, string][] = [
+      [{ ...ok, v: 6 }, undefined, "project"],
+      [{ ...ok, v: "1" }, undefined, "project"],
+      [{ ...ok, v: 1.5 }, undefined, "project"],
+      [{ ...ok, v: 0 }, undefined, "project"],
+      [{ ...ok, jobId: JOB_IDS.b }, undefined, "project"],
+      [{ ...ok, tracks: null }, undefined, "project"],
+      [{ ...ok, items: {} }, undefined, "project"],
+      ["not an object", undefined, "project"],
+      [[ok], undefined, "project"],
+      [null, undefined, "project"],
+      [ok, [], "history"],
+      [ok, "h", "history"],
+      // Too big: the project alone, then the history pushing the two past the limit.
+      [{ ...ok, items: [{ text: "x".repeat(MOCK_PROJECT_MAX_BYTES) }] }, undefined, "project"],
+      [ok, { past: ["x".repeat(MOCK_PROJECT_MAX_BYTES - JSON.stringify(ok).length)] }, "history"],
+    ];
+    for (const [p, h, arg] of cases) {
+      await expect(c.call("project.save", { job_id: job, project: p, history: h }), arg).rejects.toMatchObject(bad(arg));
+    }
+    // @ts-expect-error: job_id must be a string
+    await expect(c.call("project.get", { job_id: 7 })).rejects.toMatchObject(bad("job_id"));
+    await expect(c.call("project.get", { job_id: job })).resolves.toEqual(EMPTY_PROJECT);
+    // Right at the limit is fine (the size counts UTF-8 bytes; "ع" is 2).
+    const base = new TextEncoder().encode(JSON.stringify(project(job, ""))).length;
+    const pad = MOCK_PROJECT_MAX_BYTES - base;
+    const atLimit = project(job, "ع".repeat(Math.floor(pad / 2)) + "x".repeat(pad % 2));
+    expect(new TextEncoder().encode(JSON.stringify(atLimit)).length).toBe(MOCK_PROJECT_MAX_BYTES);
+    await expect(c.call("project.save", { job_id: job, project: atLimit })).resolves.toMatchObject({ rev: 1 });
+  });
+
+  it("keeps the replaced row on a backup save, like the engine's project_backups (T2 review PERSIST-3)", async () => {
+    const { t, c } = await connect();
+    const job = JOB_IDS.vod1;
+    await expect(c.call("project.save", { job_id: job, project: project(job), backup: true })).resolves.toMatchObject({ rev: 1 });
+    expect(t.projectBackups(job)).toEqual([]); // nothing was there to keep
+    const old = await c.call("project.save", { job_id: job, project: project(job, "old"), history: { past: [] } });
+    await c.call("project.save", { job_id: job, project: project(job, "new"), backup: true });
+    await c.call("project.save", { job_id: job, project: project(job, "newer") }); // no backup asked
+    const kept = t.projectBackups(job);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ project: project(job, "old"), history: { past: [] }, rev: 2, updated_at: old.updated_at });
+    await expect(c.call("project.get", { job_id: job })).resolves.toMatchObject({ project: project(job, "newer"), rev: 4 });
+    // @ts-expect-error: backup must be a boolean
+    await expect(c.call("project.save", { job_id: job, project: project(job), backup: "yes" })).rejects.toMatchObject({
+      code: "BAD_ARGS",
+      params: { arg: "backup" },
+    });
+    const { vod_id } = await c.call("job.status", { job_id: job });
+    await c.call("vod.remove", { vod_id });
+    expect(t.projectBackups(job)).toEqual([]); // gone with the recording
+  });
+
+  it("answers a line over 1 MiB with LINE_TOO_LONG and the id from its head, like the engine (T2 review PERSIST-5)", async () => {
+    const { t } = await connect();
+    const replies: Record<string, unknown>[] = [];
+    t.onLine((l) => {
+      const m = JSON.parse(l) as Record<string, unknown>;
+      if (!("event" in m)) replies.push(m);
+    });
+    const big = (id: string | null, text: string) =>
+      JSON.stringify({ v: 1, ...(id ? { id } : {}), cmd: "project.save", args: { job_id: JOB_IDS.vod1, project: project(JOB_IDS.vod1, text) } });
+    await t.send(big("c90", "ب".repeat(530_000))); // 530 000 letters, 1 060 000 bytes
+    await t.send(big(null, "x".repeat(MOCK_MAX_LINE_BYTES)));
+    await new Promise((r) => setTimeout(r, 30));
+    const error = { code: "LINE_TOO_LONG", key: "err.protocol", params: { max_bytes: MOCK_MAX_LINE_BYTES } };
+    expect(replies).toEqual([
+      { v: 1, id: "c90", ok: false, error },
+      { v: 1, id: null, ok: false, error },
+    ]);
+  });
+
+  it("follows the fail and hang options like every other command", async () => {
+    const failing = await connect({ fail: ["project.save"] });
+    const job = JOB_IDS.vod1;
+    await expect(failing.c.call("project.save", { job_id: job, project: project(job) })).rejects.toMatchObject({ code: "INTERNAL" });
+    await expect(failing.c.call("project.get", { job_id: job })).resolves.toEqual(EMPTY_PROJECT);
+    const hanging = await connect({ hang: ["project.get"] });
+    await expect(hanging.c.call("project.get", { job_id: job }, { timeoutMs: 60 })).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+});
+
+describe("MockTransport project versions and clip.words (docs/05 §8.2)", () => {
+  it("saves a project of any version from 1 to PROJECT_VERSION", async () => {
+    const { c } = await connect();
+    const job = JOB_IDS.vod1;
+    await expect(c.call("project.save", { job_id: job, project: project(job) })).resolves.toMatchObject({ rev: 1 });
+    await expect(c.call("project.save", { job_id: job, project: { ...project(job), v: 2 } })).resolves.toMatchObject({ rev: 2 });
+  });
+
+  it("gives the two demo clips EN / AR words inside their final span, in order; other clips none", async () => {
+    const { c } = await connect();
+    const { clips } = await c.call("clips.list", { job_id: JOB_IDS.vod1 });
+    const byId = new Map(clips.map((x) => [x.id, x]));
+    for (const id of ["c_55ebb8815734", "c_999f64053d06"]) {
+      const clip = byId.get(id);
+      expect(clip).toBeDefined();
+      const { words, captions } = await c.call("clip.words", { clip_id: id });
+      expect(words.length).toBeGreaterThan(5);
+      words.forEach((w, i) => {
+        expect(w.i).toBe(i);
+        expect(w.t1_s).toBeGreaterThan(w.t0_s);
+        expect(w.t0_s).toBeGreaterThanOrEqual(clip!.in_s);
+        expect(w.t1_s).toBeLessThanOrEqual(clip!.out_s);
+        if (i) expect(w.t0_s).toBeGreaterThanOrEqual(words[i - 1].t1_s);
+      });
+      expect(captions.words_per_line).toEqual([1, 3]);
+      expect(captions.caption_y).toEqual({ "169": 0.85, "916_A": 0.25 });
+    }
+    expect((await c.call("clip.words", { clip_id: "c_999f64053d06" })).words[0].text).toMatch(/[؀-ۿ]/);
+    const other = clips.find((x) => !["c_55ebb8815734", "c_999f64053d06"].includes(x.id))!;
+    expect((await c.call("clip.words", { clip_id: other.id })).words).toEqual([]);
+    await expect(c.call("clip.words", { clip_id: "c_nope" })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

@@ -1,0 +1,462 @@
+/*
+ * The real timeline (docs/05 §7.5) on top of the T1 look in editor.css: every T1 size and colour
+ * stays; this file adds only what T2 needs (scrolling lanes, selection, trim handles, drag states,
+ * the zoom pill, menus, hints). Time runs left to right in both languages (.ed-timeline is ltr).
+ */
+
+/* ---------- head row ---------- */
+.tl-tools {
+  display: flex;
+}
+.ed .ed-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: none;
+}
+.tl-speed[aria-disabled="true"] {
+  opacity: 0.45;
+}
+.tl-speed .ed-slider {
+  cursor: pointer;
+  touch-action: none;
+}
+.tl-speed[aria-disabled="true"] .ed-slider {
+  cursor: default;
+}
+/* The T1 bar is 2 px tall: a taller invisible hit area keeps it easy to grab. */
+.tl-speed .ed-slider::after {
+  content: "";
+  position: absolute;
+  inset: -9px -6px;
+}
+.tl-speed .ed-slider::before {
+  inset: 0 calc(100% - var(--v, 34%)) 0 0;
+}
+.tl-ruler-wrap {
+  position: relative;
+  cursor: pointer;
+  touch-action: none;
+}
+.tl-ruler {
+  overflow: hidden;
+}
+.tl-playhead {
+  cursor: ew-resize;
+}
+
+/* ---------- tracks ---------- */
+.tl-body {
+  position: relative;
+  min-height: 0;
+}
+.tl-scroll {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  touch-action: none;
+}
+.tl-scroll::-webkit-scrollbar {
+  display: none;
+}
+/* Room under the last track, so it can always scroll clear of the zoom pill (at 1280 × 720 the
+   pill covered the third track's blocks with only three tracks). */
+.tl-scroll {
+  padding-bottom: 38px;
+}
+.tl-track .ed-lane {
+  overflow-x: clip;
+  overflow-y: visible;
+  border-radius: 16px;
+}
+.tl-content {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+.tl-track.is-hidden .ed-lane {
+  opacity: 0.38;
+}
+.tl-track.is-locked .ed-lane::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+  background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.045) 0 6px, transparent 6px 12px);
+  pointer-events: none;
+}
+.tl-track.tl-drop-ok .ed-lane {
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
+}
+.tl-track.tl-drop-no .ed-lane {
+  box-shadow: inset 0 0 0 2px rgba(255, 92, 92, 0.7);
+}
+.tl-no-drop,
+.tl-no-drop * {
+  cursor: not-allowed !important;
+}
+.tl-dragging {
+  user-select: none;
+}
+.tl-sq[aria-pressed="true"] {
+  background: #2c2e31;
+  color: #fff;
+}
+.ed-track-head .tl-sq:last-child[aria-pressed="true"] {
+  color: var(--ed-playhead);
+}
+.tl-sq:hover {
+  color: #fff;
+}
+.tl-hint {
+  position: absolute;
+  inset-inline-start: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12.5px;
+  color: #7c7f83;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ---------- blocks ---------- */
+.tl-block {
+  cursor: grab;
+  touch-action: none;
+}
+/* A block's end tab stays in sight over the block after it (blocks on MEDIA 1 touch), and it is that
+   block's end: above every trim zone (the next block's start zone begins after it: trimStartInset). */
+.tl-block .ed-edge {
+  z-index: 2;
+}
+.tl-dragging .tl-block {
+  cursor: grabbing;
+}
+.tl-block.is-locked {
+  cursor: default;
+}
+.tl-block.is-sel {
+  outline: 2px solid #fff;
+  outline-offset: 0;
+}
+/* Keyboard focus is lilac and stands off the block, so it never looks like the white selection. */
+.ed .tl-block:focus-visible {
+  outline: 2px solid var(--ed-focus);
+  outline-offset: 2px;
+}
+.ed .tl-block.is-sel:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 0;
+  box-shadow:
+    0 0 0 4px var(--ed-tracks),
+    0 0 0 6px var(--ed-focus);
+}
+.tl-block.is-moving {
+  z-index: 2;
+  opacity: 0.88;
+}
+.tl-block .ed-block-name > bdi {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tl-block .ed-thumb {
+  position: relative;
+}
+.tl-block .ed-edge {
+  cursor: ew-resize;
+}
+.tl-block.is-locked .ed-edge {
+  cursor: default;
+}
+/* The 8 px trim zones at both ends; the white handles show on the selected block. */
+.tl-trim {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+  z-index: 1;
+}
+.tl-trim-start {
+  left: 0;
+}
+.tl-trim-end {
+  right: 0;
+}
+.tl-trim::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 4px;
+  height: 24px;
+  border-radius: 2px;
+  background: #fff;
+  transform: translateY(-50%);
+  opacity: 0;
+}
+.tl-trim-start::after {
+  left: 2px;
+}
+.tl-trim-end::after {
+  right: 2px;
+}
+.tl-block.is-sel .tl-trim::after {
+  opacity: 1;
+}
+/* Speed badge and muted mark on the clip picture. */
+.tl-marks {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.tl-marks > * {
+  display: grid;
+  place-items: center;
+  height: 16px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: rgba(10, 10, 12, 0.72);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+}
+/* Audio (T1): the wave runs from the block's start to just before the name and the chip, which sit
+   side by side at the end; its bars are the sound under them (waveSpan), so they keep time. */
+.tl-wave-box {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
+  height: auto;
+}
+.tl-wave {
+  display: block;
+  height: 100%;
+}
+.tl-wave rect {
+  fill: var(--ed-wave);
+}
+.tl-flat {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ed-wave);
+  opacity: 0.7;
+}
+.tl-audio-end {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+}
+.tl-audio-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* The name gives way (ellipsis) before the chip leaves the block (editor.css gives every audio name
+   flex: none, which pushed the chip 3 px past a 178 px block's end: R1 F4). */
+.tl-block.ed-block-audio .tl-audio-name {
+  flex: 0 1 auto;
+}
+/* A gap between a text block's words and its T chip, in both directions of writing: Arabic words
+   sit at the end of the name, against the chip (R1 F5). */
+.tl-block.ed-block-text .ed-block-name {
+  margin-inline-end: 8px;
+}
+
+/* ---------- overlay: snap line, box, insertion marker, scrollbar ---------- */
+.tl-snapline {
+  position: absolute;
+  top: -10px;
+  bottom: 20px;
+  width: 1px;
+  background: #fff;
+  opacity: 0.9;
+  z-index: 4;
+}
+.tl-box {
+  position: absolute;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  pointer-events: none;
+  z-index: 3;
+}
+.tl-insert {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: #fff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.6);
+  z-index: 3;
+}
+.tl-vscroll {
+  position: absolute;
+  inset: 12px 3px 24px;
+}
+.tl-vscroll > i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-radius: 4px;
+  background: #3a3c40;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.tl-vscroll > i:hover {
+  background: #55585d;
+}
+
+/* ---------- zoom pill ---------- */
+.tl-zoom {
+  position: absolute;
+  right: 23px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 0 4px;
+  border-radius: 17px;
+  background: rgba(43, 43, 43, 0.85);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  z-index: 5;
+}
+.tl-zoom .ed-tool {
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  color: #e8e9eb;
+}
+.tl-zoom .tl-magnet[aria-pressed="true"] {
+  color: var(--ed-green);
+}
+.tl-fit {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e8e9eb;
+  cursor: pointer;
+}
+.tl-fit:hover {
+  background: var(--ed-field);
+}
+.tl-zoom-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 84px;
+  height: 18px;
+  margin: 0 4px;
+  background: none;
+  cursor: pointer;
+}
+.tl-zoom-range::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 1px;
+  background: #5a5c60;
+}
+.tl-zoom-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #fff;
+}
+.tl-zoom-range::-moz-range-track {
+  height: 2px;
+  background: #5a5c60;
+}
+.tl-zoom-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+}
+
+/* ---------- menus ---------- */
+.tl-menu {
+  z-index: 60;
+}
+
+/* ---------- loading / error / empty ---------- */
+.ed-state {
+  grid-row: 2 / 5;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.ed-state > * {
+  width: min(560px, 100%);
+}
+/* The app's own buttons here: editor.css gives every .ed button the text colour around it. */
+.ed .ed-state button {
+  font: revert-layer;
+  color: revert-layer;
+}
+.ed-skel {
+  background: var(--ed-panel);
+  animation: ed-pulse 1.4s ease-in-out infinite;
+}
+.ed-timeline.ed-skel {
+  background: var(--ed-tracks);
+}
+@keyframes ed-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ed-skel {
+    animation: none;
+  }
+}
+
+/* The track name is a button (it opens the track's menu), drawn as the T1 label. */
+.ed .tl-track-name {
+  padding: 0 0 6px;
+  border: 0;
+  border-bottom: 1.5px solid currentColor;
+  border-radius: 0;
+  background: none;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+}
+.ed[data-lang="ar"] .tl-track-name {
+  font-size: 13px;
+}
+
+/* The timeline panel itself takes the focus (a ruler click, the skip link) so the keys work; its
+   inner controls draw their own rings. Only the skip link's focus draws a ring around the panel, so
+   Space after a ruler click does not (R1-6). */
+.ed .ed-timeline:focus-visible {
+  outline: none;
+}
+.ed .ed-timeline[data-skipped]:focus {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}

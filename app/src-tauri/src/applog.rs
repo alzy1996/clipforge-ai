@@ -1,5 +1,6 @@
-//! logs\app-YYYYMMDD.log (UTC days): the shell's own notes plus everything the engine writes to
-//! stderr (start-up errors and Python tracebacks land here before the engine's own log exists).
+//! logs\app-YYYYMMDD.log (UTC days): the shell's own notes plus what the engine writes to stderr
+//! (start-up errors and Python tracebacks land here before the engine's own log exists), except the
+//! engine's INFO and DEBUG lines: those are already in its engine-*.log (`engine_info_line`).
 //! Files older than 7 days are removed at start, like the engine's engine-*.log (docs/02 §3).
 //! "Export logs" (logs.export) zips this folder, so the app log travels with the engine log.
 
@@ -42,6 +43,18 @@ impl AppLog {
             let _ = writeln!(f, "{stamp} [{source}] {}", text.trim_end());
         }
     }
+}
+
+/// True for one of the engine's own INFO or DEBUG log lines, e.g.
+/// `2026-12-04 09:51:56,123 INFO clipforge.core: hello from app 0.1.0` (the format set in
+/// engine/clipforge_engine/log.py; a test there pins it). Warnings, errors, tracebacks and any other
+/// output are not, so they stay in the app log. If the format ever changes, lines are copied twice
+/// again, never lost.
+pub fn engine_info_line(line: &[u8]) -> bool {
+    const STAMP: &[u8] = b"0000-00-00 00:00:00,000 ";
+    let Some(rest) = line.get(STAMP.len()..) else { return false };
+    let stamp_ok = STAMP.iter().zip(line).all(|(p, c)| if *p == b'0' { c.is_ascii_digit() } else { p == c });
+    stamp_ok && (rest.starts_with(b"INFO ") || rest.starts_with(b"DEBUG "))
 }
 
 fn prune(dir: &Path) {
@@ -104,6 +117,29 @@ mod tests {
         let (day, s) = stamp(Duration::from_millis(20_791 * 86_400_000 + 7 * 3_600_000 + 31 * 60_000 + 2_512));
         assert_eq!(day, "20261204");
         assert_eq!(s, "2026-12-04T07:31:02.512Z");
+    }
+
+    #[test]
+    fn engine_info_lines_are_recognised_and_nothing_else() {
+        for skip in [
+            "2026-12-04 09:51:56,123 INFO clipforge.core: hello from app 0.1.0\n",
+            "2026-12-04 09:51:56,123 DEBUG clipforge.jobs: tick",
+        ] {
+            assert!(engine_info_line(skip.as_bytes()), "{skip}");
+        }
+        for keep in [
+            "2026-12-04 09:51:56,123 WARNING clipforge.engine: command x (id c9) still running after 120 s",
+            "2026-12-04 09:51:56,123 ERROR clipforge.jobs: stage see failed",
+            "Traceback (most recent call last):",
+            "  File \"core.py\", line 115, in hello",
+            "2026-12-04 09:51:56 INFO no milliseconds: not the engine's format",
+            "2026-12-04 09:51:56,123 INFORMATION not a level",
+            "INFO 2026-12-04 09:51:56,123",
+            "2026-12-04",
+            "",
+        ] {
+            assert!(!engine_info_line(keep.as_bytes()), "{keep}");
+        }
     }
 
     #[test]

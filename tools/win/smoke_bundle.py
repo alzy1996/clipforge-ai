@@ -14,9 +14,14 @@ and ffmpeg so the checks themselves can be tried; the bundle's Windows binaries 
    - the engine's RapidOCR set-up reads a HUD-like line;
    - libass draws every caption font at the stored size factors (±3 %) and Arabic joined,
      right-to-left and in highlight order (captions_ass.calibrate + verify_arabic).
-3. Engine over the protocol: hello / system.hardware / models.status / job.list answer ok, a
-   heartbeat arrives, stdin EOF ends it with exit code 0, and stderr shows no traceback.
+3. Engine over the protocol: hello / system.hardware / models.status / job.list answer ok (each one
+   with nothing more sent until its reply, as the app does), system.hardware names an H.264 encoder
+   that passed its test encode with the export arguments, a heartbeat arrives, stdin EOF ends it with
+   exit code 0, and stderr shows no traceback.
 4. .pyc: the run writes no new or changed .pyc, so the pre-compiled files are valid and used.
+5. stdin (Windows): which calls on the stdin pipe wait while the main thread reads it, with fd 0 as the
+   engine had it before stdio.py ("plain") and as it has it now ("detached"); printed for the docs/02
+   decision log. A call that waits in "detached" is a problem: the app's next command would hold it up.
 """
 
 from __future__ import annotations
@@ -38,14 +43,36 @@ from pathlib import Path
 #: (boxblur, eq …) are never in an LGPL build: tests/unit/test_ffmpeg_lgpl.py keeps them out of the engine.
 FILTERS = {"aformat", "alimiter", "amix", "anull", "aresample", "ass", "asplit", "avgblur", "color", "crop",
            "ebur128", "format", "fps", "lutyuv", "overlay", "pad", "scale", "setsar", "showinfo", "split",
-           "unsharp", "volume", "vstack"}
-#: aac for every export + the four H.264 encoders the profile tries (libx264 is GPL: never shipped).
-ENCODERS = {"aac", "h264_nvenc", "h264_amf", "h264_qsv", "h264_mf"}
-#: What OBS / ShadowPlay / Game Bar record.
-DECODERS = {"h264", "hevc", "aac"}
+           "unsharp", "volume", "vstack",
+           # T3 montage export (docs/05 §8.5, §8.8; catalog.json "filters".lgpl_new)
+           "concat", "reverse", "sendcmd", "setpts", "settb", "trim", "xfade",
+           # T4 export (docs/05 §9.1: transforms, looks, effects, freeze, PiP; mirrored pushL / pushU)
+           "alphamerge", "blend", "colorchannelmixer", "hflip", "lut3d", "lutrgb", "null", "rgbashift", "rotate", "tpad",
+           "vflip"}
+#: The montage's text sprites come in through an ffconcat list of PNGs (docs/05 §8.6). T5 imports (docs/05
+#: §9.2, engine/clipforge_engine/assets.py CONTAINERS): MP3, WAV, FLAC, Ogg, MP4 / MOV, MKV and single images
+#: (ffmpeg probes a .png / .jpg as png_pipe / jpeg_pipe). WebP stays out until smoke proves libwebp.
+DEMUXERS = {"concat", "image2", "mp3", "wav", "flac", "ogg", "mov", "matroska", "png_pipe", "jpeg_pipe",
+            # T6 whole-montage export (docs/05 §9.3): chunks are MPEG-TS, read back by the concat demuxer
+            "mpegts"}
+#: Muxers of the montage export: MP4 for the file, MPEG-TS for its chunks (T6, joined with -c copy).
+MUXERS = {"mp4", "mpegts"}
+#: aac for every export + the four H.264 encoders the profile tries (libx264 is GPL: never shipped);
+#: png / mjpeg write the imported pictures' copies (T5).
+ENCODERS = {"aac", "h264_nvenc", "h264_amf", "h264_qsv", "h264_mf", "png", "mjpeg"}
+#: What OBS / ShadowPlay / Game Bar record, + T5 imports (music, SFX WAVs, images; assets.py *_CODECS).
+DECODERS = {"h264", "hevc", "aac", "png", "mjpeg", "mp3float", "flac", "pcm_s16le", "pcm_s24le", "pcm_f32le",
+            "vorbis", "opus"}
 AV1_DECODERS = {"libdav1d", "av1"}
+#: The catalog the app and the engine share: every xfade transition a T3 preset runs must be one this
+#: ffmpeg's xfade knows (`-h filter=xfade`), by name.
+CATALOG = Path(__file__).resolve().parents[2] / "engine" / "clipforge_engine" / "data" / "catalog.json"
 CONF_NEED = {"--enable-version3", "--enable-libass"}
 CONF_DENY = {"--enable-gpl", "--enable-nonfree"}
+#: clipforge_engine.stdio_probe.PROBES (the bundle's Python runs them; this script may run on another one).
+STDIN_PROBES = ("GetFileType", "PeekNamedPipe", "fstat(0)", "import numpy")
+#: The probes start 0.5 s after their process does; the line that ends the read is written after this.
+STDIN_PAUSE_S = 6.0
 
 IN_ENGINE_CHECK = r"""
 import json, os, sys, time
@@ -114,24 +141,50 @@ class Smoke:
             if parts and set(parts[0]) == {"-"}:
                 body = True
             elif body and len(parts) >= 2:
-                out.add(parts[1])
+                out.update(parts[1].split(","))  # -demuxers rows name several: "mov,mp4,m4a,3gp,3g2,mj2"
             elif len(parts) >= 3 and len(parts[0]) == 3 and set(parts[0]) <= set("TSC.") and "->" in parts[2]:
                 out.add(parts[1])
+        return out
+
+    @staticmethod
+    def xfade_names(help_text: str) -> set[str]:
+        """The transition names in `ffmpeg -h filter=xfade` (the constant rows under `transition`)."""
+        out, inside = set(), False
+        for line in help_text.splitlines():
+            parts = line.split()
+            if not parts:
+                continue
+            if parts[0] == "transition":
+                inside = True
+                continue
+            if inside:
+                if len(parts) >= 3 and parts[1].lstrip("-").isdigit() and parts[2].startswith("."):
+                    out.add(parts[0])
+                else:
+                    break
         return out
 
     def check_ffmpeg(self) -> None:
         conf = self.ffmpeg("-buildconf")
         flags = {w for w in conf.split() if w.startswith("--")}
-        filters, encoders, decoders = (self.names(self.ffmpeg(f"-{k}")) for k in ("filters", "encoders", "decoders"))
+        filters, encoders, decoders, demuxers, muxers = (self.names(self.ffmpeg(f"-{k}"))
+                                                         for k in ("filters", "encoders", "decoders", "demuxers",
+                                                                   "muxers"))
+        want_xfade = set(json.loads(CATALOG.read_text(encoding="utf-8"))["filters"]["xfade_names"])
         self.report["ffmpeg"] = {"version": self.ffmpeg("-version").splitlines()[0],
                                  "missing_filters": sorted(FILTERS - filters),
                                  "missing_encoders": sorted(ENCODERS - encoders),
                                  "missing_decoders": sorted(DECODERS - decoders),
+                                 "missing_demuxers": sorted(DEMUXERS - demuxers),
+                                 "missing_muxers": sorted(MUXERS - muxers),
+                                 "missing_xfade": sorted(want_xfade - self.xfade_names(self.ffmpeg("-h", "filter=xfade"))),
                                  "av1_decoders": sorted(AV1_DECODERS & decoders),
                                  "gpl_flags": sorted(CONF_DENY & flags), "missing_flags": sorted(CONF_NEED - flags)}
         f = self.report["ffmpeg"]
         print(f"ffmpeg   {f['version']}", flush=True)
-        for key in ("missing_filters", "missing_encoders", "missing_decoders", "gpl_flags", "missing_flags"):
+        for key in ("missing_filters", "missing_encoders", "missing_decoders", "missing_demuxers", "missing_muxers",
+                    "missing_xfade",
+                    "gpl_flags", "missing_flags"):
             if f[key]:
                 self.problem(f"ffmpeg {key}: {f[key]}")
         if not f["av1_decoders"]:
@@ -232,6 +285,11 @@ class Smoke:
               flush=True)
         if hw is not None:
             print(f"hardware {json.dumps(hw)[:400]}", flush=True)
+            if not hw.get("encoders"):
+                self.problem("system.hardware: no H.264 encoder passed its test encode with the export arguments")
+        for line in stderr.splitlines():
+            if "test encode" in line:  # one line per encoder tried, with ffmpeg's reason when it failed
+                print(f"  {line.strip()[-240:]}", flush=True)
         if not isinstance(ms, dict) or not isinstance(ms.get("models"), list):
             self.problem(f"models.status: unexpected reply {ms}")
         if not seen["events"].get("engine.heartbeat"):
@@ -243,6 +301,37 @@ class Smoke:
         elif len(self.report["problems"]) > problems_before and stderr.strip():
             # The engine logs each step to stderr (e.g. every encoder probe): show where it stopped.
             print("engine stderr (last 4000 characters):\n" + stderr[-4000:], flush=True)
+
+    def check_stdin(self) -> None:
+        """Item 5: one process per probe and mode, all started together, then one line to each."""
+        flags = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW, as the app starts the engine
+        runs = {(mode, name): subprocess.Popen(
+                    [self.python, "-I", "-X", "utf8", "-m", "clipforge_engine.stdio_probe", mode, name],
+                    env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    creationflags=flags)
+                for mode in ("plain", "detached") for name in STDIN_PROBES}
+        time.sleep(STDIN_PAUSE_S)
+        res: dict[str, dict] = {}
+        for (mode, name), p in runs.items():
+            try:
+                out, err = p.communicate(b"line\n", timeout=60)
+                r = json.loads(out.decode("utf-8", "replace").strip().splitlines()[-1])
+            except Exception as e:  # noqa: BLE001 — reported below as a problem
+                p.kill()
+                r = {"error": f"{type(e).__name__}: {e}"}
+            res[f"{mode} {name}"] = r
+        self.report["stdin"] = res
+        for mode, label in (("plain", "fd 0 as before stdio.py"), ("detached", "fd 0 as the engine has it now")):
+            parts = []
+            for name in STDIN_PROBES:
+                r = res[f"{mode} {name}"]
+                parts.append(f"{name} {r['probe_s']} s{' (WAITED for the read)' if r.get('waited') else ''}"
+                             if r.get("probe_s") is not None else f"{name} {r.get('error') or r.get('result')}")
+            print(f"stdin    {mode} ({label}): " + " · ".join(parts), flush=True)
+        for name in STDIN_PROBES:
+            r = res[f"detached {name}"]
+            if r.get("error") or r.get("waited") or r.get("line") != "line":
+                self.problem(f"stdin: {name} with the detached stdin: {r}")
 
     def pyc_state(self) -> dict[str, tuple[int, int]]:
         root = self.bundle / "python"
@@ -257,6 +346,8 @@ class Smoke:
             data = Path(tmp) / "data"
             data.mkdir()
             self.check_engine(data)
+        if sys.platform == "win32":
+            self.check_stdin()
         after = self.pyc_state()
         changed = sorted(k for k in after if before.get(k) != after[k])
         self.report["pyc"] = {"files": len(before), "new_or_changed": changed[:50]}
