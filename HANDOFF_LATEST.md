@@ -171,7 +171,7 @@
 4. **720p sources look soft in 9:16** (×2.67). Layout C keeps more detail; the UI warns before export.
 5. **CUDA / NVENC paths are untested** (no GPU here or on the CI runner). Sam's RTX 3070 test (step 7) is the first real check.
 6. **The installed app's UI has not run on Windows yet:** CI builds the installer and smoke-tests the engine bundle, but nobody has clicked through the installed app (WebView2) on Windows, including the recording pictures (asset protocol, scope `$APPLOCALDATA/cache/**`) and "Show the logs folder". Step 7 covers it.
-7. **9 caption-render tests skip on Windows CI:** they look for the fonts in `engine/assets/fonts`, not in `CLIPFORGE_FONTS`, which the Windows job sets. The smoke test still checks libass + the Arabic gate there with the bundled fonts. Make those tests read `CLIPFORGE_FONTS` before the next `[win-build]` run. (Run 4's stdin hang is now measured: §5.)
+7. **Caption-render tests on Windows CI:** fixed 2026-12-05: `test_captions_render.py` reads `CLIPFORGE_FONTS` (as the engine does), so the next `[win-build]` runs all 9 on the bundled fonts. (Run 4's stdin hang is measured: §5.)
 8. **VOD #1 file-name date** is ambiguous (04-12-2024). It only matters for MARK IT matching.
 9. **Before Phase 5:** payout platform (does it pay out to Oman?) and the brand name. **Phase 5:** an AMD / Intel test PC, code signing.
 10. **Artifact thumbnails:** none set. Sam can set one from each artifact's Share menu.
