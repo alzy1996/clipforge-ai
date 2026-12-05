@@ -15,6 +15,7 @@ import { PLAN_OUT, renderPlan, type RenderPlan } from "../model/plan";
 import type { Ctx, Project } from "../model/types";
 import { useEditor } from "../state";
 import { useMontage, watchMontage, isBusy } from "./exportStore";
+import { maskPng, toEngine, type MaskSpec } from "./wire";
 import { FontMissingError, renderSprites, type GfxManifest, type SpriteFile } from "./sprites";
 
 /** Most base64 characters in one export.put (the engine's staging.MAX_DATA_CHARS). */
@@ -102,11 +103,15 @@ export async function startMontage(formats: Format[], outDir: string): Promise<v
     set({ phase: "staging", prepPct: 50 });
     stageId = (await client.call("export.stage", { job_id: jobId })).stage_id;
     const files: { name: string; bytes: Uint8Array }[] = [];
+    const masks = new Map<string, MaskSpec>();
     for (const f of order) {
-      files.push({ name: `plan_${f}.json`, bytes: json(plans[f]) });
+      const wire = toEngine(plans[f]);
+      for (const m of wire.masks) masks.set(m.name, m);
+      files.push({ name: `plan_${f}.json`, bytes: json(wire.plan) });
       files.push({ name: `gfx_${f}.json`, bytes: json(sprites[f].manifest) });
       for (const s of sprites[f].files) files.push({ name: s.name, bytes: new Uint8Array(await s.blob.arrayBuffer()) });
     }
+    for (const m of masks.values()) files.push({ name: m.name, bytes: await maskPng(m) });
     const total = files.reduce((n, x) => n + x.bytes.length, 0) || 1;
     let sent = 0;
     for (const file of files) {

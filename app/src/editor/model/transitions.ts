@@ -24,7 +24,12 @@ import {
 } from "./catalog";
 import { itemById, itemEnd, mainTrack, sourceOf } from "./ops";
 import { srcRate } from "./time";
-import type { Ctx, Item, MediaItem, Project, TextItem, Transition } from "./types";
+import { framesOver, srcEndOf } from "./timeMap";
+import type { Ctx, Item, MainItem, Project, TextItem, Transition } from "./types";
+import { settleItem } from "./visual";
+
+/** A still's handles: it holds one picture, so any length of it can be shown (docs/05 §9.1). */
+export const STILL_ROOM = 1_000_000;
 
 /** Slack for frame limits computed from seconds (float error never costs a frame). */
 const FRAME_EPS = 1e-3;
@@ -43,26 +48,28 @@ export const pre = (dur: number) => Math.floor(dur / 2);
 /** Frames of a transition after its cut (inside b). */
 export const post = (dur: number) => dur - pre(dur);
 
-/** The media items on MEDIA 1, in order. */
-export function mainOrder(p: Project): MediaItem[] {
+/** The items on MEDIA 1 (media clips and stills), in order. */
+export function mainOrder(p: Project): MainItem[] {
   const m = mainTrack(p);
   if (!m) return [];
-  return p.items.filter((x): x is MediaItem => x.trackId === m.id && x.kind === "media").sort((x, y) => x.start - y.start);
+  return p.items.filter((x): x is MainItem => x.trackId === m.id && (x.kind === "media" || x.kind === "still")).sort((x, y) => x.start - y.start);
 }
 
-/** Frames of hidden source before an item's srcIn its proxy holds, at its speed (b's head handle). */
-export function headRoom(b: MediaItem, ctx: Ctx, rate: number): number {
+/** Frames of hidden source before an item's srcIn its proxy holds, at its speed or ramp (b's head handle); a still: unlimited. */
+export function headRoom(b: MainItem, ctx: Ctx, rate: number): number {
+  if (b.kind === "still") return STILL_ROOM;
   const s = sourceOf(ctx, b.clipId);
   if (!s) return 0;
-  return Math.max(0, Math.floor(((b.srcIn - s.min) * rate) / b.speed + FRAME_EPS));
+  return Math.max(0, Math.floor(framesOver(b, s.min, b.srcIn, rate) + FRAME_EPS));
 }
 
-/** Frames of hidden source after an item's last frame its proxy holds, at its speed (a's tail handle). */
-export function tailRoom(a: MediaItem, ctx: Ctx, rate: number): number {
+/** Frames of hidden source after an item's last frame its proxy holds, at its speed or ramp (a's tail handle); a still: unlimited. */
+export function tailRoom(a: MainItem, ctx: Ctx, rate: number): number {
+  if (a.kind === "still") return STILL_ROOM;
   const s = sourceOf(ctx, a.clipId);
   if (!s) return 0;
-  const end = a.srcIn + (a.dur / rate) * a.speed;
-  return Math.max(0, Math.floor(((s.max - end) * rate) / a.speed + FRAME_EPS));
+  const end = a.speed > 0 && !a.ramp ? a.srcIn + (a.dur / rate) * a.speed : srcEndOf(a, rate);
+  return Math.max(0, Math.floor(framesOver(a, end, s.max, rate) + FRAME_EPS));
 }
 
 /** The longest dur with post ≤ X and pre ≤ Y (0 when either is negative). */
@@ -76,7 +83,7 @@ export function maxDur(X: number, Y: number): number {
  * min(fadeOut, last.dur, minus `in` when one item holds both); a value under the minimum is inert
  * (kept in the project, not drawn).
  */
-export function edgeFades(p: Project, order: MediaItem[] = mainOrder(p)): { in: number; out: number } {
+export function edgeFades(p: Project, order: MainItem[] = mainOrder(p)): { in: number; out: number } {
   if (!order.length) return { in: 0, out: 0 };
   const min = transMinFrames(srcRate(p));
   const first = order[0];
@@ -94,7 +101,7 @@ export function edgeFades(p: Project, order: MediaItem[] = mainOrder(p)): { in: 
  * frames left (a.dur − `inPost`, the post of a's incoming transition, − the fade in when a is first),
  * and, unless the kind needs no handles (Flash), post ≤ a's tail handle and pre ≤ b's head handle.
  */
-function cutRoom(p: Project, ctx: Ctx, order: MediaItem[], i: number, kind: string, inPost: number, outPre: number, fades: { in: number; out: number }): number {
+function cutRoom(p: Project, ctx: Ctx, order: MainItem[], i: number, kind: string, inPost: number, outPre: number, fades: { in: number; out: number }): number {
   const a = order[i];
   const b = order[i + 1];
   const rate = srcRate(p);
@@ -183,7 +190,7 @@ export function edgeWindows(p: Project): { in: { f0: number; f1: number } | null
 }
 
 /** Resolves a cut given by its outgoing item id or by a transition id: the MEDIA 1 index of a, or −1. */
-function cutIndex(p: Project, order: MediaItem[], cutOrId: string): number {
+function cutIndex(p: Project, order: MainItem[], cutOrId: string): number {
   const a = /^x\d+$/.test(cutOrId) ? transitionById(p, cutOrId)?.a : cutOrId;
   const i = a === undefined ? -1 : order.findIndex((it) => it.id === a);
   return i >= 0 && i < order.length - 1 ? i : -1;
@@ -395,7 +402,9 @@ function settleFade(v: number | null, min: number, max: number): number | null {
  *   wins a short clip; the edge fades win over the first / last cut); one that cannot keep the
  *   minimum is dropped;
  * - transitions are kept in cut order; edge fades clamped to [min, 3 s];
- * - text animations and word-by-word frames clamped (captions.ts settleText).
+ * - text animations and word-by-word frames clamped (captions.ts settleText);
+ * - v3 (docs/05 §9.1): keys (props of the kind, sorted, unique, ≤ 64, clamped), transform, crop,
+ *   colour, corners, sticker colour / counts, effect amount / params legal (visual.ts settleItem).
  * `dropped` = the transitions it removed. Settling a settled project returns the same object.
  */
 export function settle(p: Project, ctx: Ctx): { project: Project; dropped: string[] } {
@@ -433,8 +442,9 @@ export function settle(p: Project, ctx: Ctx): { project: Project; dropped: strin
 
   let textChanged = false;
   const items = p.items.map((it) => {
-    if (it.kind !== "text") return it;
-    const next = settleText(it as TextItem);
+    // v3 fields first (keys, transform, crop, colour, stickers, effects), then T3's text rules.
+    let next = settleItem(it);
+    if (next.kind === "text") next = settleText(next as TextItem);
     if (next !== it) textChanged = true;
     return next;
   });

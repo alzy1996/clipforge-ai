@@ -42,7 +42,8 @@ export type KeyAction =
   | "transShorter"
   | "transLonger"
   | "transShorterBig"
-  | "transLongerBig";
+  | "transLongerBig"
+  | "keyframe";
 
 /** `[` / `]` change the selected transition's length by this much (s); with Shift by TRANS_STEP_BIG_S. */
 export const TRANS_STEP_S = 0.1;
@@ -94,6 +95,7 @@ const KEYS: Record<string, [plain: KeyAction | null, shift: KeyAction | null]> =
   KeyX: ["addTransition", null],
   BracketLeft: ["transShorter", "transShorterBig"],
   BracketRight: ["transLonger", "transLongerBig"],
+  KeyK: ["keyframe", null],
 };
 
 /** What a number-pad key means with Num Lock off, read from KeyboardEvent.key (layout-free names). */
@@ -266,6 +268,10 @@ export function runKeyAction(action: KeyAction, newText: string, onNoSplit?: () 
       return nudgeTransition(-1, TRANS_STEP_BIG_S);
     case "transLongerBig":
       return nudgeTransition(1, TRANS_STEP_BIG_S);
+    case "keyframe":
+      // K (docs/05 §9.1): key the selected item's properties at the playhead (again: remove those keys).
+      s.toggleKeys();
+      return;
   }
 }
 

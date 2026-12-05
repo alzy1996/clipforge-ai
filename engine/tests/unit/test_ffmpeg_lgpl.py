@@ -24,8 +24,9 @@ GPL_ONLY = frozenset({
     "find_rect", "fspp", "histeq", "hqdn3d", "interlace", "kerndeint", "mcdeint", "mpdecimate", "mptestsrc",
     "nnedi", "owdenoise", "perspective", "phase", "pp7", "pullup", "repeatfields", "sab", "signature",
     "smartblur", "spp", "stereo3d", "super2xsai", "tinterlace", "uspp", "vaguedenoiser"})
-#: A name where a filtergraph puts a filter: at the start or after , ; ] or a space, before = , ; [ or the end.
-FILTER_AT = re.compile(r"(?:^|[,;\]\s])([a-z][a-z0-9_]+)(?=[=,;\[]|$)")
+#: A name where a filtergraph puts a filter: at the start or after , ; ] or a space, before = , ; [ @ (an instance
+#: name, T4 sendcmd targets) or the end.
+FILTER_AT = re.compile(r"(?:^|[,;\]\s])([a-z][a-z0-9_]+)(?=[=,;\[@]|$)")
 VERT = Registry(DEFAULT_PROFILES_DIR).get("generic").tuning["render"]["vertical"]
 
 
@@ -125,3 +126,49 @@ def test_smoke_reads_xfade_names_from_ffmpeg_help():
             "   duration          <duration>   ..FV....... set cross fade duration (default 1)\n")
     cls = next(v for v in vars(smoke).values() if isinstance(v, type) and hasattr(v, "xfade_names"))
     assert cls.xfade_names(text) == {"custom", "fade", "wipeleft"}
+
+
+def test_every_t4_graph_is_lgpl_and_in_the_bundle_smoke_list(tmp_path):
+    """T4 (docs/05 §9.1): every effect kind, every look at full and partial strength, exposure / contrast /
+    saturation, transforms with rotation and opacity, PiP with a mask, blur-fit, ramps, stills and the
+    mirrored push / whip chunks build only LGPL filters that smoke_bundle.py checks on the shipped ffmpeg."""
+    import importlib.util
+
+    from clipforge_engine import timeline
+    from clipforge_engine.core import load_catalog
+    root = Path(__file__).resolve().parents[3]
+    spec = importlib.util.spec_from_file_location("smoke_bundle", root / "tools" / "win" / "smoke_bundle.py")
+    smoke = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(smoke)
+    cat = load_catalog()
+    (tmp_path / "m.png").write_bytes(b"")
+    crop = {"x": 0, "y": 0, "w": 640, "h": 360}
+
+    def lay(**kw):
+        d = {"item": "i", "clip": "c", "srcIn": 10.0, "speed": 1.0, "crop": crop}
+        d.update(kw)
+        return d
+
+    fx_all = [{"fx": "shake", "w": 1300, "h": 740, "x": [0, 4], "y": [3, 1]}, {"fx": "blur", "r": [0, 5]},
+              {"fx": "glow", "thr": 180, "r": 4, "o": [0.3, 0.5]}, {"fx": "rgbSplit", "d": [0, 3]}]
+    assert {e["fx"] for e in fx_all} == {k["id"] for k in cat["effects"]["kinds"]}
+    tf = {"x": [0, 10], "y": 5, "w": [320, 330], "h": [180, 186], "rot": [0, 12], "opacity": [1, 0.5]}
+    used: set[str] = set()
+    for look in [None] + [k["id"] for k in cat["looks"]["kinds"]]:
+        for strength in (1.0, 0.5):
+            col = {"look": look, "strength": strength, "exposure": 0.3, "contrast": 1.1, "saturation": 1.2}
+            video = [{"t": "clip", "f0": 0, "f1": 2, "fx": fx_all, "layers": [
+                lay(bg={"crop": crop, "r": 6, "dark": 20}, color=col), lay(tf=tf, srcFrames=[300, 301]), lay(tf={**tf, "w": 320, "h": 180}, mask="m.png"),
+                lay(still=True, tf={**tf, "w": 64, "h": 36})]}]
+            plan = {"v": 2, "jobId": "j", "rate": {"num": 30, "den": 1}, "frames": 2,
+                    "out": {"aspect": "16x9", "w": 1280, "h": 720}, "src": {"w": 640, "h": 360, "isVfr": False},
+                    "video": video, "overlay": [], "audio": []}
+            timeline.check_plan(plan, fmt="16x9", job_id="j", kinds=set(timeline.kinds_by_id(cat)))
+            used |= _filters_in(timeline.build_video(plan, catalog=cat, vod_path="v.mp4", stage_dir=tmp_path).graph)
+    for kind in timeline.kinds_by_id(cat).values():
+        used |= timeline.kind_filters(kind)
+    assert {"lut3d", "lutrgb", "colorchannelmixer", "blend", "rgbashift", "rotate", "alphamerge", "tpad",
+            "hflip", "vflip"} <= used
+    assert not used & GPL_ONLY
+    assert used <= smoke.FILTERS, sorted(used - smoke.FILTERS)
+    assert used <= set(cat["filters"]["lgpl_proven"]) | set(cat["filters"]["lgpl_new"])

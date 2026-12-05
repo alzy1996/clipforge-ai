@@ -59,7 +59,55 @@ import {
   useOnEveryCut as useOnEveryCutOp,
   type AddWhy,
 } from "./model/transitions";
-import type { Aspect, Ctx, Item, Placement, Project, TextAnim, TrackKind, Word } from "./model/types";
+import type {
+  Aspect,
+  ColorAdjust,
+  CropRect,
+  Ctx,
+  Ease,
+  Fit916,
+  Item,
+  KeyProp,
+  Placement,
+  Project,
+  RampPoint,
+  StickerCount,
+  StickerShape,
+  TextAnim,
+  TrackKind,
+  Transform,
+  Word,
+} from "./model/types";
+import {
+  addEffect as addEffectOp,
+  addSticker as addStickerOp,
+  clearKeys as clearKeysOp,
+  facecamPip as facecamPipOp,
+  freezeFrame as freezeFrameOp,
+  moveKey as moveKeyOp,
+  rampPreset,
+  removeKey as removeKeyOp,
+  setColor as setColorOp,
+  setCrop as setCropOp,
+  setEffect as setEffectOp,
+  setFit9x16 as setFit9x16Op,
+  setKey as setKeyOp,
+  setKeyEase as setKeyEaseOp,
+  setPropAt as setPropAtOp,
+  setRadius as setRadiusOp,
+  setRamp as setRampOp,
+  setSticker as setStickerOp,
+  setTransform as setTransformOp,
+  toggleKeysAt,
+  zoomPunch as zoomPunchOp,
+} from "./model/visual";
+
+// T4 selectors (docs/05 §9.1 store contract): pure functions of an item / the project.
+export { evalKeys, evalProp, evalTransform, ease, isAnimated, keyPropsOf, keysOf, propLimits, baseProp } from "./model/keys";
+export { framesOver, isVarispeed, speedAt, speedMap, srcFrames, srcTimeAt, srcEndOf, rampCurve } from "./model/timeMap";
+export { countAt } from "./model/ops";
+export { isRamped, rampPreset, STICKER_SHAPES } from "./model/visual";
+export { EFFECT_KINDS, EFFECT_TILES, LOOKS, PIP, RAMP_PRESETS, STICKERS, STICKER_SIZE, ZOOM_PUNCH, effectKind, isLook, stickerDef } from "./model/catalogT4";
 
 // Selectors packages D and E read with the store's project (docs/05 §8.2 store contract).
 export { cuts, cutNear, cutAtPointer, entityById, transitionAt, transitionWindow, edgeWindows, EDGE_IN, EDGE_OUT } from "./model/transitions";
@@ -124,6 +172,14 @@ export const COALESCE = {
   transDur: (id: string) => `trans:${id}:dur`,
   fade: (side: "in" | "out") => `fade:${side}`,
   anim: (id: string, side: "in" | "out") => `anim:${id}:${side}`,
+  /** T4: a drag / slider of one property (keyed or base) of one item. */
+  prop: (id: string, prop: string) => `prop:${id}:${prop}`,
+  key: (id: string, prop: string, at: number) => `key:${id}:${prop}:${at}`,
+  ramp: (id: string) => `ramp:${id}`,
+  crop: (id: string) => `crop:${id}`,
+  color: (id: string, field: string) => `color:${id}:${field}`,
+  effect: (id: string, field: string) => `effect:${id}:${field}`,
+  sticker: (id: string) => `sticker:${id}`,
 } as const;
 
 /** Consecutive edits with the same coalesce key closer than this make one undo step. */
@@ -267,6 +323,45 @@ export interface EditorActions {
    * cut, for a ghost chip). Null when it names none of these. max < min = no room.
    */
   limitsFor(id: string): { min: number; max: number } | null;
+
+  // --- T4 (docs/05 §9.1) ------------------------------------------------------------------------
+  /**
+   * Sets one property of an item at timeline `frame` (default: the playhead): keys it there when the
+   * property has keys, else sets its base value. "keyed" / "base" = what happened (the screen's first
+   * keyed-drag toast), null = no change.
+   */
+  setPropAt(id: string, prop: KeyProp, v: number, opts?: { frame?: number; coalesceKey?: string }): "keyed" | "base" | null;
+  /** Base values (no keys): tf of media / still / sticker, x / y / scale / rotation / opacity of a text, amount of an effect. */
+  setTransform(id: string, patch: Partial<Transform> & { amount?: number }, coalesceKey?: string): boolean;
+  /** K: keys `props` (default all of the kind's) of item `id` (default: the newest selected item) at the playhead; removes them when all are keyed there. */
+  toggleKeys(id?: string, props?: readonly KeyProp[]): boolean;
+  /** One key (local frames from the item's start): set / add, remove, ease, move; clear every key of a prop (or all). */
+  setKey(id: string, prop: KeyProp, at: number, v: number, ease?: Ease, coalesceKey?: string): boolean;
+  removeKey(id: string, prop: KeyProp, at: number): boolean;
+  setKeyEase(id: string, prop: KeyProp, at: number, ease: Ease): boolean;
+  moveKey(id: string, prop: KeyProp, from: number, to: number, coalesceKey?: string): boolean;
+  clearKeys(id: string, prop?: KeyProp): boolean;
+  /** Zoom punch on item `id` (default: the newest selected item) at the playhead; false when it does not fit. */
+  zoomPunch(id?: string): boolean;
+  /** A media item's speed ramp (null: back to its constant speed). */
+  setRamp(id: string, ramp: readonly RampPoint[] | null, coalesceKey?: string): boolean;
+  /** A Speed-tab preset ("slowmoHit", "speedUp", "rampIn") as the item's ramp. */
+  applyRampPreset(id: string, presetId: string): boolean;
+  /** Freeze frame at the playhead on media item `id` (default: the selected media item, else MEDIA 1's); selects the still. */
+  freezeFrame(id?: string): string | null;
+  /** A sticker at the playhead; selected. */
+  addSticker(shape: StickerShape, color?: string): string | null;
+  setSticker(id: string, patch: { shape?: StickerShape; color?: string; counts?: StickerCount[] | null }, coalesceKey?: string): boolean;
+  /** An effect at the playhead on the FX track (made when missing); selected. */
+  addEffect(fx: string): string | null;
+  setEffect(id: string, patch: { fx?: string; amount?: number; params?: Record<string, number> }, coalesceKey?: string): boolean;
+  setCrop(id: string, crop: Partial<CropRect> | null, coalesceKey?: string): boolean;
+  setColor(id: string, patch: Partial<ColorAdjust> | null, coalesceKey?: string): boolean;
+  setRadius(id: string, radius: number | null, coalesceKey?: string): boolean;
+  setFit9x16(mode: Fit916): boolean;
+  /** The facecam PiP preset: a muted copy of media item `id` on MEDIA 2, cropped, top-right; selected. */
+  facecamPip(id: string, crop?: Partial<CropRect>): string | null;
+
   /** Stops the clock and the autosave timer (tests). */
   dispose(): void;
 }
@@ -964,6 +1059,138 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
         const order = mainOrder(p);
         const i = order.findIndex((it) => it.id === id);
         return i >= 0 && i < order.length - 1 ? transitionLimits(p, s.ctx, id) : null;
+      },
+
+      setPropAt(id, prop, v, opts) {
+        const frameAt = opts?.frame ?? Math.round(get().playhead);
+        let keyed = false;
+        const changed = get().apply(
+          (p) => {
+            const r = setPropAtOp(p, id, prop, frameAt, v);
+            keyed = r.keyed;
+            return r.project;
+          },
+          { coalesceKey: opts?.coalesceKey },
+        );
+        return changed ? (keyed ? "keyed" : "base") : null;
+      },
+
+      setTransform(id, patch, coalesceKey) {
+        return get().apply((p) => setTransformOp(p, id, patch), { coalesceKey });
+      },
+
+      toggleKeys(id, props) {
+        const s = get();
+        if (!s.project) return false;
+        const target = id ?? [...s.selection].reverse().find((x) => itemById(s.project as Project, x));
+        if (target === undefined) return false;
+        return get().apply((p) => toggleKeysAt(p, target, Math.round(s.playhead), props));
+      },
+
+      setKey(id, prop, at, v, ease, coalesceKey) {
+        return get().apply((p) => setKeyOp(p, id, prop, at, v, ease), { coalesceKey });
+      },
+
+      removeKey(id, prop, at) {
+        return get().apply((p) => removeKeyOp(p, id, prop, at));
+      },
+
+      setKeyEase(id, prop, at, ease) {
+        return get().apply((p) => setKeyEaseOp(p, id, prop, at, ease));
+      },
+
+      moveKey(id, prop, from, to, coalesceKey) {
+        return get().apply((p) => moveKeyOp(p, id, prop, from, to), { coalesceKey });
+      },
+
+      clearKeys(id, prop) {
+        const at = Math.round(get().playhead);
+        return get().apply((p) => clearKeysOp(p, id, prop, at));
+      },
+
+      zoomPunch(id) {
+        const s = get();
+        if (!s.project) return false;
+        const target = id ?? [...s.selection].reverse().find((x) => itemById(s.project as Project, x));
+        if (target === undefined) return false;
+        return get().apply((p) => zoomPunchOp(p, target, Math.round(s.playhead)));
+      },
+
+      setRamp(id, ramp, coalesceKey) {
+        return edit((p, ctx) => setRampOp(p, ctx, id, ramp), { coalesceKey });
+      },
+
+      applyRampPreset(id, presetId) {
+        return edit((p, ctx) => {
+          const it = itemById(p, id);
+          const pts = it?.kind === "media" ? rampPreset(it, presetId) : null;
+          return pts ? setRampOp(p, ctx, id, pts) : p;
+        });
+      },
+
+      freezeFrame(id) {
+        const s = get();
+        if (s.status !== "ready" || !s.project) return null;
+        const at = Math.round(s.playhead);
+        const sel = id ?? s.selection.find((x) => {
+          const it = itemById(s.project as Project, x);
+          return it?.kind === "media" && it.start <= at && at < itemEnd(it);
+        });
+        const r = freezeFrameOp(s.project, s.ctx, sel ?? null, at);
+        if (r.id === null) return null;
+        commit(r.project, { select: [r.id] });
+        return itemById(get().project as Project, r.id) ? r.id : null;
+      },
+
+      addSticker(shape, color) {
+        const s = get();
+        if (s.status !== "ready" || !s.project) return null;
+        const r = addStickerOp(s.project, shape, Math.round(s.playhead), color);
+        if (r.id === null) return null;
+        commit(r.project, { select: [r.id] });
+        return r.id;
+      },
+
+      setSticker(id, patch, coalesceKey) {
+        return get().apply((p) => setStickerOp(p, id, patch), { coalesceKey });
+      },
+
+      addEffect(fx) {
+        const s = get();
+        if (s.status !== "ready" || !s.project) return null;
+        const r = addEffectOp(s.project, fx, Math.round(s.playhead));
+        if (r.id === null) return null;
+        commit(r.project, { select: [r.id] });
+        return r.id;
+      },
+
+      setEffect(id, patch, coalesceKey) {
+        return get().apply((p) => setEffectOp(p, id, patch), { coalesceKey });
+      },
+
+      setCrop(id, crop, coalesceKey) {
+        return get().apply((p) => setCropOp(p, id, crop), { coalesceKey });
+      },
+
+      setColor(id, patch, coalesceKey) {
+        return get().apply((p) => setColorOp(p, id, patch), { coalesceKey });
+      },
+
+      setRadius(id, radius, coalesceKey) {
+        return get().apply((p) => setRadiusOp(p, id, radius), { coalesceKey });
+      },
+
+      setFit9x16(mode) {
+        return get().apply((p) => setFit9x16Op(p, mode));
+      },
+
+      facecamPip(id, crop) {
+        const s = get();
+        if (s.status !== "ready" || !s.project) return null;
+        const r = facecamPipOp(s.project, s.ctx, id, crop);
+        if (r.id === null) return null;
+        commit(r.project, { select: [r.id] });
+        return r.id;
       },
 
       dispose() {

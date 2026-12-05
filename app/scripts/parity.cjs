@@ -13,6 +13,11 @@
  *             G2 42, G3 40 dB); pushL / pushU / whipL skip k = 0 (ffmpeg reads out of bounds there).
  *             The frames before and after a window (the clip alone) must round-trip at 0 difference.
  *             `--vs=export` (or both) also compares against the real ffmpeg chunk (E0's graphs).
+ *   t4        T4 (docs/05 §9.1): blur, glow, RGB split, looks (lutrgb + colorchannelmixer + lut3d +
+ *             blend on a closed-form test cube), crop at 42 dB; transform, zoom punch, shake and
+ *             rotate at 35 dB (resampled: swscale / rotate bilinear vs GPU bilinear) against the
+ *             filters of the export recipe run by ffmpeg on the same 640 × 360 frame; geometry on a
+ *             grid: the placed box's edges within 0 px.
  *   upload    the 0-difference upload check: an sRGB + gAMA-tagged PNG uploaded with the UNPACK flags
  *             reads back byte-exact; the same upload with the browser's default colour conversion is
  *             the control (it must differ, or the check proves nothing).
@@ -51,7 +56,7 @@ const args = Object.fromEntries(
   }),
 );
 const OUT = path.resolve(args.out || path.join(os.tmpdir(), "clipforge-parity"));
-const ONLY = new Set(String(args.only || "kinds,upload,video,cost,fallback").split(","));
+const ONLY = new Set(String(args.only || "kinds,t4,upload,video,cost,fallback").split(","));
 const VS = String(args.vs || "ref");
 const HARNESS = path.join(OUT, "harness");
 const DIST = path.join(OUT, "dist");
@@ -76,6 +81,7 @@ const GATE = { greyLevels: 2, cellLevels: 12, costRatio: 2 };
 
 const MAIN_TS = `
 import { Compositor, prefixPasses } from "@app/editor/preview/gl";
+import { parseCube } from "@app/editor/model/plan";
 import { probeCors } from "@app/editor/preview/media";
 
 const canvas = document.createElement("canvas");
@@ -126,6 +132,17 @@ window.cf = {
     const t = c.texture();
     c.upload(t, { data: await getFrame(file, k, w * h * 3), w, h, channels: 3 });
     c.draw({ layers: [{ tex: t }] }, { present: false });
+    await put(out, 0, c.read());
+    c.deleteTexture(t);
+  },
+  /** T4: one frame of a raw rgb24 source drawn as \`frame\` (layers' tex "A" = the source), optional look cube. */
+  async t4({ w, h, file, frame, cube, out }) {
+    const c = setup(w, h);
+    const t = c.texture();
+    c.upload(t, { data: await getFrame(file, 0, w * h * 3), w, h, channels: 3 });
+    if (cube) c.setLook("test", parseCube(cube));
+    const fix = (ls) => (ls || []).map((l) => ({ ...l, tex: l.tex === "A" ? t : null }));
+    c.draw({ ...frame, layers: fix(frame.layers), over: fix(frame.over) }, { present: false });
     await put(out, 0, c.read());
     c.deleteTexture(t);
   },
@@ -408,6 +425,101 @@ async function checkKinds(page, report) {
   return ok;
 }
 
+// --- T4 layers and effects vs ffmpeg ---------------------------------------------------------------
+
+/** A test .cube (closed form, not identity): warm-ish curve, the same file for lut3d and the shader. */
+function testCube(S = 33) {
+  const lines = [`LUT_3D_SIZE ${S}`];
+  for (let b = 0; b < S; b++) for (let g = 0; g < S; g++) for (let r = 0; r < S; r++) {
+    const [x, y, z] = [r, g, b].map((v) => v / (S - 1));
+    lines.push([Math.pow(x, 0.85), 0.05 + 0.9 * y, z * 0.8].map((v) => v.toFixed(6)).join(" "));
+  }
+  return lines.join("\n") + "\n";
+}
+
+/** Runs ffmpeg on one raw frame: input rgb24 or yuv444p, output rgb24 or yuv444p. */
+function ffOne(inFile, inFmt, w, h, graph, outFile, outFmt) {
+  const r = spawnSync(FFMPEG, ["-nostdin", "-hide_banner", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", inFmt, "-s", `${w}x${h}`, "-i", inFile,
+    "-filter_complex", graph, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", outFmt, outFile], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`ffmpeg ${graph}: ${r.stderr}`);
+}
+
+/** The bounding box of pixels brighter than 128 (rgb24 / rgba). */
+function bbox(buf, w, h, ch) {
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (buf[(y * w + x) * ch] > 128) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  }
+  return [x0, y0, x1, y1];
+}
+
+async function checkT4(page, report) {
+  const [w, h] = [640, 360];
+  const dir = `t4-${w}x${h}`;
+  const D = path.join(WORK, dir);
+  py("sources", ["--w", w, "--h", h, "--n", 1, "--out-dir", D, "--ffmpeg", FFMPEG].map(String));
+  fs.mkdirSync(D, { recursive: true });
+  // A grid for geometry: white lines every 16 px and a white border on black.
+  const grid = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (x % 16 === 0 || y % 16 === 0 || x === w - 1 || y === h - 1) grid.fill(255, (y * w + x) * 3, (y * w + x) * 3 + 3);
+  fs.writeFileSync(path.join(D, "grid.rgb"), grid);
+  const cube = testCube();
+  fs.writeFileSync(path.join(D, "test.cube"), cube);
+  const A = { tex: "A" };
+  const E = 1.4142135623730951, C = 1.2, S = 1.4;
+  const mix = [0, 1, 2].flatMap((o) => [0.2126, 0.7152, 0.0722].map((k, i) => Math.round((k * (1 - S) + (i === o ? S : 0)) * 1e9) / 1e9));
+  const color = { expr: `clip((val*${E}-127.5)*${C}+127.5,0,255)`, mix, look: "test", strength: 0.7 };
+  const cases = [
+    { id: "blur", exact: true, src: "a", frame: { layers: [A], fx: [{ fx: "blur", r: 7 }] }, inFmt: "yuv444p", graph: "avgblur=sizeX=7:sizeY=7,avgblur=sizeX=7:sizeY=7", outFmt: "yuv444p" },
+    { id: "glow", exact: true, src: "a", frame: { layers: [A], fx: [{ fx: "glow", r: 3, t: 0.7, amount: 0.3 }] }, inFmt: "yuv444p",
+      graph: "split[o][g];[g]lutyuv=y='clip((val-178.5)/0.30000000000000004,0,255)':u=128:v=128,avgblur=sizeX=3:sizeY=3:planes=1,avgblur=sizeX=3:sizeY=3:planes=1[gg];[o][gg]blend=c0_mode=addition:c0_opacity=0.3:c1_mode=normal:c1_opacity=1:c2_mode=normal:c2_opacity=1", outFmt: "yuv444p" },
+    { id: "rgbSplit", exact: true, src: "a", frame: { layers: [A], fx: [{ fx: "rgbSplit", d: 5 }] }, inFmt: "rgb24", graph: "format=gbrp,rgbashift=rh=5:bh=-5:edge=smear,format=rgb24", outFmt: "rgb24" },
+    { id: "color", exact: true, src: "a", frame: { layers: [{ ...A, color: { ...color, look: null } }] }, inFmt: "rgb24",
+      graph: `format=gbrp,lutrgb=r='${color.expr}':g='${color.expr}':b='${color.expr}',colorchannelmixer=${mix.map((m, i) => `${["rr", "rg", "rb", "gr", "gg", "gb", "br", "bg", "bb"][i]}=${m}`).join(":")},format=rgb24`, outFmt: "rgb24" },
+    { id: "looks", exact: true, src: "a", frame: { layers: [{ ...A, color }] }, inFmt: "rgb24",
+      graph: `format=gbrp,lutrgb=r='${color.expr}':g='${color.expr}':b='${color.expr}',colorchannelmixer=${mix.map((m, i) => `${["rr", "rg", "rb", "gr", "gg", "gb", "br", "bg", "bb"][i]}=${m}`).join(":")},split[c][l];[l]lut3d=file=${path.join(D, "test.cube")}:interp=trilinear[lk];[lk][c]blend=all_mode=normal:all_opacity=0.7,format=rgb24`, outFmt: "rgb24" },
+    { id: "crop", exact: true, src: "a", frame: { layers: [{ ...A, crop: { x: 160, y: 90, w: 320, h: 180 }, rect: { x: 160, y: 90, w: 320, h: 180 } }] }, inFmt: "rgb24",
+      graph: "crop=320:180:160:90,pad=640:360:160:90:black", outFmt: "rgb24" },
+    { id: "transform", exact: false, src: "a", frame: { layers: [{ ...A, rect: { x: 100, y: 40, w: 320, h: 180 } }] }, inFmt: "rgb24",
+      graph: "scale=320:180:flags=bilinear,pad=640:360:100:40:black", outFmt: "rgb24" },
+    { id: "zoomPunch", exact: false, src: "a", frame: { layers: [{ ...A, rect: { x: -40, y: -22, w: 720, h: 405 } }] }, inFmt: "rgb24",
+      graph: "scale=720:405:flags=bilinear,crop=640:360:40:22,format=rgb24", outFmt: "rgb24" },
+    { id: "shake", exact: false, src: "a", frame: { layers: [A], fx: [{ fx: "shake", sw: 680, sh: 382, x: 13, y: 7 }] }, inFmt: "rgb24", graph: "scale=680:382:flags=bilinear,crop=640:360:13:7,format=rgb24", outFmt: "rgb24" },
+    { id: "rotate", exact: false, src: "a", frame: { layers: [{ ...A, rot: 20 }] }, inFmt: "rgb24", graph: "rotate=a=20*PI/180:c=black:bilinear=1,format=rgb24", outFmt: "rgb24" },
+    { id: "geometry", exact: false, geo: true, src: "grid", frame: { layers: [{ ...A, rect: { x: 96, y: 52, w: 320, h: 180 } }] }, inFmt: "rgb24",
+      graph: "scale=320:180:flags=bilinear,pad=640:360:96:52:black", outFmt: "rgb24" },
+  ];
+  const rows = [];
+  let ok = true;
+  for (const c of cases) {
+    const srcRgb = `${dir}/${c.src}.rgb`;
+    const inFile = path.join(D, c.src === "grid" ? "grid.rgb" : c.inFmt === "yuv444p" ? "a.yuv" : "a.rgb");
+    const refFile = path.join(D, `${c.id}.ref.${c.outFmt}`);
+    ffOne(inFile, c.inFmt, w, h, c.graph, refFile, c.outFmt);
+    const got = `${dir}/${c.id}.rgba`;
+    await page.evaluate((o) => window.cf.t4(o), { w, h, file: srcRgb, frame: c.frame, cube: c.id === "looks" ? cube : null, out: got });
+    const cmp = py("compare", ["--kind", "fade", "--w", w, "--h", h, "--ref", refFile, "--ref-format", c.outFmt, "--got", path.join(WORK, got)].map(String));
+    const db = cmp.min_db;
+    const gate = c.exact ? 42 : 35;
+    // The grid's gate is its edges at 0 px: 1 px lines halved by GPU bilinear vs swscale's wider
+    // downscale filter differ by design, so its PSNR is reported, not gated.
+    let pass = c.geo || db === null || db >= gate;
+    const row = { id: c.id, gate, db, maxAbs: cmp.frames[0].max_abs };
+    if (c.geo) {
+      const want = bbox(fs.readFileSync(refFile), w, h, 3);
+      const have = bbox(fs.readFileSync(path.join(WORK, got)), w, h, 4);
+      row.edges = { want, have };
+      pass &&= want.every((v, i) => v === have[i]);
+    }
+    row.pass = pass;
+    ok &&= pass;
+    rows.push(row);
+    console.log(`t4 ${c.id.padEnd(10)} ≥ ${gate} dB: ${fmt(db).padStart(6)} dB (max |d| ${row.maxAbs})${row.edges ? ` · edges ${JSON.stringify(row.edges.have)} vs ${JSON.stringify(row.edges.want)}` : ""} · ${pass ? "PASS" : "FAIL"}`);
+  }
+  report.t4 = rows;
+  return ok;
+}
+
 // --- upload check ---------------------------------------------------------------------------------
 
 /** A PNG with sRGB-unrelated gAMA 1.0 and cHRM-free header: tagged, so a colour-managed upload changes it. */
@@ -622,6 +734,7 @@ async function main() {
     report.gl = await page.evaluate(() => window.cf.info());
     console.log(`Chromium ${browser.version()} · ${report.gl.renderer} · float targets ${report.gl.sums}`);
     if (ONLY.has("kinds")) results.kinds = await checkKinds(page, report);
+    if (ONLY.has("t4")) results.t4 = await checkT4(page, report);
     if (ONLY.has("upload")) results.upload = await checkUpload(page, base, report);
     if (ONLY.has("video")) results.video = await checkVideo(page, base, report);
     if (ONLY.has("cost")) results.cost = await checkCost(page, report);

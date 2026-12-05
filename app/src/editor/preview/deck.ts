@@ -39,11 +39,11 @@
  * No DOM types: an element is anything MediaEl describes, so the unit tests drive the deck with
  * fake elements. Proxy URLs come from `source` (preview/media.ts in the app).
  */
-import { nextLayersAt, nextPictureAt, resolveFrame, type NextPicture } from "../model/frame";
+import { itemSpeedAt, itemTimeAt, nextLayersAt, nextPictureAt, resolveFrame, type NextPicture } from "../model/frame";
 import { itemEnd } from "../model/ops";
 import { rateOfProject, seekTimeOf, srcFrameOf } from "../model/plan";
 import { srcRate } from "../model/time";
-import type { MediaItem, Project } from "../model/types";
+import type { PictureItem, Project } from "../model/types";
 
 /** The parts of an HTMLMediaElement the deck uses. */
 export interface MediaEl {
@@ -59,12 +59,19 @@ export interface MediaEl {
   pause(): void;
   load(): void;
   removeAttribute(name: string): void;
+  /** HTMLMediaElement.preservesPitch (false for the game-only varispeed sound: pitch follows speed). */
+  preservesPitch?: boolean;
 }
 
 /** A clip's proxy: its URL and the VOD second its time 0 shows. */
 export interface DeckSource {
   url: string;
   t0: number;
+  /**
+   * T4: the clip's game-only sound proxy (proxy_game.m4a, made when INGEST found a separate mic
+   * track; same t0), played varispeed under speed ≠ 1. Absent: those frames are silent.
+   */
+  gameUrl?: string;
 }
 
 /** Where a clip's proxy stands. */
@@ -144,14 +151,22 @@ interface Need {
   want: number;
   /** Paused: where the element sits (half a frame into the source frame the export picks). */
   still: number;
+  /** A still (freeze frame): the element stays paused on `still` even while playing. */
+  hold?: boolean;
 }
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
 /** Whether `b` carries on from `a` on the same proxy with no jump (a split, or the clip's next part). */
-function continues(p: Project, a: MediaItem, b: MediaItem): boolean {
-  return b.clipId === a.clipId && b.start === itemEnd(a) && Math.abs(b.srcIn - (a.srcIn + (a.dur / srcRate(p)) * a.speed)) < 1 / srcRate(p);
+function continues(p: Project, a: PictureItem, b: PictureItem): boolean {
+  if (a.kind !== "media" || b.kind !== "media") return false;
+  return b.clipId === a.clipId && b.start === itemEnd(a) && Math.abs(b.srcIn - itemTimeAt(p, a, itemEnd(a))) < 1 / srcRate(p);
 }
+
+/** An element's playbackRate for a speed (browsers take 0.0625 … 16; a still keeps 1 and never plays). */
+const rateFor = (speed: number) => (speed > 0 ? Math.min(16, Math.max(0.0625, speed)) : 1);
+/** A picture item's own sound volume (a still has none). */
+const volumeOf = (it: PictureItem) => (it.kind === "media" ? it.volume : 0);
 
 const quiet = () => undefined;
 
@@ -190,6 +205,12 @@ export class PreviewDeck {
     const rate = rateOfProject(p);
     const pausedAt = (t: number, t0: number) => seekTimeOf(srcFrameOf(t, rate), rate) - t0;
     const view = resolveFrame(p, frame);
+    // The plan's source frame per layer (a ramp's frame-pick list, a still's frame): paused seeks use it.
+    const frameOf = new Map(view.layers.map((l) => [l.item.id, l.srcFrame] as const));
+    const pausedFor = (id: string, t: number, t0: number) => {
+      const sf = frameOf.get(id);
+      return sf === undefined ? pausedAt(t, t0) : seekTimeOf(sf, rate) - t0;
+    };
     const pic = view.picture;
     const audible = new Set(view.sounds.map((s) => s.item.id));
     const fadeOf = new Map(view.sounds.map((s) => [s.item.id, s.fade] as const));
@@ -223,8 +244,10 @@ export class PreviewDeck {
       if (picSt.state === "loading") loading = true;
       else if (picSt.state === "error") error = { clipId: pic.item.clipId, code: picSt.code };
       else {
-        const want = pic.srcTime - picSt.source.t0;
-        const at = pausedAt(pic.srcTime, picSt.source.t0);
+        const still = pic.item.kind === "still";
+        const at = pausedFor(pic.item.id, pic.srcTime, picSt.source.t0);
+        const want = still ? at : pic.srcTime - picSt.source.t0;
+        const speed = itemSpeedAt(p, pic.item, frame);
         target = this.pickVideo(picSt.source.url, want, nextSt?.state === "ready" ? nextSt.source.url : null);
         const slot = this.video[target];
         this.load(slot, picSt.source.url, at);
@@ -232,9 +255,11 @@ export class PreviewDeck {
           error = { clipId: pic.item.clipId, code: PLAY_FAILED };
           target = null;
         } else {
-          if (slot.el.playbackRate !== pic.item.speed) slot.el.playbackRate = pic.item.speed;
-          this.level(slot.el, audible.has(pic.item.id) ? inp.volume * pic.item.volume * (fadeOf.get(pic.item.id) ?? 1) : 0, inp.muted || !audible.has(pic.item.id));
-          needs.push({ slot, want, still: at });
+          if (slot.el.playbackRate !== rateFor(speed)) slot.el.playbackRate = rateFor(speed);
+          // The one sound rule (docs/05 §9): the mixed (voice) sound is muted on every frame whose speed ≠ 1.
+          const hear = audible.has(pic.item.id) && speed === 1;
+          this.level(slot.el, hear ? inp.volume * volumeOf(pic.item) * (fadeOf.get(pic.item.id) ?? 1) : 0, inp.muted || !hear);
+          needs.push({ slot, want, still: at, hold: still });
           used.add(slot);
         }
       }
@@ -253,16 +278,18 @@ export class PreviewDeck {
         continue;
       }
       if (st.state === "error") continue;
-      const want = l.srcTime - st.source.t0;
-      const at = pausedAt(l.srcTime, st.source.t0);
+      const lstill = l.item.kind === "still";
+      const at = pausedFor(l.item.id, l.srcTime, st.source.t0);
+      const want = lstill ? at : l.srcTime - st.source.t0;
       const i = this.pickLayer(st.source.url, want, used, nextSt?.state === "ready" ? nextSt.source.url : null);
       if (i === null) continue;
       const slot = this.video[i];
       this.load(slot, st.source.url, at);
       if (slot.failed) continue;
-      if (slot.el.playbackRate !== l.item.speed) slot.el.playbackRate = l.item.speed;
-      this.level(slot.el, audible.has(l.item.id) ? inp.volume * l.item.volume * (fadeOf.get(l.item.id) ?? 1) : 0, inp.muted || !audible.has(l.item.id));
-      needs.push({ slot, want, still: at });
+      if (slot.el.playbackRate !== rateFor(l.speed)) slot.el.playbackRate = rateFor(l.speed);
+      const hear = audible.has(l.item.id) && l.speed === 1;
+      this.level(slot.el, hear ? inp.volume * volumeOf(l.item) * (fadeOf.get(l.item.id) ?? 1) : 0, inp.muted || !hear);
+      needs.push({ slot, want, still: at, hold: lstill });
       used.add(slot);
       entry.slot = i;
     }
@@ -306,16 +333,35 @@ export class PreviewDeck {
       used.add(slot);
     }
 
+    // Game-only sounds of varispeed clips (docs/05 §9): the game-only proxy at the clip's speed, pitch
+    // following it. No game-only proxy (no separate mic track): those frames stay silent.
+    for (const s of view.game) {
+      const key = `game:${s.item.id}`;
+      const st = this.deps.source(s.item.clipId);
+      if (st.state !== "ready" || !st.source.gameUrl) continue;
+      const slot = this.audio.find((a) => a.owner === key) ?? this.audio.find((a) => !used.has(a) && (a.owner === null || !view.sounds.some((x) => x.item.id === a.owner)));
+      if (!slot || used.has(slot)) continue;
+      slot.owner = key;
+      const want = s.srcTime - st.source.t0;
+      this.load(slot, st.source.gameUrl, want);
+      if (slot.failed) continue;
+      if (slot.el.preservesPitch !== false) slot.el.preservesPitch = false;
+      if (slot.el.playbackRate !== rateFor(s.speed)) slot.el.playbackRate = rateFor(s.speed);
+      this.level(slot.el, inp.volume * s.item.volume * s.fade, inp.muted);
+      needs.push({ slot, want, still: want });
+      used.add(slot);
+    }
+
     // Alignment, then play together or wait together. Playing, an element (one about to start too,
     // such as the preloaded next clip taking over at a cut) is left alone within SYNC_S of the clock:
     // re-seeking the preloaded one by half a frame held the clock at the cut (R1-7).
     for (const n of needs) {
-      this.seek(n.slot.el, playing ? n.want : n.still, playing ? SYNC_S : still);
+      this.seek(n.slot.el, playing && !n.hold ? n.want : n.still, playing && !n.hold ? SYNC_S : still);
     }
-    const ready = !loading && !soundWait && !layerWait && needs.every((n) => this.canShow(n.slot, playing));
+    const ready = !loading && !soundWait && !layerWait && needs.every((n) => this.canShow(n.slot, playing && !n.hold));
     const held = playing && !ready && error === null;
     for (const n of needs) {
-      if (playing && ready) {
+      if (playing && ready && !n.hold) {
         if (n.slot.el.paused) n.slot.el.play().catch(quiet);
       } else if (!n.slot.el.paused) n.slot.el.pause();
     }
@@ -455,7 +501,7 @@ export class PreviewDeck {
   }
 
   /** nextPictureAt, computed again only when the project or the current picture changes. */
-  private nextOf(p: Project, frame: number, current: MediaItem | null): NextPicture | null {
+  private nextOf(p: Project, frame: number, current: PictureItem | null): NextPicture | null {
     const m = this.nextMemo;
     const id = current?.id ?? null;
     if (m && m.project === p && m.current === id && (id !== null || m.next === null || m.next.frame >= frame)) return m.next;

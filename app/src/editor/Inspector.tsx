@@ -8,14 +8,18 @@
  * - a text → the T1 "Text Setting" card, live, plus the words themselves;
  * - several → how many, Duplicate and Delete;
  * - a transition or an edge fade → Transition Setting (TransitionSetting.tsx, T3);
- * - a text has two tabs (T3): Style (the card above; its Size is the 9:16 one while the frame is
- *   9:16) and Animation (AnimationCard.tsx).
+ * - a text has three tabs: Style (the card above; its Size is the 9:16 one while the frame is
+ *   9:16), Animation (AnimationCard.tsx, T3) and Move (MoveCard.tsx, T4);
+ * - T4: a clip has four tabs (44 px): Clip · Move · Speed · Colour (ClipCards.tsx, MoveCard.tsx); a
+ *   freeze frame Clip · Move · Colour; a shape Style · Move; an effect one card (kind, amount, its
+ *   numbers). The open clip tab is kept in t4store.ts so the preview's Adjust can open Colour.
  *
  * Every field changes the project at once; a run of changes to one field (typing, a colour drag)
  * is one undo step (state.ts coalesceKey). Items on a locked track are shown but cannot change.
  * When the cards are taller than the panel (Text Setting in a window under 900 px high) the cut edge
  * fades and a chevron at the bottom scrolls on, so the hidden cards can be found (DESIGN-6).
  */
+import "./t4.css";
 import type { LucideIcon } from "lucide-react";
 import {
   AlignCenter,
@@ -42,11 +46,9 @@ import { cx, noMouseFocus } from "../components/ui";
 import { fmtClock as fmtSec } from "../i18n/format";
 import { useT } from "../i18n/useT";
 import { cueParts } from "../review/why";
-import { SPEED_STEP, STYLE_LIMITS, TEXT_FONTS, TEXT_MAX_CHARS, TEXT_WEIGHTS, itemEnd, mainTrack, projectFrames, trackById } from "./model/ops";
+import { STYLE_LIMITS, TEXT_FONTS, TEXT_MAX_CHARS, TEXT_WEIGHTS, itemEnd, mainTrack, projectFrames, trackById } from "./model/ops";
 import { fmtClock, fmtTimecode } from "./model/time";
 import {
-  SPEED_MAX,
-  SPEED_MIN,
   VOLUME_MAX,
   type Aspect,
   type AudioItem,
@@ -65,11 +67,16 @@ import { useEditor } from "./state";
 import type { MenuEntry } from "./timeline/ContextMenu";
 import { AnimationCard, useAnimTab, type TextTab } from "./AnimationCard";
 import { TransitionSetting, removeTransition, useOnEveryCut } from "./TransitionSetting";
+import { ColourCard, EffectCard, FreezeButton, SpeedCard, StickerCard, StillCard } from "./ClipCards";
+import { MoveCard } from "./MoveCard";
+import { useT4Ui, type ClipTab } from "./t4store";
+import type { EffectItem, StickerItem, StillItem, Fit916 } from "./model/types";
 
 const ed = useEditor.getState;
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
 const ASPECTS: Aspect[] = ["16x9", "9x16"];
+const FITS: Fit916[] = ["crop", "blurFit"];
 const WEIGHT_KEY: Record<TextStyle["weight"], string> = {
   400: "editor.weight.regular",
   600: "editor.weight.semibold",
@@ -108,9 +115,10 @@ export function Inspector() {
   // Another selection or Text Setting tab starts at the top (its tabs and first card in sight).
   const selKey = selection.join(" ");
   const textTab = useAnimTab((s) => s.tab);
+  const clipTab = useT4Ui((s) => s.clipTab);
   useLayoutEffect(() => {
     bodyRef.current?.scrollTo({ top: 0 });
-  }, [selKey, textTab]);
+  }, [selKey, textTab, clipTab]);
 
   // More cards than fit: measured after every render (the selection or a field changed them), on
   // scroll, and whenever the panel or a card changes size (a window resize, a taller words field).
@@ -175,9 +183,18 @@ export function Inspector() {
   } else if (one.kind === "media") {
     title = t("editor.setting.clip");
     body = <ClipSetting item={one} project={project} locked={locked} />;
-  } else {
+  } else if (one.kind === "audio") {
     title = t("editor.setting.sound");
     body = <SoundSetting item={one} project={project} locked={locked} />;
+  } else if (one.kind === "still") {
+    title = t("editor.setting.still");
+    body = <StillSetting item={one} project={project} locked={locked} />;
+  } else if (one.kind === "sticker") {
+    title = t("editor.setting.sticker");
+    body = <StickerSetting item={one} project={project} locked={locked} />;
+  } else {
+    title = t("editor.setting.effect");
+    body = <EffectSetting item={one} locked={locked} />;
   }
 
   const openMore = (el: HTMLElement) => {
@@ -366,7 +383,7 @@ export function NumberField({
 }
 
 /** A colour: the swatch (opens the system picker) and the six hex digits. */
-function HexField({ label, value, onCommit }: { label: string; value: string; onCommit: (hex: string) => void }) {
+export function HexField({ label, value, onCommit }: { label: string; value: string; onCommit: (hex: string) => void }) {
   const { t } = useT();
   const [text, setText] = useState<string | null>(null);
   return (
@@ -410,7 +427,7 @@ function HexField({ label, value, onCommit }: { label: string; value: string; on
 }
 
 /** A T1 field that opens a menu of choices (Font, Weight). */
-function PickField({ label, value, grow, items }: { label: string; value: string; grow?: number; items: MenuEntry[] }) {
+export function PickField({ label, value, grow, items }: { label: string; value: string; grow?: number; items: MenuEntry[] }) {
   const menu = useMenu();
   return (
     <>
@@ -445,6 +462,15 @@ function ProjectSetting({ project }: { project: Project }) {
           ))}
         </div>
       </Row>
+      <Row label={t("editor.fit916")}>
+        <div className="in-seg" role="group" aria-label={t("editor.fit916")}>
+          {FITS.map((f) => (
+            <button key={f} type="button" className="ed-align" aria-pressed={(project.fit9x16 ?? "crop") === f} onClick={() => ed().setFit9x16(f)}>
+              {t(`editor.fit916.${f}`)}
+            </button>
+          ))}
+        </div>
+      </Row>
       <Row label={t("editor.frameRate")}>
         <ReadOnly>{t("editor.fps", { n: project.fps })}</ReadOnly>
       </Row>
@@ -461,7 +487,8 @@ function ProjectSetting({ project }: { project: Project }) {
 /** Where an item sits on the timeline (mm:ss:ff) and which part of the recording it shows. */
 function Place({ item, fps }: { item: MediaItem | AudioItem; fps: number }) {
   const { t } = useT();
-  const srcOut = item.srcIn + (item.dur / fps) * item.speed;
+  // A clip's source length is kept by every edit (it holds with a speed ramp too).
+  const srcOut = item.kind === "media" ? item.srcIn + item.srcLen : item.srcIn + (item.dur / fps) * item.speed;
   return (
     <dl className="in-meta">
       <dt>{t("editor.used")}</dt>
@@ -509,46 +536,145 @@ function Loudness({ item }: { item: MediaItem | AudioItem }) {
   );
 }
 
+/**
+ * A row of inspector tabs (44 px): ← → move between them (mirrored in Arabic), Home / End jump. The
+ * panel under them is `children`.
+ */
+export function InspectorTabs<K extends string>({ tabs, tab, setTab, label, children }: { tabs: readonly { k: K; label: string }[]; tab: K; setTab: (k: K) => void; label: string; children: ReactNode }) {
+  const base = useId();
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const i = tabs.findIndex((x) => x.k === tab);
+    const rtl = getComputedStyle(e.currentTarget).direction === "rtl";
+    let next: number | null = null;
+    if (e.key === "ArrowRight") next = i + (rtl ? -1 : 1);
+    else if (e.key === "ArrowLeft") next = i + (rtl ? 1 : -1);
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const k = tabs[(next + tabs.length) % tabs.length].k;
+    setTab(k);
+    document.getElementById(`${base}-tab-${k}`)?.focus();
+  };
+  return (
+    <>
+      <div className="in-tabs" role="tablist" aria-label={label}>
+        {tabs.map((x) => (
+          <button
+            key={x.k}
+            id={`${base}-tab-${x.k}`}
+            type="button"
+            role="tab"
+            className="in-tab"
+            aria-selected={tab === x.k}
+            aria-controls={`${base}-panel`}
+            tabIndex={tab === x.k ? 0 : -1}
+            onClick={() => setTab(x.k)}
+            onKeyDown={onKey}
+          >
+            {x.label}
+          </button>
+        ))}
+      </div>
+      <div id={`${base}-panel`} role="tabpanel" className="in-panel" aria-labelledby={`${base}-tab-${tab}`}>
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** The clip tabs an item kind has, in order. */
+function clipTabsOf(kind: "media" | "still" | "sticker"): ClipTab[] {
+  return kind === "media" ? ["clip", "move", "speed", "colour"] : kind === "still" ? ["clip", "move", "colour"] : ["clip", "move"];
+}
+
+/** The open clip tab for an item kind (a tab it does not have shows its first). */
+function useClipTab(kind: "media" | "still" | "sticker") {
+  const { t } = useT();
+  const raw = useT4Ui((s) => s.clipTab);
+  const setTab = useT4Ui((s) => s.setClipTab);
+  const list = clipTabsOf(kind);
+  const tab = list.includes(raw) ? raw : "clip";
+  const tabs = list.map((k) => ({ k, label: t(k === "clip" && kind === "sticker" ? "editor.anim.tab.style" : `editor.tab.${k}`) }));
+  return { tab, setTab, tabs };
+}
+
 function ClipSetting({ item, project, locked }: { item: MediaItem; project: Project; locked: boolean }) {
   const { t, tx } = useT();
   const name = useEditor((s) => s.ctx.sources[item.clipId]?.name ?? item.clipId);
   const row = useEditor((s) => s.clips.find((c) => c.id === item.clipId));
   const cue = row ? cueParts(row) : null;
-  const speedId = useId();
-  return (
-    <fieldset className="in-fields" disabled={locked}>
-      <div className="ed-card">
-        <p className="in-name">
-          <bdi>{name}</bdi>
-        </p>
-        <Place item={item} fps={project.fps} />
-        {cue ? (
-          <p className="in-why">
-            <span>{t("editor.why")}</span> {t("review.cue", { cue: tx(cue.label), t: cue.t })}
+  const { tab, setTab, tabs } = useClipTab("media");
+  let panel: ReactNode;
+  if (tab === "move") panel = <MoveCard item={item} project={project} />;
+  else if (tab === "speed") panel = <SpeedCard item={item} />;
+  else if (tab === "colour") panel = <ColourCard item={item} />;
+  else
+    panel = (
+      <>
+        <div className="ed-card">
+          <p className="in-name">
+            <bdi>{name}</bdi>
           </p>
-        ) : null}
-      </div>
-      <div className="ed-card">
-        <Row label={t("editor.speed")} htmlFor={speedId}>
-          <NumberField
-            id={speedId}
-            label={t("editor.speed")}
-            value={item.speed}
-            min={SPEED_MIN}
-            max={SPEED_MAX}
-            step={SPEED_STEP}
-            suffix="×"
-            onCommit={(n) => ed().setSpeed(item.id, n, { coalesceKey: `speed:${item.id}` })}
-          />
-        </Row>
-        <p className="in-hint">{t("editor.speed.note")}</p>
-        <Loudness item={item} />
-        <button type="button" className="in-btn" disabled={item.muted} onClick={() => ed().detachSound(item.id)}>
-          <I as={Unlink} size={16} />
-          {t("editor.detachSound")}
-        </button>
-      </div>
-    </fieldset>
+          <Place item={item} fps={project.fps} />
+          {cue ? (
+            <p className="in-why">
+              <span>{t("editor.why")}</span> {t("review.cue", { cue: tx(cue.label), t: cue.t })}
+            </p>
+          ) : null}
+        </div>
+        <div className="ed-card">
+          <Loudness item={item} />
+          <p className="in-hint">{t("editor.speed.note")}</p>
+          <button type="button" className="in-btn" disabled={item.muted} onClick={() => ed().detachSound(item.id)}>
+            <I as={Unlink} size={16} />
+            {t("editor.detachSound")}
+          </button>
+          <FreezeButton item={item} />
+        </div>
+      </>
+    );
+  return (
+    <InspectorTabs tabs={tabs} tab={tab} setTab={setTab} label={t("editor.setting.clip")}>
+      <fieldset className="in-fields" disabled={locked}>
+        {panel}
+      </fieldset>
+    </InspectorTabs>
+  );
+}
+
+function StillSetting({ item, project, locked }: { item: StillItem; project: Project; locked: boolean }) {
+  const { t } = useT();
+  const { tab, setTab, tabs } = useClipTab("still");
+  return (
+    <InspectorTabs tabs={tabs} tab={tab} setTab={setTab} label={t("editor.setting.still")}>
+      <fieldset className="in-fields" disabled={locked}>
+        {tab === "move" ? <MoveCard item={item} project={project} /> : tab === "colour" ? <ColourCard item={item} /> : <StillCard item={item} project={project} />}
+      </fieldset>
+    </InspectorTabs>
+  );
+}
+
+function StickerSetting({ item, project, locked }: { item: StickerItem; project: Project; locked: boolean }) {
+  const { t } = useT();
+  const { tab, setTab, tabs } = useClipTab("sticker");
+  return (
+    <InspectorTabs tabs={tabs} tab={tab} setTab={setTab} label={t("editor.setting.sticker")}>
+      <fieldset className="in-fields" disabled={locked}>
+        {tab === "move" ? <MoveCard item={item} project={project} /> : <StickerCard item={item} project={project} />}
+      </fieldset>
+    </InspectorTabs>
+  );
+}
+
+function EffectSetting({ item, locked }: { item: EffectItem; locked: boolean }) {
+  return (
+    <div className="in-panel">
+      <fieldset className="in-fields" disabled={locked}>
+        <EffectCard item={item} />
+      </fieldset>
+    </div>
   );
 }
 
@@ -569,52 +695,29 @@ function SoundSetting({ item, project, locked }: { item: AudioItem; project: Pro
   );
 }
 
-const TEXT_TABS: TextTab[] = ["style", "anim"];
+const TEXT_TABS: TextTab[] = ["style", "anim", "move"];
+const TEXT_TAB_KEY: Record<TextTab, string> = { style: "editor.anim.tab.style", anim: "editor.anim.tab.anim", move: "editor.tab.move" };
 
-/** Text Setting: the Style | Animation tabs (44 px), then the open tab's cards. */
+/** Text Setting: the Style | Animation | Move tabs (44 px), then the open tab's cards. */
 function TextSetting({ item, locked, project }: { item: TextItem; locked: boolean; project: Project }) {
   const { t } = useT();
   const tab = useAnimTab((s) => s.tab);
   const setTab = useAnimTab((s) => s.setTab);
-  const base = useId();
-  const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
-    // The tab list's own keys: ← → (either order: two tabs) and Home / End move to the other tab.
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
-    const next: TextTab = e.key === "Home" ? "style" : e.key === "End" ? "anim" : tab === "style" ? "anim" : "style";
-    setTab(next);
-    document.getElementById(`${base}-tab-${next}`)?.focus();
-  };
+  const tabs = TEXT_TABS.map((k) => ({ k, label: t(TEXT_TAB_KEY[k]) }));
   return (
-    <>
-      <div className="in-tabs" role="tablist" aria-label={t("editor.textSetting")}>
-        {TEXT_TABS.map((k) => (
-          <button
-            key={k}
-            id={`${base}-tab-${k}`}
-            type="button"
-            role="tab"
-            className="in-tab"
-            aria-selected={tab === k}
-            aria-controls={`${base}-panel`}
-            tabIndex={tab === k ? 0 : -1}
-            onClick={() => setTab(k)}
-            onKeyDown={onKey}
-          >
-            {t(k === "style" ? "editor.anim.tab.style" : "editor.anim.tab.anim")}
-          </button>
-        ))}
-      </div>
-      <div id={`${base}-panel`} role="tabpanel" aria-labelledby={`${base}-tab-${tab}`}>
-        {tab === "anim" ? (
-          <fieldset className="in-fields" disabled={locked}>
-            <AnimationCard item={item} project={project} />
-          </fieldset>
-        ) : (
-          <TextStyle item={item} locked={locked} project={project} />
-        )}
-      </div>
-    </>
+    <InspectorTabs tabs={tabs} tab={tab} setTab={setTab} label={t("editor.textSetting")}>
+      {tab === "anim" ? (
+        <fieldset className="in-fields" disabled={locked}>
+          <AnimationCard item={item} project={project} />
+        </fieldset>
+      ) : tab === "move" ? (
+        <fieldset className="in-fields" disabled={locked}>
+          <MoveCard item={item} project={project} />
+        </fieldset>
+      ) : (
+        <TextStyle item={item} locked={locked} project={project} />
+      )}
+    </InspectorTabs>
   );
 }
 

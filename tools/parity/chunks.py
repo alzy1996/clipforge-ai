@@ -43,10 +43,6 @@ def _load_ref():
 
 ref = _load_ref()
 
-#: Filters every chunk uses, plus the per-export extras.
-BASE_FILTERS = frozenset({"trim", "settb", "setpts", "format", "xfade"})
-EXTRA_FILTERS = {"flash": {"color", "concat"}, "zoomout": {"reverse"}, "whip": {"sendcmd", "avgblur"}}
-
 
 def seconds(frames: int, num: int, den: int) -> str:
     """``frames · den / num`` seconds as an xfade duration (microsecond option; 9 decimals is plenty)."""
@@ -54,19 +50,15 @@ def seconds(frames: int, num: int, den: int) -> str:
 
 
 def xfade_name(kind_id: str) -> str:
-    """The xfade transition a kind runs (for whip and zoomout: the one underneath)."""
-    exp = ref.kind(kind_id)["export"]
-    if exp.startswith("xfade:"):
-        return exp[6:]
-    if exp.startswith("whip:"):
-        return exp[5:]
-    return {"flash": "fade", "zoomout": "zoomin"}[exp]
+    """The xfade transition a kind's chunk runs (timeline.xfade_name: for whip and zoomout the one
+    underneath; pushL / pushU / whipL run slideright / slidedown mirrored)."""
+    return _timeline().xfade_name(ref.kind(kind_id))
 
 
 def required_filters(kind_id: str) -> set[str]:
-    exp = ref.kind(kind_id)["export"]
-    family = exp.split(":")[0] if ":" in exp and not exp.startswith("xfade:") else exp
-    return set(BASE_FILTERS) | EXTRA_FILTERS.get(family, set())
+    """The engine's own list (timeline.kind_filters): pushL / pushU / whipL add hflip or vflip (they run
+    mirrored, so k = 0 is exact)."""
+    return set(_timeline().kind_filters(ref.kind(kind_id)))
 
 
 def chunk_graph(kind_id: str, n: int, num: int, den: int, w: int, h: int) -> str:

@@ -14,11 +14,21 @@
  *
  * The caller sets the canvas transform: identity for an export sprite (output px), or
  * setTransform(canvasH / outH) for the preview; `scale` is that factor.
+ *
+ * T4 (docs/05 §9.1): a text's keyed transform (x, y, scale, rotation, opacity; x / y keys are in the
+ * 16:9 frame, and in 9:16 the keyed change is added to the text's 9:16 place) and the stickers
+ * (arrow, circle, ring, box, kill badge with its counter) are drawn here too, for the preview's
+ * canvas and the export sprites alike; so are the vignette and the black bars. Nothing here depends
+ * on the video's pixels.
  */
-import { textAnimAt, glitchSlices, graphemes, type AnimState } from "../model/textAnim";
-import type { TextItem } from "../model/types";
+import { placementFor } from "../model/captions";
+import { STICKER_SIZE } from "../model/catalogT4";
+import { evalProp, evalTransform, isAnimated, keysOf } from "../model/keys";
+import { compareTracks, countAt, itemEnd } from "../model/ops";
+import { frameKey, changeFrames, textAnimAt, glitchSlices, graphemes, type AnimState } from "../model/textAnim";
+import { TF_PROPS, type Aspect, type KeyProp, type Project, type StickerItem, type TextItem, type TextStyle, type Transform } from "../model/types";
 import { rgba } from "./look";
-import type { LaidLine, LaidWord, TextLayout } from "./textLayout";
+import { placeLayout, type LaidLine, type LaidWord, type TextLayout } from "./textLayout";
 
 export type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -310,5 +320,343 @@ export function drawTextState(ctx: Ctx2D, item: TextItem, layout: TextLayout, st
  * format, at `rate` frames per second. `scale` = the canvas transform the caller set.
  */
 export function drawGraphics(ctx: Ctx2D, item: TextItem, layout: TextLayout, localFrame: number, rate: number, scale: number, opts: DrawOptions = {}): void {
-  drawTextState(ctx, item, layout, textAnimAt(item, localFrame, rate), scale, opts);
+  const st = textAnimAt(item, localFrame, rate);
+  if (!hasTextTf(item)) {
+    drawTextState(ctx, item, layout, st, scale, opts);
+    return;
+  }
+  const tf = textTfAt(item, localFrame, layout.aspect);
+  if (!(tf.opacity > 0) || !(tf.scale > 0)) return;
+  const placed = placeLayout(layout, layout.aspect, layout.outW, layout.outH, tf.x, tf.y);
+  const cx = placed.box.x + placed.box.w / 2;
+  const cy = placed.box.y + placed.box.h / 2;
+  ctx.save();
+  try {
+    ctx.globalAlpha *= tf.opacity;
+    ctx.translate(cx, cy);
+    if (tf.rotation) ctx.rotate((tf.rotation * Math.PI) / 180);
+    if (tf.scale !== 1) ctx.scale(tf.scale, tf.scale);
+    ctx.translate(-cx, -cy);
+    // Blur radii ignore the transform: the device px per output px grow with the text's scale.
+    drawTextState(ctx, item, placed, st, scale * tf.scale, opts);
+  } finally {
+    ctx.restore();
+  }
+}
+
+// --- T4: keyed text transform --------------------------------------------------------------------
+
+/** Whether a text has a transform beyond T3's (keys, or a scale / turn / opacity of its own). */
+export function hasTextTf(item: TextItem): boolean {
+  return isAnimated(item) || (item.scale ?? 1) !== 1 || (item.rotation ?? 0) !== 0 || (item.opacity ?? 1) !== 1;
+}
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/**
+ * A text's transform at item frame `local` in a format: x / y = its box centre in that frame's
+ * shares. 16:9: the keyed x / y. 9:16: the text's 9:16 place plus the keyed change from its 16:9
+ * base (so a text with its own 9:16 place keeps it and moves as the keys say).
+ */
+export function textTfAt(item: TextItem, local: number, aspect: Aspect): Transform {
+  const tf = evalTransform(item, local);
+  if (aspect === "16x9") return tf;
+  const pl = placementFor(item, aspect);
+  return { ...tf, x: clamp01(pl.x + tf.x - item.x), y: clamp01(pl.y + tf.y - item.y) };
+}
+
+/**
+ * A move of a text's box to (x, y) (shares of the `aspect` frame) at item frame `local`, split into
+ * what is written where: a KEYED axis gets a key value (16:9 shares: its value there plus the move),
+ * an unkeyed axis its placement in that format, as T3 did.
+ */
+export function textMoveTargets(
+  item: TextItem,
+  aspect: Aspect,
+  local: number,
+  x: number,
+  y: number,
+): { keys: Partial<Record<"x" | "y", number>>; place: Partial<Record<"x" | "y", number>> } {
+  const shown = textTfAt(item, local, aspect);
+  const keys: Partial<Record<"x" | "y", number>> = {};
+  const place: Partial<Record<"x" | "y", number>> = {};
+  for (const [axis, to] of [
+    ["x", x],
+    ["y", y],
+  ] as const) {
+    if (keysOf(item, axis).length) keys[axis] = clamp01(evalProp(item, axis, local) + to - shown[axis]);
+    else place[axis] = to;
+  }
+  return { keys, place };
+}
+
+/** The item frame a text's DOM box is placed for: the playhead while paused, else the last paused one. */
+export function boxLocal(item: { start: number; dur: number }, restFrame: number): number {
+  return Math.min(Math.max(0, Math.round(restFrame) - item.start), Math.max(0, item.dur - 1));
+}
+
+// --- T4: stickers --------------------------------------------------------------------------------
+
+/** The kill badge's face (Inter 800, loaded with the digits before drawing). */
+export const BADGE_FONT: Pick<TextStyle, "font" | "weight" | "italic"> = Object.freeze({ font: "Inter", weight: 800, italic: false });
+/** Sticker drawing shares of its height: outline under the fills, ring and box line widths. */
+export const STICKER_OUTLINE = 0.05;
+export const RING_WIDTH = 0.14;
+export const BOX_WIDTH = 0.1;
+/** The arrow is this many heights wide; the box is this wide (a 4:3 frame around a target). */
+export const ARROW_W = 1.5;
+export const BOX_W = 4 / 3;
+/** Kill badge: digit height and side padding (shares of its height), its plate colour. */
+export const BADGE_DIGITS = 0.62;
+export const BADGE_PAD = 0.32;
+export const BADGE_PLATE = "rgba(0, 0, 0, 0.7)";
+const OUTLINE = "rgba(0, 0, 0, 0.6)";
+
+/** What a sticker draws at item frame `local` in an `outW` × `outH` frame (output px). */
+export interface StickerGeom {
+  /** Centre and height (px); rotation (degrees, clockwise); opacity. */
+  cx: number;
+  cy: number;
+  h: number;
+  rotation: number;
+  opacity: number;
+  /** Kill badge: the count shown (0 before its first step). */
+  n: number | null;
+}
+
+/** A sticker's place and look at item frame `local` (scale 1 = STICKER_SIZE × the shorter side). */
+export function stickerGeom(item: StickerItem, local: number, outW: number, outH: number): StickerGeom {
+  const tf = evalTransform(item, local);
+  return {
+    cx: tf.x * outW,
+    cy: tf.y * outH,
+    h: STICKER_SIZE * Math.min(outW, outH) * tf.scale,
+    rotation: tf.rotation,
+    opacity: tf.opacity,
+    n: item.shape === "killBadge" ? (countAt(item.counts, local) ?? 0) : null,
+  };
+}
+
+/** The kill badge's words for a count: "×N". */
+export function badgeText(n: number): string {
+  return `\u00D7${Math.max(0, Math.round(n))}`;
+}
+
+function roundRect(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number): void {
+  const k = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + k, y);
+  ctx.lineTo(x + w - k, y);
+  ctx.arcTo(x + w, y, x + w, y + k, k);
+  ctx.lineTo(x + w, y + h - k);
+  ctx.arcTo(x + w, y + h, x + w - k, y + h, k);
+  ctx.lineTo(x + k, y + h);
+  ctx.arcTo(x, y + h, x, y + h - k, k);
+  ctx.lineTo(x, y + k);
+  ctx.arcTo(x, y, x + k, y, k);
+  ctx.closePath();
+}
+
+/**
+ * Draws a sticker at item frame `local` in an `outW` × `outH` frame (output px; the caller's canvas
+ * transform maps them to device px). Shapes sit in a box `h` high around the centre; every shape has
+ * a thin dark outline so it reads over any picture.
+ */
+export function drawSticker(ctx: Ctx2D, item: StickerItem, local: number, outW: number, outH: number): void {
+  const g = stickerGeom(item, local, outW, outH);
+  if (!(g.opacity > 0) || !(g.h > 0)) return;
+  const h = g.h;
+  const color = rgba(item.color, 1);
+  ctx.save();
+  try {
+    ctx.globalAlpha *= g.opacity;
+    ctx.translate(g.cx, g.cy);
+    if (g.rotation) ctx.rotate((g.rotation * Math.PI) / 180);
+    ctx.lineJoin = "round";
+    switch (item.shape) {
+      case "arrow": {
+        // Pointing right: a shaft half the height thick, a head 0.6 of the width long.
+        const w = ARROW_W * h;
+        const x0 = -w / 2;
+        const xh = w / 2 - 0.6 * h;
+        const t = 0.22 * h;
+        ctx.beginPath();
+        ctx.moveTo(x0, -t);
+        ctx.lineTo(xh, -t);
+        ctx.lineTo(xh, -h / 2);
+        ctx.lineTo(w / 2, 0);
+        ctx.lineTo(xh, h / 2);
+        ctx.lineTo(xh, t);
+        ctx.lineTo(x0, t);
+        ctx.closePath();
+        ctx.lineWidth = 2 * STICKER_OUTLINE * h;
+        ctx.strokeStyle = OUTLINE;
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fill();
+        break;
+      }
+      case "circle": {
+        ctx.beginPath();
+        ctx.arc(0, 0, h / 2, 0, 2 * Math.PI);
+        ctx.lineWidth = 2 * STICKER_OUTLINE * h;
+        ctx.strokeStyle = OUTLINE;
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fill();
+        break;
+      }
+      case "ring":
+      case "box": {
+        const lw = (item.shape === "ring" ? RING_WIDTH : BOX_WIDTH) * h;
+        ctx.beginPath();
+        if (item.shape === "ring") ctx.arc(0, 0, h / 2 - lw / 2, 0, 2 * Math.PI);
+        else roundRect(ctx, -(BOX_W * h) / 2 + lw / 2, -h / 2 + lw / 2, BOX_W * h - lw, h - lw, 0.08 * h);
+        ctx.lineWidth = lw + 2 * STICKER_OUTLINE * h;
+        ctx.strokeStyle = OUTLINE;
+        ctx.stroke();
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+        break;
+      }
+      case "killBadge": {
+        const words = badgeText(g.n ?? 0);
+        const px = BADGE_DIGITS * h;
+        ctx.font = `${BADGE_FONT.weight} ${px}px "CF Text Inter", sans-serif`;
+        ctx.letterSpacing = "0px";
+        ctx.direction = "ltr";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const tw = ctx.measureText(words).width;
+        const w = Math.max(h, tw + 2 * BADGE_PAD * h);
+        roundRect(ctx, -w / 2, -h / 2, w, h, h / 2);
+        ctx.fillStyle = BADGE_PLATE;
+        ctx.fill();
+        ctx.lineWidth = BOX_WIDTH * h * 0.6;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.fillText(words, 0, 0.04 * h);
+        break;
+      }
+    }
+  } finally {
+    ctx.restore();
+  }
+}
+
+// --- T4: vignette and black bars ---------------------------------------------------------------
+
+/** Vignette: clear inside this share of the half-diagonal, `amount` black at the corners. */
+export const VIGNETTE_INNER = 0.55;
+
+/** Darkens the frame's edges (0 … 1 at the corners); the overlay draws it, never ffmpeg's `vignette`. */
+export function drawVignette(ctx: Ctx2D, w: number, h: number, amount: number): void {
+  const a = clamp01(Number.isFinite(amount) ? amount : 0);
+  if (a <= 0) return;
+  const r = Math.hypot(w, h) / 2;
+  const grad = ctx.createRadialGradient(w / 2, h / 2, VIGNETTE_INNER * r, w / 2, h / 2, r);
+  grad.addColorStop(0, "rgba(0, 0, 0, 0)");
+  grad.addColorStop(1, `rgba(0, 0, 0, ${Math.round(a * 1000) / 1000})`);
+  ctx.save();
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
+/** Black bars top and bottom, each `share` (0 … 0.5) of the height, rounded to whole px. */
+export function barRects(w: number, h: number, share: number): { x: number; y: number; w: number; h: number }[] {
+  const bh = Math.round(Math.min(0.5, Math.max(0, Number.isFinite(share) ? share : 0)) * h);
+  return bh > 0 ? [
+    { x: 0, y: 0, w, h: bh },
+    { x: 0, y: h - bh, w, h: bh },
+  ] : [];
+}
+
+export function drawBars(ctx: Ctx2D, w: number, h: number, share: number): void {
+  const rs = barRects(w, h, share);
+  if (!rs.length) return;
+  ctx.save();
+  ctx.fillStyle = "#000";
+  for (const r of rs) ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.restore();
+}
+
+// --- T4: what the overlay shows, and when it changes ---------------------------------------------
+
+/** What the graphics overlay draws: texts and stickers (TEXT tracks). */
+export type OverlayItem = TextItem | StickerItem;
+
+/** The overlay's items at `frame`: visible TEXT tracks (TEXT 1 lowest), each in project order. */
+export function overlayAt(p: Project, frame: number): OverlayItem[] {
+  const out: OverlayItem[] = [];
+  const tracks = p.tracks.filter((t) => t.kind === "text" && !t.hidden).sort(compareTracks);
+  for (const t of tracks) {
+    for (const it of p.items) {
+      if ((it.kind === "text" || it.kind === "sticker") && it.trackId === t.id && it.start <= frame && frame < itemEnd(it)) out.push(it);
+    }
+  }
+  return out;
+}
+
+/** Whether some key segment of an item moves at item frame `local` (strictly between two keys). */
+export function kfMovingAt(item: OverlayItem, local: number): boolean {
+  for (const prop of TF_PROPS as readonly KeyProp[]) {
+    const ks = keysOf(item, prop);
+    for (let i = 0; i + 1 < ks.length; i++) {
+      const a = ks[i];
+      const b = ks[i + 1];
+      if (a.ease !== "hold" && a.v !== b.v && a.at < local && local < b.at) return true;
+    }
+  }
+  return false;
+}
+
+/** The item frames in [0, dur) where an item's keyed look can change from the frame before. */
+export function kfChangeFrames(item: OverlayItem): number[] {
+  const set = new Set<number>();
+  for (const prop of TF_PROPS as readonly KeyProp[]) {
+    const ks = keysOf(item, prop);
+    for (let i = 0; i + 1 < ks.length; i++) {
+      const a = ks[i];
+      const b = ks[i + 1];
+      if (a.v === b.v) continue;
+      if (a.ease === "hold") set.add(b.at);
+      else for (let f = Math.max(0, Math.ceil(a.at)); f <= Math.min(item.dur, b.at); f++) set.add(f);
+    }
+  }
+  return [...set].filter((f) => f >= 0 && f < item.dur).sort((a, b) => a - b);
+}
+
+const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
+
+/** The keyed transform's values as a key part ("" for an item without keys). */
+function tfKey(item: OverlayItem, local: number): string {
+  if (!isAnimated(item)) return "";
+  const tf = evalTransform(item, local);
+  return `:${r6(tf.x)},${r6(tf.y)},${r6(tf.scale)},${r6(tf.rotation)},${r6(tf.opacity)}`;
+}
+
+/**
+ * The look of an overlay item at item frame `local` as a key: equal keys draw the same picture;
+ * null = it moves on this frame (its own sprite). Texts: textAnim's frameKey plus the keyed values;
+ * stickers: the kill-badge count plus the keyed values.
+ */
+export function overlayKey(item: OverlayItem, local: number, rate: number): string | null {
+  if (kfMovingAt(item, local)) return null;
+  if (item.kind === "text") {
+    const k = frameKey(item, local, rate);
+    return k === null ? null : k + tfKey(item, local);
+  }
+  const n = item.shape === "killBadge" ? `n${countAt(item.counts, local) ?? 0}` : "s";
+  return n + tfKey(item, local);
+}
+
+/** The item frames (sorted) where an overlay item's look can change: text animation, keys, counts. */
+export function overlayChangeFrames(item: OverlayItem, rate: number): number[] {
+  const set = new Set<number>(item.kind === "text" ? changeFrames(item, rate) : [0]);
+  for (const f of kfChangeFrames(item)) set.add(f);
+  if (item.kind === "sticker") for (const c of item.counts ?? []) if (c.at >= 0 && c.at < item.dur) set.add(c.at);
+  return [...set].sort((a, b) => a - b);
 }

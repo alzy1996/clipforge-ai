@@ -9,8 +9,12 @@ format stream-copies.
 - **Placement:** frame f sits at ``round(f × den / num × 44100)`` samples (half up, in integers).
 - **Gains:** the span's gain (the item volume) × its equal-power fades (`qsin`: fade in = sin(q·π/2),
   fade out = cos(q·π/2), q over the fade's frames, like plan.ts `soundGain`) × a 5 ms ramp at every span
-  edge (no clicks). Speed ≠ 1 spans never reach here (the plan leaves them out: Sam's voice is never
-  sped up).
+  edge (no clicks).
+- **Speed ≠ 1** (T4, docs/05 §9 "one sound rule"): a span with ``speed ≠ 1`` or a ramp (``src``: the VOD
+  second at every frame edge) plays the **game-only track** varispeed (resampled along the time map,
+  pitch follows speed, like film slow motion); the voice and the mixed track are muted. The game-only
+  track exists only when INGEST found a separate mic track (render.audio_plan gives
+  [(voice, 0 dB), (game, game dB)]); otherwise the span is silent.
 - **Loudness:** gain → aresample 176,400 → alimiter −2 dBFS → aresample 44,100 → AAC 192 k → measure;
   ≤ 4 passes; −14 ± 0.5 LUFS, true peak ≤ −1 dBTP.
 """
@@ -79,10 +83,44 @@ def gain_at(a: dict[str, Any], f: float) -> float:
     return g
 
 
+def is_varispeed(a: dict[str, Any]) -> bool:
+    """A span played at speed ≠ 1 somewhere (constant or ramp): voice and mix muted (timeMap.isVarispeed)."""
+    return a.get("src") is not None or float(a.get("speed", 1.0)) != 1.0
+
+
+def game_track(tracks: list[tuple[int, float]]) -> tuple[int, float] | None:
+    """The game-only track of render.audio_plan's list: the second of [(voice), (game)]; None when the
+    recording has one (mixed) track."""
+    return tracks[1] if len(tracks) == 2 else None
+
+
+def src_times(a: dict[str, Any], num: int, den: int, length: int) -> np.ndarray:
+    """The VOD second each output sample of a span reads (float64): along `src` (linear between frame
+    edges) for a ramp, else srcIn + t·speed."""
+    fpos = np.arange(length, dtype=np.float64) * num / (den * SR)      # frames since f0
+    if a.get("src") is not None:
+        edges = np.asarray(a["src"], dtype=np.float64)
+        return np.interp(fpos, np.arange(len(edges), dtype=np.float64), edges)
+    return float(a["srcIn"]) + fpos * den / num * float(a.get("speed", 1.0))
+
+
+def resample(pcm: np.ndarray, t0: float, times: np.ndarray) -> np.ndarray:
+    """Linear interpolation of (n, 2) PCM whose first sample is at t0, at the given seconds (0 outside)."""
+    pos = (times - t0) * SR
+    idx = np.arange(len(pcm), dtype=np.float64)
+    out = np.zeros((len(times), 2), dtype=np.float64)
+    if len(pcm) == 0:
+        return out
+    for c in range(2):
+        out[:, c] = np.interp(pos, idx, pcm[:, c].astype(np.float64), left=0.0, right=0.0)
+    return out
+
+
 def mix(plan: dict[str, Any], tracks: list[tuple[int, float]], decode: Decode,
         check: Callable[[], None] | None = None) -> np.ndarray:
     """The plan's sound as (samples, 2) float32 at SR, `sample_of(frames)` samples long. `tracks` =
-    [(audio index, dB)] from render.audio_plan; `decode` reads one track's excerpt."""
+    [(audio index, dB)] from render.audio_plan; `decode` reads one track's excerpt. Varispeed spans use
+    the game-only track alone (or nothing)."""
     num, den = plan["rate"]["num"], plan["rate"]["den"]
     total = sample_of(plan["frames"], num, den)
     out = np.zeros((total, 2), dtype=np.float64)
@@ -92,6 +130,16 @@ def mix(plan: dict[str, Any], tracks: list[tuple[int, float]], decode: Decode,
         s0, s1 = sample_of(a["f0"], num, den), sample_of(a["f1"], num, den)
         length = s1 - s0
         if length <= 0:
+            continue
+        if is_varispeed(a):
+            game = game_track(tracks)
+            if game is None:
+                continue                                    # voice and mix muted: silence
+            times = src_times(a, num, den, length)
+            t0 = round(max(0.0, float(times.min()) - PRE_ROLL_S) * SR) / SR     # on the sample grid
+            pcm = decode(game[0], t0, float(times.max()) - t0 + 0.05)
+            seg = resample(pcm, t0, times) * (10.0 ** (game[1] / 20.0))
+            out[s0:s1] += seg * span_envelope(a, num, den, length)[:, None]
             continue
         src = float(a["srcIn"])
         t0 = max(0.0, src - PRE_ROLL_S)

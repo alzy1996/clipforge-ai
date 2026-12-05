@@ -61,7 +61,7 @@ def test_reference_reads_the_engine_catalog_and_covers_every_kind():
         assert (exp.startswith("xfade:") and exp[6:] in R.XFADE) or exp in ("flash", "zoomout") or \
             (exp.startswith("whip:") and exp[5:] in R.XFADE), k
         assert k["psnr"] in R.THRESHOLDS_DB
-    assert R.SKIP_K0 <= set(KIND_IDS)
+    assert R.SKIP_K0 == frozenset()   # T4: the mirrored chunks are exact at k = 0
 
 
 def test_progress_is_float32_like_xfade():
@@ -234,20 +234,6 @@ def _need(ffmpeg: str, kid: str) -> None:
         pytest.skip(f"{kid}: this ffmpeg lacks {', '.join(miss)}")
 
 
-def _oob_mask(kid: str, k: int, n: int, h: int, w: int) -> np.ndarray | None:
-    """Pixels ffmpeg reads out of bounds at k = 0 (slideleft / slideup at p = 1), plus avgblur's spread."""
-    if kid not in R.SKIP_K0 or k != 0:
-        return None
-    m = np.zeros((h, w), bool)
-    if kid == "pushL":
-        m[:, 0] = True
-    elif kid == "pushU":
-        m[0, :] = True
-    elif kid == "whipL":
-        m[:, :R.whip_radius(0, n, w) + 1] = True
-    return m
-
-
 def _compare(ffmpeg: str, kid: str, n: int, num: int, den: int, h: int, w: int, tmp_path) -> list[str]:
     a = R.synthetic_window(n, h, w, 0)
     b = R.synthetic_window(n, h, w, 1)
@@ -257,14 +243,7 @@ def _compare(ffmpeg: str, kid: str, n: int, num: int, den: int, h: int, w: int, 
     thr = R.threshold_db(kid)
     problems = []
     for k in range(n):
-        g, e = got[k], exp[k]
-        mask = _oob_mask(kid, k, n, h, w)
-        if mask is not None:
-            # §8.5: the test skips this frame; outside the stray column / row it must still be exact
-            keep = ~mask
-            if not np.array_equal(g[:, keep], e[:, keep]):
-                problems.append(f"k={k}: differs outside the out-of-bounds column / row")
-            continue
+        g, e = got[k], exp[k]   # every frame, k = 0 too (T4: pushL / pushU / whipL run mirrored)
         db = R.psnr_rgb(g, e)
         worst = int(np.abs(g.astype(np.int16) - e.astype(np.int16)).max())
         if db < thr or worst > 1:
@@ -313,7 +292,8 @@ def test_this_ffmpeg_has_every_catalog_xfade_name(ffmpeg_bin):
 # ------------------------------------------------------------------------------- skips and the Node CLI
 
 def test_missing_filters_and_names_become_skip_reasons(monkeypatch):
-    every = frozenset(set(C.BASE_FILTERS) | {"color", "concat", "reverse", "sendcmd", "avgblur"})
+    every = frozenset({"trim", "settb", "setpts", "format", "xfade", "color", "concat", "reverse", "sendcmd",
+                       "avgblur", "hflip", "vflip"})
     names = frozenset(R.catalog()["filters"]["xfade_names"])
     monkeypatch.setattr(C, "capabilities", lambda ff: (every - {"reverse"}, names - {"radial"}))
     assert C.missing("ffmpeg", "zoomOut") == ["reverse"]
@@ -322,6 +302,10 @@ def test_missing_filters_and_names_become_skip_reasons(monkeypatch):
     assert C.required_filters("flash") >= {"color", "concat", "xfade"}
     assert C.required_filters("whipR") >= {"sendcmd", "avgblur", "xfade"}
     assert C.xfade_name("whipR") == "slideright" and C.xfade_name("zoomOut") == "zoomin"
+    # pushL / whipL run mirrored: slideright between two hflips (exact at k = 0)
+    assert C.xfade_name("pushL") == "slideright" and C.xfade_name("pushU") == "slidedown"
+    assert C.required_filters("whipL") >= {"hflip", "avgblur"} and C.required_filters("pushU") >= {"vflip"}
+    assert C.missing("ffmpeg", "pushL") == []
 
 
 def _load_cli():
@@ -352,16 +336,21 @@ def test_cli_ref_and_compare_round_trip(tmp_path, capsys):
     capsys.readouterr()
     want = R.window("pushL", R.synthetic_window(n, h, w, 0), R.synthetic_window(n, h, w, 1))
     assert (tmp_path / "r.yuv").read_bytes() == want.tobytes()
-    # a readPixels-style RGBA dump, rows bottom-up, with k = 0 spoiled: still passes (k = 0 skipped for pushL)
+    # a readPixels-style RGBA dump, rows bottom-up: passes; with k = 0 spoiled it fails (no kind skips k = 0)
     rgb = np.frombuffer((tmp_path / "r.rgb").read_bytes(), np.uint8).reshape(n, h, w, 3).copy()
-    rgb[0] = 0
+    spoiled = rgb.copy()
+    spoiled[0] = 0
+    (tmp_path / "s.rgba").write_bytes(np.concatenate([spoiled[:, ::-1], np.full((n, h, w, 1), 255, np.uint8)],
+                                                     axis=3).tobytes())
     rgba = np.concatenate([rgb[:, ::-1], np.full((n, h, w, 1), 255, np.uint8)], axis=3)
     (tmp_path / "g.rgba").write_bytes(rgba.tobytes())
     args = ["compare", "--kind", "pushL", "--w", str(w), "--h", str(h), "--ref", str(tmp_path / "r.yuv"),
             "--got", str(tmp_path / "g.rgba"), "--flip-y"]
     assert cli.main(args) == 0
     res = json.loads(capsys.readouterr().out)
-    assert res["pass"] is True and res["frames"][0]["skipped"] is True and res["threshold_db"] == 40.0
+    assert res["pass"] is True and res["frames"][0]["skipped"] is False and res["threshold_db"] == 40.0
+    assert cli.main([*args[:9], "--got", str(tmp_path / "s.rgba"), "--flip-y"]) == 0
+    assert json.loads(capsys.readouterr().out)["pass"] is False
     # the same dump without the flip fails the G3 gate
     assert cli.main(args[:-1]) == 0
     assert json.loads(capsys.readouterr().out)["pass"] is False

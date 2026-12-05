@@ -74,7 +74,7 @@ function narrowed(p: Project, ctx: Ctx, rnd: (n: number) => number): Ctx {
   const id = ids[rnd(ids.length)];
   const s = ctx.sources[id];
   const rate = p.rate.num / p.rate.den;
-  const spans = p.items.filter((it): it is Exclude<Item, { kind: "text" }> => it.kind !== "text" && it.clipId === id);
+  const spans = p.items.filter((it): it is Extract<Item, { kind: "media" | "audio" }> => (it.kind === "media" || it.kind === "audio") && it.clipId === id);
   const lo = Math.min(s.inS, ...spans.map((it) => it.srcIn));
   const hi = Math.max(s.outS, ...spans.map((it) => it.srcIn + (it.dur / rate) * it.speed));
   const min = s.min + ((lo - s.min) * rnd(101)) / 100;

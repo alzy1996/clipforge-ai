@@ -90,8 +90,8 @@ import { removeTransition, useOnEveryCut } from "./TransitionSetting";
 import "./timeline.css";
 import "./timeline/transitions.css";
 
-const KIND_KEY: Record<TrackKind, string> = { media: "editor.track.media", audio: "editor.track.audio", text: "editor.track.text" };
-const HINT_KEY: Record<TrackKind, string> = { media: "editor.hint.media", audio: "editor.hint.audio", text: "editor.hint.text" };
+const KIND_KEY: Record<TrackKind, string> = { media: "editor.track.media", audio: "editor.track.audio", text: "editor.track.text", fx: "editor.track.fx" };
+const HINT_KEY: Record<TrackKind, string> = { media: "editor.hint.media", audio: "editor.hint.audio", text: "editor.hint.text", fx: "editor.hint.fx" };
 /** A drag this close to the lanes' left or right edge (px) scrolls the timeline. */
 const EDGE_PX = 40;
 /** Auto-scroll speed at the very edge (px per animation frame; less nearer the middle). */
@@ -876,7 +876,7 @@ export function Timeline() {
   };
 
   const addTrackMenu = (): MenuEntry[] =>
-    (["media", "audio", "text"] as const).map((kind) => ({
+    (["media", "audio", "text", "fx"] as const).map((kind) => ({
       label: t(`editor.addTrack.${kind}`),
       onSelect: () => ed().addTrack(kind),
     }));
@@ -1084,7 +1084,13 @@ export function Timeline() {
   const moving = drag?.kind === "move" ? drag : null;
   const snapAt = drag && drag.kind !== "box" ? drag.snapAt : null;
   const sourceName = (it: Item) =>
-    it.kind === "text" ? it.text.trim() || t("editor.text.empty") : (ctx.sources[it.clipId]?.name ?? it.clipId);
+    it.kind === "text"
+      ? it.text.trim() || t("editor.text.empty")
+      : "clipId" in it
+        ? (ctx.sources[it.clipId]?.name ?? it.clipId)
+        : it.kind === "effect"
+          ? t(`editor.fx.${it.fx}`)
+          : t(`editor.sticker.${it.shape}`);
   const trackName = (tr: Track) => (tr.role === "captions" ? t("editor.text.captionsTrack") : t(KIND_KEY[tr.kind], { n: tr.n }));
   const chips = renderChips();
   const dropMarks = renderDropMarks();
@@ -1211,7 +1217,7 @@ export function Timeline() {
                         room={roomOf(items, i, fps, zoom)}
                         prevEnd={prevEndOf(items, i, fps, zoom)}
                         name={sourceName(it)}
-                        thumb={it.kind === "media" ? (thumbs.get(it.clipId) ?? null) : null}
+                        thumb={it.kind === "media" || it.kind === "still" ? (thumbs.get(it.clipId) ?? null) : null}
                         selected={selected.has(it.id)}
                         locked={tr.locked}
                         dx={moving?.ids.has(it.id) ? moving.dx : 0}

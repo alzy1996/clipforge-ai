@@ -19,8 +19,8 @@
  * scripts/parity.cjs (readPixels of the last target).
  */
 import { CATALOG, transitionKind } from "../model/catalog";
-import { xfadeP } from "../model/plan";
-import { LAYER_FS, OP, PREFIX_RADIX, PRESENT_FS, TRANS_FS, VERT, prefixFs } from "./glsl";
+import { colorCurve, mixTables, parseCube, xfadeP, type Cube, type FxAt, type PlanColor } from "../model/plan";
+import { BLURH_FS, BLURV_FS, FXOP, FX_FS, LAYER2_FS, LAYER_FS, OP, PREFIX_RADIX, PRESENT_FS, TRANS_FS, VERT, prefixFs } from "./glsl";
 
 const fr = Math.fround;
 const ONE = 1;
@@ -305,16 +305,83 @@ export interface RawPixels {
   channels?: 3 | 4;
 }
 
-/** One layer to draw: a texture through a crop (texture pixels; default the whole texture), or black. */
+/**
+ * One layer to draw: a texture through a crop (texture pixels; default the whole texture), or black.
+ * T4 adds the box it fills in target px (`rect`, unrotated; absent = the whole frame), its turn in
+ * degrees clockwise, opacity, rounded corners (share of the box's shorter side) and colour.
+ */
 export interface DrawLayer {
   tex: TexId | null;
   crop?: { x: number; y: number; w: number; h: number };
+  rect?: { x: number; y: number; w: number; h: number };
+  rot?: number;
+  op?: number;
+  radius?: number;
+  color?: PlanColor | null;
 }
 
-/** One frame: 1 layer (a clip), or 2 layers and a transition at window frame k of n. */
+/** An effect on the composited picture, numbers in target px (plan.ts FxAt scaled to the canvas). */
+export type DrawFx = FxAt;
+
+/**
+ * One frame: 1 layer (a clip), or 2 layers and a transition at window frame k of n (T3). T4: without
+ * a transition `layers` is a stack, bottom to top; `over` are the layers above MEDIA 1 (drawn on top
+ * of the transition, or into the faded side of an edge fade: `edge` 1 in / 2 out); `fx` run last.
+ */
 export interface DrawFrame {
   layers: DrawLayer[];
   trans?: { kind: string; k: number; n: number } | null;
+  over?: DrawLayer[];
+  edge?: number;
+  fx?: DrawFx[];
+}
+
+/** A layer T3's pass draws as it is (no T4 parts). */
+export function isPlain(l: DrawLayer): boolean {
+  return !l.rect && !l.rot && (l.op === undefined || l.op >= 1) && !l.radius && !l.color;
+}
+
+/** The colour lookup rows of a plan colour: row 0 = lutrgb table, rows 1 … 9 = colorchannelmixer terms (256 wide). */
+export function curveRows(c: PlanColor): Float32Array {
+  const out = new Float32Array(256 * 10);
+  out.set(colorCurve(c.expr), 0);
+  out.set(mixTables(c.mix), 256);
+  return out;
+}
+
+// --- looks (data/looks/<id>.cube, through vite: no fetch) ---------------------------------------
+
+/** The look files package D writes (engine/clipforge_engine/data/looks/<id>.cube), loaded on demand. */
+const CUBE_FILES: Record<string, () => Promise<unknown>> = (() => {
+  try {
+    return import.meta.glob("../../../../engine/clipforge_engine/data/looks/*.cube", { query: "?raw", import: "default" });
+  } catch {
+    return {};
+  }
+})();
+const cubes = new Map<string, Promise<Cube | null>>();
+
+/** A look's parsed cube (null when the file is missing or not a 3D .cube). */
+export function loadLook(id: string): Promise<Cube | null> {
+  let p = cubes.get(id);
+  if (!p) {
+    const key = Object.keys(CUBE_FILES).find((k) => k.endsWith(`/${id}.cube`));
+    p = key ? CUBE_FILES[key]().then((t) => (typeof t === "string" ? parseCube(t) : null)).catch(() => null) : Promise.resolve(null);
+    cubes.set(id, p);
+  }
+  return p;
+}
+
+/** An identity cube of size S (tests and the parity harness before the look files exist). */
+export function identityCube(size = 33): Cube {
+  const data = new Float32Array(size * size * size * 3);
+  let o = 0;
+  for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
+    data[o++] = r / (size - 1);
+    data[o++] = g / (size - 1);
+    data[o++] = b / (size - 1);
+  }
+  return { size, data };
 }
 
 export interface DrawStats {
@@ -331,6 +398,8 @@ interface Tex {
 interface Target {
   fb: WebGLFramebuffer;
   tex: WebGLTexture[];
+  /** One framebuffer per attachment (T4 draws the MRT layer target's A and B one at a time). */
+  singles?: WebGLFramebuffer[];
 }
 
 type Prog = { p: WebGLProgram; u: Map<string, WebGLUniformLocation | null> };
@@ -367,6 +436,12 @@ export class Compositor {
   private vao: WebGLVertexArrayObject;
   private progs: { layer: Prog; trans: Prog; prefixBlur: Prog; prefixWhip: Prog; prefixNext: Prog; present: Prog };
   private lostFlag = false;
+  private fxT: Target[] = [];
+  private midT: Target | null = null;
+  private sumT: Target | null = null;
+  private progs4: { layer: Prog; fx: Prog; blurH: Prog; blurV: Prog } | null = null;
+  private curves = new Map<string, WebGLTexture>();
+  private looks = new Map<string, { tex: WebGLTexture; size: number }>();
 
   private constructor(
     readonly gl: WebGL2RenderingContext,
@@ -485,119 +560,162 @@ export class Compositor {
     this.texs.delete(id);
   }
 
-  /** Draws one frame into the targets and, unless `present` is false, onto the canvas. */
+  /**
+   * Draws one frame into the targets and, unless `present` is false, onto the canvas. A frame of
+   * plain layers (T3: one clip, or two and a transition) takes T3's passes unchanged; anything with
+   * T4 parts (a box, turn, opacity, corners, colour, layers over MEDIA 1, effects) takes {@link drawT4}.
+   */
   draw(frame: DrawFrame, opts: { present?: boolean } = {}): DrawStats {
     const gl = this.gl;
     if (this.w < 1 || this.h < 1) this.setSize(this.canvas.width, this.canvas.height);
     const W = this.w;
     const H = this.h;
-    const L = this.layerTarget();
     gl.bindVertexArray(this.vao);
     gl.viewport(0, 0, W, H);
     let passes = 0;
-
-    // Pass 1: the layers.
-    const lp = this.progs.layer;
-    gl.useProgram(lp.p);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, L.fb);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-    const la = frame.layers[0] ?? { tex: null };
-    const lb = frame.layers[1] ?? { tex: null };
-    this.bindLayer(lp, "A", 0, la, W, H);
-    this.bindLayer(lp, "B", 1, lb, W, H);
-    gl.uniform2f(this.loc(lp, "u_size"), W, H);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    passes++;
-    this.last = L.tex[0];
-    this.lastFb = L.fb;
-
-    const tr = frame.trans;
-    if (tr && frame.layers.length >= 2) {
-      let u = transUniforms(tr.kind, tr.k, tr.n, W, H);
-      if (u.sums !== "none" && !this.sums) u = transUniforms("fade", tr.k, tr.n, W, H);
-      let sums: Target | null = null;
-      if (u.sums !== "none") {
-        // Pass 3: row prefix sums, the first pass reading the layers (its own compiled variant).
-        const first = u.sums === "slide" ? this.progs.prefixWhip : this.progs.prefixBlur;
-        const nextP = this.progs.prefixNext;
-        const n = Math.max(1, prefixPasses(W));
-        let stride = 1;
-        let prev: Target | null = null;
-        for (let i = 0; i < n; i++) {
-          const pp = prev ? nextP : first;
-          gl.useProgram(pp.p);
-          if (!prev) this.bindFetch(pp, L, u, W, H);
-          else {
-            gl.activeTexture(gl.TEXTURE2);
-            gl.bindTexture(gl.TEXTURE_2D, prev.tex[0]);
-            gl.activeTexture(gl.TEXTURE3);
-            gl.bindTexture(gl.TEXTURE_2D, prev.tex[1]);
-            gl.uniform1i(this.loc(pp, "u_P0"), 2);
-            gl.uniform1i(this.loc(pp, "u_P1"), 3);
-          }
-          const dst = this.prefixTarget(i % 2);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
-          gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-          gl.uniform1i(this.loc(pp, "u_stride"), stride);
-          gl.drawArrays(gl.TRIANGLES, 0, 3);
-          passes++;
-          prev = dst;
-          stride *= PREFIX_RADIX;
-        }
-        sums = prev;
-        gl.activeTexture(gl.TEXTURE2);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-        gl.activeTexture(gl.TEXTURE3);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-      }
-
-      // Pass 2: the transition.
-      const tp = this.progs.trans;
-      const O = this.outTarget();
-      gl.useProgram(tp.p);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, O.fb);
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
-      this.bindFetch(tp, L, u, W, H);
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, sums ? sums.tex[0] : null);
-      gl.uniform1i(this.loc(tp, "u_SA"), 4);
-      gl.activeTexture(gl.TEXTURE5);
-      gl.bindTexture(gl.TEXTURE_2D, sums ? sums.tex[1] : null);
-      gl.uniform1i(this.loc(tp, "u_SB"), 5);
-      gl.activeTexture(gl.TEXTURE6);
-      gl.bindTexture(gl.TEXTURE_2D, this.lut);
-      if (u.lut) this.uploadLut(u.lut);
-      gl.uniform1i(this.loc(tp, "u_lut"), 6);
-      gl.uniform1i(this.loc(tp, "u_op"), u.op);
-      gl.uniform1f(this.loc(tp, "u_p"), u.p);
-      gl.uniform1f(this.loc(tp, "u_w"), u.w);
-      gl.uniform1f(this.loc(tp, "u_s1"), u.s1);
-      gl.uniform1f(this.loc(tp, "u_s2"), u.s2);
-      gl.uniform3f(this.loc(tp, "u_bgA"), ...u.bgA);
-      gl.uniform3f(this.loc(tp, "u_bgB"), ...u.bgB);
-      gl.uniform1i(this.loc(tp, "u_grays"), u.grays);
-      gl.uniform3f(this.loc(tp, "u_flash"), ...u.flash);
-      gl.uniform1i(this.loc(tp, "u_phase"), u.phase);
-      gl.uniform1f(this.loc(tp, "u_cz"), u.cz);
-      gl.uniform1f(this.loc(tp, "u_cq"), u.cq);
-      gl.uniform1f(this.loc(tp, "u_roff"), u.roff);
-      gl.uniform1i(this.loc(tp, "u_size"), u.size);
-      gl.uniform1i(this.loc(tp, "u_rx"), u.rx);
-      gl.uniform1i(this.loc(tp, "u_ry"), u.ry);
-      gl.uniform1i(this.loc(tp, "u_swap"), u.swap);
+    const t3 = !frame.over?.length && !frame.fx?.length && frame.layers.length <= 2 && frame.layers.every(isPlain);
+    if (!t3) passes = this.drawT4(frame, W, H);
+    else {
+      const L = this.layerTarget();
+      // Pass 1: the layers.
+      const lp = this.progs.layer;
+      gl.useProgram(lp.p);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, L.fb);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      const la = frame.layers[0] ?? { tex: null };
+      const lb = frame.layers[1] ?? { tex: null };
+      this.bindLayer(lp, "A", 0, la, W, H);
+      this.bindLayer(lp, "B", 1, lb, W, H);
+      gl.uniform2f(this.loc(lp, "u_size"), W, H);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       passes++;
-      for (const unit of [gl.TEXTURE4, gl.TEXTURE5, gl.TEXTURE6]) {
-        gl.activeTexture(unit);
-        gl.bindTexture(gl.TEXTURE_2D, null);
-      }
-      this.last = O.tex[0];
-      this.lastFb = O.fb;
+      this.last = L.tex[0];
+      this.lastFb = L.fb;
+      const tr = frame.trans;
+      if (tr && frame.layers.length >= 2) passes += this.runTrans(L, tr, W, H);
     }
-
     if (opts.present !== false) this.present();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return { passes };
+  }
+
+  /** The transition passes on the layer target's A and B (T3: prefix sums when needed, then the uber-shader). */
+  private runTrans(L: Target, tr: { kind: string; k: number; n: number }, W: number, H: number): number {
+    const gl = this.gl;
+    let passes = 0;
+
+    let u = transUniforms(tr.kind, tr.k, tr.n, W, H);
+    if (u.sums !== "none" && !this.sums) u = transUniforms("fade", tr.k, tr.n, W, H);
+    let sums: Target | null = null;
+    if (u.sums !== "none") {
+      // Pass 3: row prefix sums, the first pass reading the layers (its own compiled variant).
+      const first = u.sums === "slide" ? this.progs.prefixWhip : this.progs.prefixBlur;
+      const nextP = this.progs.prefixNext;
+      const n = Math.max(1, prefixPasses(W));
+      let stride = 1;
+      let prev: Target | null = null;
+      for (let i = 0; i < n; i++) {
+        const pp = prev ? nextP : first;
+        gl.useProgram(pp.p);
+        if (!prev) this.bindFetch(pp, L, u, W, H);
+        else {
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, prev.tex[0]);
+          gl.activeTexture(gl.TEXTURE3);
+          gl.bindTexture(gl.TEXTURE_2D, prev.tex[1]);
+          gl.uniform1i(this.loc(pp, "u_P0"), 2);
+          gl.uniform1i(this.loc(pp, "u_P1"), 3);
+        }
+        const dst = this.prefixTarget(i % 2);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        gl.uniform1i(this.loc(pp, "u_stride"), stride);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        passes++;
+        prev = dst;
+        stride *= PREFIX_RADIX;
+      }
+      sums = prev;
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+
+    // Pass 2: the transition.
+    const tp = this.progs.trans;
+    const O = this.outTarget();
+    gl.useProgram(tp.p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, O.fb);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    this.bindFetch(tp, L, u, W, H);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, sums ? sums.tex[0] : null);
+    gl.uniform1i(this.loc(tp, "u_SA"), 4);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, sums ? sums.tex[1] : null);
+    gl.uniform1i(this.loc(tp, "u_SB"), 5);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, this.lut);
+    if (u.lut) this.uploadLut(u.lut);
+    gl.uniform1i(this.loc(tp, "u_lut"), 6);
+    gl.uniform1i(this.loc(tp, "u_op"), u.op);
+    gl.uniform1f(this.loc(tp, "u_p"), u.p);
+    gl.uniform1f(this.loc(tp, "u_w"), u.w);
+    gl.uniform1f(this.loc(tp, "u_s1"), u.s1);
+    gl.uniform1f(this.loc(tp, "u_s2"), u.s2);
+    gl.uniform3f(this.loc(tp, "u_bgA"), ...u.bgA);
+    gl.uniform3f(this.loc(tp, "u_bgB"), ...u.bgB);
+    gl.uniform1i(this.loc(tp, "u_grays"), u.grays);
+    gl.uniform3f(this.loc(tp, "u_flash"), ...u.flash);
+    gl.uniform1i(this.loc(tp, "u_phase"), u.phase);
+    gl.uniform1f(this.loc(tp, "u_cz"), u.cz);
+    gl.uniform1f(this.loc(tp, "u_cq"), u.cq);
+    gl.uniform1f(this.loc(tp, "u_roff"), u.roff);
+    gl.uniform1i(this.loc(tp, "u_size"), u.size);
+    gl.uniform1i(this.loc(tp, "u_rx"), u.rx);
+    gl.uniform1i(this.loc(tp, "u_ry"), u.ry);
+    gl.uniform1i(this.loc(tp, "u_swap"), u.swap);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    passes++;
+    for (const unit of [gl.TEXTURE4, gl.TEXTURE5, gl.TEXTURE6]) {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+    this.last = O.tex[0];
+    this.lastFb = O.fb;
+    return passes;
+  }
+
+  /**
+   * T4 frame (docs/05 §9.1): each side composited over black with blending (no transition: every
+   * layer, bottom to top, then `over`; a transition: A = layers[0], B = layers[1]; an edge fade puts
+   * `over` into the faded side), the transition when there is one, `over` on top of it otherwise,
+   * then the effects in order.
+   */
+  private drawT4(frame: DrawFrame, W: number, H: number): number {
+    const gl = this.gl;
+    const L = this.layerTarget();
+    const [fbA, fbB] = this.singleFbs(L);
+    const tr = frame.trans && frame.layers.length >= 2 ? frame.trans : null;
+    const over = frame.over ?? [];
+    const edge = tr ? (frame.edge ?? 0) : 0;
+    let sideA = tr ? [frame.layers[0]] : [...frame.layers, ...over];
+    let sideB = tr ? [frame.layers[1]] : [];
+    if (edge === 1) sideB = [...sideB, ...over];
+    if (edge === 2) sideA = [...sideA, ...over];
+    let passes = this.stack(fbA, sideA, W, H, true);
+    this.last = L.tex[0];
+    this.lastFb = fbA;
+    if (tr) {
+      passes += this.stack(fbB, sideB, W, H, true);
+      passes += this.runTrans(L, tr, W, H);
+      if (!edge && over.length && this.lastFb) passes += this.stack(this.lastFb, over, W, H, false);
+    }
+    passes += this.runFx(frame.fx ?? [], W, H);
+    gl.bindVertexArray(this.vao);
+    gl.viewport(0, 0, W, H);
+    return passes;
   }
 
   /** Draws the last result onto the canvas (rows flipped). */
@@ -640,7 +758,242 @@ export class Compositor {
     this.freeTargets();
     gl.deleteTexture(this.lut);
     for (const pr of Object.values(this.progs)) gl.deleteProgram(pr.p);
+    for (const pr of Object.values(this.progs4 ?? {})) gl.deleteProgram(pr.p);
+    for (const t of this.curves.values()) gl.deleteTexture(t);
+    for (const l of this.looks.values()) gl.deleteTexture(l.tex);
+    this.curves.clear();
+    this.looks.clear();
     gl.deleteVertexArray(this.vao);
+  }
+
+  /** Uploads a look's cube as an RGBA32F 3D texture (layers then use it by id). */
+  setLook(id: string, cube: Cube): void {
+    const gl = this.gl;
+    const S = cube.size;
+    const rgba = new Float32Array(S * S * S * 4);
+    for (let i = 0, j = 0; i < S * S * S; i++) {
+      rgba[j++] = cube.data[3 * i];
+      rgba[j++] = cube.data[3 * i + 1];
+      rgba[j++] = cube.data[3 * i + 2];
+      rgba[j++] = 1;
+    }
+    const old = this.looks.get(id);
+    const t = old?.tex ?? gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT);
+    gl.bindTexture(gl.TEXTURE_3D, t);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, w, gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA32F, S, S, S, 0, gl.RGBA, gl.FLOAT, rgba);
+    gl.bindTexture(gl.TEXTURE_3D, null);
+    this.looks.set(id, { tex: t, size: S });
+  }
+
+  /** Whether a look's cube is uploaded. */
+  hasLook(id: string): boolean {
+    return this.looks.has(id);
+  }
+
+  private t4(): { layer: Prog; fx: Prog; blurH: Prog; blurV: Prog } {
+    return (this.progs4 ??= { layer: this.program(LAYER2_FS), fx: this.program(FX_FS), blurH: this.program(BLURH_FS), blurV: this.program(BLURV_FS) });
+  }
+
+  private singleFbs(t: Target): WebGLFramebuffer[] {
+    const gl = this.gl;
+    if (!t.singles) {
+      t.singles = t.tex.map((tex) => {
+        const fb = gl.createFramebuffer()!;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        return fb;
+      });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    return t.singles;
+  }
+
+  /** Draws layers bottom to top into `fb` with blending (after clearing it to black when `clear`). */
+  private stack(fb: WebGLFramebuffer, layers: DrawLayer[], W: number, H: number, clear: boolean): number {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.viewport(0, 0, W, H);
+    if (clear) {
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    let passes = 0;
+    const pr = this.t4().layer;
+    gl.useProgram(pr.p);
+    // Every sampler gets its own unit even when unused: a sampler3D left on unit 0 with u_tex is an error.
+    gl.uniform1i(this.loc(pr, "u_tex"), 0);
+    gl.uniform1i(this.loc(pr, "u_curves"), 1);
+    gl.uniform1i(this.loc(pr, "u_lut"), 2);
+    gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    for (const l of layers) {
+      const t = l.tex === null ? undefined : this.texs.get(l.tex);
+      if (!t) continue;
+      const c = l.crop ?? { x: 0, y: 0, w: t.w, h: t.h };
+      const r = l.rect ?? { x: 0, y: 0, w: W, h: H };
+      const rot = ((l.rot ?? 0) * Math.PI) / 180;
+      const whole = r.x === 0 && r.y === 0 && r.w === W && r.h === H && !rot;
+      const exact = whole && c.w === W && c.h === H && Number.isInteger(c.x) && Number.isInteger(c.y);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, t.t);
+      gl.uniform1i(this.loc(pr, "u_tex"), 0);
+      gl.uniform1i(this.loc(pr, "u_mode"), exact ? 2 : 1);
+      gl.uniform4f(this.loc(pr, "u_uv"), c.x / t.w, c.y / t.h, c.w / t.w, c.h / t.h);
+      gl.uniform4f(this.loc(pr, "u_uvClamp"), (c.x + 0.5) / t.w, (c.y + 0.5) / t.h, (c.x + c.w - 0.5) / t.w, (c.y + c.h - 0.5) / t.h);
+      gl.uniform2i(this.loc(pr, "u_off"), Math.round(c.x), Math.round(c.y));
+      gl.uniform4f(this.loc(pr, "u_rect"), r.x, r.y, r.w, r.h);
+      gl.uniform2f(this.loc(pr, "u_rot"), Math.cos(rot), Math.sin(rot));
+      gl.uniform1f(this.loc(pr, "u_alpha"), Math.trunc(255 * Math.min(1, Math.max(0, l.op ?? 1))) / 255);
+      gl.uniform1f(this.loc(pr, "u_radius"), (l.radius ?? 0) * Math.min(r.w, r.h));
+      let mode = 0;
+      if (l.color) {
+        mode = 1;
+        const curves = this.curveTex(l.color); // first: it binds on the scratch unit
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, curves);
+        gl.uniform1i(this.loc(pr, "u_curves"), 1);
+        const look = l.color.look ? this.looks.get(l.color.look) : undefined;
+        if (look) {
+          mode = 2;
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_3D, look.tex);
+          gl.uniform1i(this.loc(pr, "u_lut"), 2);
+          gl.uniform1i(this.loc(pr, "u_lutSize"), look.size);
+          gl.uniform1f(this.loc(pr, "u_strength"), l.color.strength);
+        }
+      }
+      gl.uniform1i(this.loc(pr, "u_color"), mode);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      passes++;
+    }
+    gl.disable(gl.BLEND);
+    for (const [unit, target] of [[gl.TEXTURE0, gl.TEXTURE_2D], [gl.TEXTURE1, gl.TEXTURE_2D], [gl.TEXTURE2, gl.TEXTURE_3D]] as const) {
+      gl.activeTexture(unit);
+      gl.bindTexture(target, null);
+    }
+    return passes;
+  }
+
+  /** The R32F 256 × 10 lookup rows of a colour (cached by its numbers). */
+  private curveTex(c: PlanColor): WebGLTexture {
+    const key = `${c.expr ?? ""}|${(c.mix ?? []).join(",")}`;
+    const have = this.curves.get(key);
+    if (have) return have;
+    const gl = this.gl;
+    if (this.curves.size >= 32) {
+      for (const t of this.curves.values()) gl.deleteTexture(t);
+      this.curves.clear();
+    }
+    const t = this.makeTex(gl.R32F, 256, 10, gl.RED, gl.FLOAT, gl.NEAREST);
+    gl.activeTexture(gl.TEXTURE0 + SCRATCH_UNIT);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 10, gl.RED, gl.FLOAT, curveRows(c));
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.curves.set(key, t);
+    return t;
+  }
+
+  /** The effects in order, each from the last result into a ping-pong target. */
+  private runFx(fx: DrawFx[], W: number, H: number): number {
+    const gl = this.gl;
+    let passes = 0;
+    for (const f of fx) {
+      const src = this.last;
+      if (!src) break;
+      const dst = this.fxTarget(this.fxT[0]?.tex[0] === src ? 1 : 0);
+      if (f.fx === "shake" || f.fx === "rgbSplit") {
+        if (f.fx === "rgbSplit" && f.d === 0) continue;
+        const pr = this.t4().fx;
+        gl.useProgram(pr.p);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+        gl.viewport(0, 0, W, H);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, src);
+        const linear = f.fx === "shake";
+        if (linear) {
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        }
+        gl.uniform1i(this.loc(pr, "u_src"), 0);
+        gl.uniform1i(this.loc(pr, "u_op"), f.fx === "shake" ? FXOP.SHAKE : FXOP.RGB);
+        gl.uniform2i(this.loc(pr, "u_dim"), W, H);
+        gl.uniform2f(this.loc(pr, "u_big"), f.fx === "shake" ? f.sw : W, f.fx === "shake" ? f.sh : H);
+        gl.uniform2f(this.loc(pr, "u_off"), f.fx === "shake" ? f.x : 0, f.fx === "shake" ? f.y : 0);
+        gl.uniform1i(this.loc(pr, "u_d"), f.fx === "rgbSplit" ? Math.round(f.d) : 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (linear) {
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        }
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        passes++;
+      } else {
+        // Blur and glow need float targets for the exact box sums; without them they are left out.
+        if (!this.sums) continue;
+        const r = Math.round(f.r);
+        if (r < 1 || (f.fx === "glow" && !(f.amount > 0))) continue;
+        const rx = Math.min(r, Math.floor(W / 2));
+        const ry = Math.min(r, Math.floor(H / 2));
+        const mid = (this.midT ??= this.target(1, false));
+        const glow = f.fx === "glow";
+        passes += this.box(src, glow ? 2 : 0, mid, 0, rx, ry, W, H, glow ? f.t : 0, null, 0);
+        passes += this.box(mid.tex[0], 1, dst, glow ? 2 : 1, rx, ry, W, H, 0, glow ? src : null, glow ? f.amount : 0);
+      }
+      this.last = dst.tex[0];
+      this.lastFb = dst.fb;
+    }
+    return passes;
+  }
+
+  /** One avgblur (H sums then V floor) from `src` (in mode) into `dst` (out mode). */
+  private box(src: WebGLTexture, inMode: number, dst: Target, outMode: number, rx: number, ry: number, W: number, H: number, t: number, orig: WebGLTexture | null, amount: number): number {
+    const gl = this.gl;
+    const sum = (this.sumT ??= this.target(1, true));
+    const ph = this.t4().blurH;
+    gl.useProgram(ph.p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sum.fb);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.viewport(0, 0, W, H);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, src);
+    gl.uniform1i(this.loc(ph, "u_src"), 0);
+    gl.uniform1i(this.loc(ph, "u_in"), inMode);
+    gl.uniform1i(this.loc(ph, "u_r"), rx);
+    gl.uniform1f(this.loc(ph, "u_t"), t);
+    gl.uniform2i(this.loc(ph, "u_dim"), W, H);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const pv = this.t4().blurV;
+    gl.useProgram(pv.p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sum.tex[0]);
+    gl.uniform1i(this.loc(pv, "u_sums"), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, orig);
+    gl.uniform1i(this.loc(pv, "u_orig"), 1);
+    gl.uniform1i(this.loc(pv, "u_out"), outMode);
+    gl.uniform1i(this.loc(pv, "u_r"), ry);
+    gl.uniform1i(this.loc(pv, "u_rx"), rx);
+    gl.uniform1f(this.loc(pv, "u_amount"), amount);
+    gl.uniform2i(this.loc(pv, "u_dim"), W, H);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return 2;
+  }
+
+  private fxTarget(i: number): Target {
+    return (this.fxT[i] ??= this.target(1, false));
   }
 
   // --- internals -------------------------------------------------------------------------------
@@ -718,14 +1071,18 @@ export class Compositor {
 
   private freeTargets(): void {
     const gl = this.gl;
-    for (const t of [this.layers, this.out, ...this.pre]) {
+    for (const t of [this.layers, this.out, ...this.pre, ...this.fxT, this.midT, this.sumT]) {
       if (!t) continue;
       for (const x of t.tex) gl.deleteTexture(x);
       gl.deleteFramebuffer(t.fb);
+      for (const fb of t.singles ?? []) gl.deleteFramebuffer(fb);
     }
     this.layers = null;
     this.out = null;
     this.pre = [];
+    this.fxT = [];
+    this.midT = null;
+    this.sumT = null;
     this.last = null;
     this.lastFb = null;
   }

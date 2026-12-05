@@ -37,7 +37,7 @@ APP_JOB_OPTIONS = {"stop_before": "render", "proxies": True}
 #: The newest editor project model version the engine stores (docs/05 §7.4, §8.2;
 #: app/src/editor/model/types.ts). Saves of any version 1 … PROJECT_VERSION are kept as given (the app
 #: upgrades older ones when it opens them); a newer one is refused, so an older app never strips it.
-PROJECT_VERSION = 2
+PROJECT_VERSION = 3
 #: Most bytes of project + history JSON one save may hold, so the project.get reply line stays under the
 #: protocol's 1 MiB (docs/05 §7.4).
 PROJECT_MAX_BYTES = 900_000
@@ -526,6 +526,7 @@ class Core:
         wave = d / "wave.json"
         return {"clip_id": clip_id, "proxy_path": str(preview.proxy_files(ctx.cache, clip_id)[0]),
                 "proxy_t0_s": px["t0_s"], "proxy_duration_s": px["duration_s"],
+                "proxy_game_path": (str(preview.game_proxy_file(ctx.cache, clip_id)) if px.get("game") else None),
                 "thumb_path": str(d / "thumb.jpg") if (d / "thumb.jpg").exists() else None,
                 "wave_path": str(wave) if wave.exists() else None}
 

@@ -21,8 +21,9 @@ Quirks copied on purpose:
 * ``zoomin`` samples with ``ceil``; ``hblur`` is a one-sided box ``[x, x + size)`` whose count shrinks at
   the right edge; ``pixelize`` needs float32 progress (float64 puts it one step off at k = 9 of 15).
 * ``slideleft`` / ``slideup`` read one column / row out of bounds at k = 0 (p = 1: ``zx = −W`` gives
-  ``zz = W``). The reference wraps to column / row 0 instead; tests skip k = 0 for those kinds
-  (pushL, pushU and whipL, which is a slideleft underneath).
+  ``zz = W``). The reference wraps to column / row 0; since T4 the export runs those kinds mirrored
+  (``hflip, slideright, hflip`` and ``vflip, slidedown, vflip``, timeline.MIRRORED), which is exactly this
+  reference on every frame, k = 0 included, so no kind skips a frame any more.
 * Whip = slide, then avgblur. FFmpeg's avgblur (6.x and 8.x) is ONE integer 2-D box pass, not two float
   passes: clamp-to-edge on all four sides, sum over ``(2·rx + 1) × (2·ry + 1)`` pixels, then
   ``floor(sum / area)`` through a lookup table. ``rx = min(r_k, W div 2)``, ``ry = min(1, H div 2)``.
@@ -54,8 +55,9 @@ CATALOG_PATH = Path(__file__).resolve().parents[1] / "clipforge_engine" / "data"
 #: Minimum RGB PSNR over every frame of a window, per catalog PSNR group (docs/05 §8.9).
 THRESHOLDS_DB = {"G1": 45.0, "G2": 42.0, "G3": 40.0}
 
-#: Kinds whose ffmpeg twin reads out of bounds at k = 0 (slideleft / slideup underneath).
-SKIP_K0 = frozenset({"pushL", "pushU", "whipL"})
+#: Kinds whose ffmpeg twin reads out of bounds at k = 0. Empty since T4 (the mirrored chunks); kept so
+#: tools/parity/xfade_ref_cli.py and the Node parity script keep their field.
+SKIP_K0: frozenset[str] = frozenset()
 
 #: Dip backgrounds as xfade sets them for 8-bit YUV (vf_xfade.c config_output: max_value / 2 = 127).
 DIP_BLACK = (0, 127, 127)

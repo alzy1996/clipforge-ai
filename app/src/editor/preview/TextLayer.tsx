@@ -9,6 +9,12 @@
  * Place and size are the format's (captions.ts placementFor): 16:9 the text's x, y, size; 9:16 its
  * own 9:16 place, or the 16:9 one at K916 × the size until it is moved there (decision 12). A box
  * stays TEXT_EDGE_FRAC × min(w, h) inside the frame (look.ts edgeMargin), as the export places it.
+ *
+ * T4 (docs/05 §9.1, keyframed text box): while paused, a box sits at the text's transform evaluated
+ * at the playhead (graphics.ts textTfAt: place, scale and turn). It is static while paused, so
+ * nothing moves under a resting mouse; during playback it stays at its last paused place with its
+ * handles and grip hidden. A drag of a text with x / y keys edits those keys at the playhead (an
+ * unkeyed axis keeps T3's placement), in one undo step.
  */
 import { Move } from "lucide-react";
 import {
@@ -27,14 +33,16 @@ import { cx } from "../../components/ui";
 import { useT } from "../../i18n/useT";
 import { placementFor } from "../model/captions";
 import { resolveFrame } from "../model/frame";
+import { keysOf } from "../model/keys";
 import { STYLE_LIMITS, trackById } from "../model/ops";
 import type { Aspect, TextItem } from "../model/types";
 import { wordsToCommit } from "../panels";
 import { I } from "../parts";
-import { useEditor, type EditorStore } from "../state";
+import { COALESCE, useEditor, type EditorStore } from "../state";
 import { DRAG_PX, cssScale } from "../timeline/geometry";
 import { GraphicsLayer } from "./GraphicsLayer";
-import { GRIP_H, GRIP_W, TEXT_REACH_PX, clampCentre, edgeMargin, edgeShare, textCss, type Rect } from "./look";
+import { boxLocal, textMoveTargets, textTfAt } from "./graphics";
+import { GRIP_H, GRIP_W, TEXT_REACH_PX, boxTransform, clampCentre, edgeMargin, edgeShare, textCss, type Rect } from "./look";
 import "./text.css";
 import { BOX_BORDER_PX } from "./textLayout";
 
@@ -63,6 +71,34 @@ const PRESS_REACH_PX = TEXT_REACH_PX + 1;
 /** A DOM box's share of the frame for clampCentre: its padding box (as the export layout's) plus the edge margin. */
 const boxFrac = (boxPx: number, framePx: number, frame: Rect) =>
   edgeShare(boxPx - 2 * BOX_BORDER_PX, framePx, edgeMargin(frame.width, frame.height));
+
+/** The playhead while paused (whole frames); null while playing. */
+const restNow = (s: EditorStore) => (s.playing ? null : Math.round(s.playhead));
+/** A counter that makes each keyed move its own undo step. */
+let moveSeq = 0;
+
+/**
+ * Moves a text's box to (x, y) (shares of the `aspect` frame), its box placed for item frame `local`:
+ * T3's placement when it has no x / y keys; else its keys at that frame (and the placement of an
+ * unkeyed axis), as one undo step (`coalesceKey`: a run of nudges).
+ */
+function moveText(id: string, aspect: Aspect, x: number, y: number, restFrame: number, coalesceKey?: string): void {
+  const s = ed();
+  const it = s.project?.items.find((i): i is TextItem => i.id === id && i.kind === "text");
+  if (!it) return;
+  if (!keysOf(it, "x").length && !keysOf(it, "y").length) {
+    s.setTextPlacement(id, aspect, { x, y }, coalesceKey);
+    return;
+  }
+  const local = boxLocal(it, restFrame);
+  const { keys, place } = textMoveTargets(it, aspect, local, x, y);
+  const key = coalesceKey ?? `${COALESCE.prop(id, "xy")}:${++moveSeq}`;
+  for (const axis of ["x", "y"] as const) {
+    const v = keys[axis];
+    if (v !== undefined) s.setPropAt(id, axis, v, { frame: it.start + local, coalesceKey: key });
+  }
+  if (place.x !== undefined || place.y !== undefined) s.setTextPlacement(id, aspect, place, key);
+}
 
 /** The text items at the playhead, TEXT 1 first. */
 const textsNow = (s: EditorStore) => (s.project ? resolveFrame(s.project, s.playhead).texts : []);
@@ -137,6 +173,14 @@ export function TextLayer({
   const texts = useEditor(useShallow(textsNow));
   const selection = useEditor((s) => s.selection);
   const aspect = useEditor((s) => s.project?.aspect ?? "16x9");
+  const playing = useEditor((s) => s.playing);
+  // The frame the boxes are placed for: the playhead while paused, the last paused one while playing.
+  const pausedAt = useEditor(restNow);
+  const lastRest = useRef(0);
+  if (pausedAt !== null) lastRest.current = pausedAt;
+  const rest = pausedAt ?? lastRest.current;
+  /** A text's box place, scale and turn at the rest frame. */
+  const boxTf = (it: TextItem) => textTfAt(it, boxLocal(it, rest), aspect);
   const [draft, setDraft] = useState<TextDraft | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const gesture = useRef<TextGesture | null>(null);
@@ -154,7 +198,7 @@ export function TextLayer({
         const it = texts.find((x) => x.id === box.dataset.text);
         if (!it) continue;
         const d = draft?.id === it.id ? draft : null;
-        const pl = placementFor(it, aspect);
+        const pl = boxTf(it);
         box.style.left = `${clampCentre(d?.x ?? pl.x, boxFrac(box.offsetWidth, frame.width, frame)) * 100}%`;
         box.style.top = `${clampCentre(d?.y ?? pl.y, boxFrac(box.offsetHeight, frame.height, frame)) * 100}%`;
       }
@@ -198,7 +242,7 @@ export function TextLayer({
   const startMove = (e: PointerEvent<HTMLElement>, it: TextItem, box: HTMLElement, fromGrip: boolean) => {
     box.setPointerCapture(e.pointerId);
     const onGrip = fromGrip ? grips.find((g) => g.id === it.id) : undefined;
-    const pl = placementFor(it, aspect);
+    const pl = boxTf(it);
     gesture.current = {
       kind: "move",
       aspect,
@@ -314,7 +358,7 @@ export function TextLayer({
     setDraft(null);
     if (!g.moved || !d || d.id !== g.id) return;
     if (g.kind === "move" && d.grip) onGripRest(g.id, d.grip.dx, d.grip.dy);
-    if (g.kind === "move" && d.x !== undefined && d.y !== undefined) ed().setTextPlacement(g.id, g.aspect, { x: d.x, y: d.y });
+    if (g.kind === "move" && d.x !== undefined && d.y !== undefined) moveText(g.id, g.aspect, d.x, d.y, rest);
     else if (g.kind === "size" && d.size !== undefined) ed().setTextPlacement(g.id, g.aspect, { size: d.size });
   };
 
@@ -345,15 +389,14 @@ export function TextLayer({
     if (locked(it) || frame.width <= 0 || frame.height <= 0) return;
     const step = TEXT_NUDGE * (e.shiftKey ? 10 : 1);
     const box = e.currentTarget;
-    const pl = placementFor(it, aspect);
+    const pl = boxTf(it);
     ed().select([it.id]);
-    ed().setTextPlacement(
+    moveText(
       it.id,
       aspect,
-      {
-        x: clampCentre(pl.x + dir[0] * step, boxFrac(box.offsetWidth, frame.width, frame)),
-        y: clampCentre(pl.y + dir[1] * step, boxFrac(box.offsetHeight, frame.height, frame)),
-      },
+      clampCentre(pl.x + dir[0] * step, boxFrac(box.offsetWidth, frame.width, frame)),
+      clampCentre(pl.y + dir[1] * step, boxFrac(box.offsetHeight, frame.height, frame)),
+      rest,
       `nudge:${it.id}`,
     );
   };
@@ -368,16 +411,19 @@ export function TextLayer({
       <div ref={layer} className="pv-texts has-gfx" onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onCancel}>
         {texts.map((it) => {
           const d = draft?.id === it.id ? draft : null;
-          const pl = placementFor(it, aspect);
-          const size = d?.size ?? pl.size;
+          const size = d?.size ?? placementFor(it, aspect).size;
+          const tf = boxTf(it);
           const css: CSSProperties = {
             ...textCss({ ...it.style, size }, frame.height, it.text),
-            left: `${(d?.x ?? pl.x) * 100}%`,
-            top: `${(d?.y ?? pl.y) * 100}%`,
+            left: `${(d?.x ?? tf.x) * 100}%`,
+            top: `${(d?.y ?? tf.y) * 100}%`,
+            transform: boxTransform(tf.scale, tf.rotation),
           };
           const sel = selected.has(it.id);
           const typing = editing === it.id;
-          const placedGrip = sel && !typing ? grips.find((g) => g.id === it.id) : undefined;
+          // During playback the handles and the grip are hidden (the box rests at its paused place).
+          const handles = sel && !typing && !playing;
+          const placedGrip = handles ? grips.find((g) => g.id === it.id) : undefined;
           const grip = placedGrip && d?.grip ? { ...placedGrip, ...d.grip } : placedGrip;
           return (
             <div
@@ -420,7 +466,7 @@ export function TextLayer({
                   {it.text}
                 </div>
               )}
-              {sel && !typing
+              {handles
                 ? HANDLES.map((h) => (
                     <i key={h} className={cx("ed-handle", h)} title={t("editor.text.resize")} onPointerDown={(e) => onHandleDown(e, it)} />
                   ))

@@ -8,8 +8,9 @@
  * - Audio opens the Sound tab; Edit: split, duplicate, detach sound, delete.
  * - Transitions: the 17 transition tiles (TransitionPane.tsx, T3). Text: Add text, word-by-word
  *   captions and the 9 text animation tiles (TextAnimPane.tsx, T3).
- * - Effects, Shapes and Looks: a card saying which phase brings them.
+ * - Effects, Shapes and Looks (T4): EffectsPane.tsx, ShapesPane.tsx, LooksPane.tsx.
  */
+import "./t4.css";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowDownToLine,
@@ -42,6 +43,9 @@ import { I, addFromLibrary, soonToast } from "./parts";
 import { canSplitAtPlayhead, useEditor } from "./state";
 import { endClipDrag, startClipDrag } from "./timeline/dnd";
 import { TextAnimPane } from "./TextAnimPane";
+import { EffectsPane } from "./EffectsPane";
+import { LooksPane } from "./LooksPane";
+import { ShapesPane } from "./ShapesPane";
 import { TransitionPane } from "./TransitionPane";
 
 const ed = useEditor.getState;
@@ -60,12 +64,6 @@ const RAIL: { pane: Pane; icon: LucideIcon }[] = [
   { pane: "text", icon: Subtitles },
 ];
 const TABS: Tab[] = ["all", "video", "image", "sound"];
-/** The rail tools that come later: the phase and what they will do. */
-const SOON: Partial<Record<Pane, { phase: string; key: string }>> = {
-  effects: { phase: "T4", key: "editor.soon.effects" },
-  stickers: { phase: "T4", key: "editor.soon.stickers" },
-  looks: { phase: "T4", key: "editor.soon.looks" },
-};
 
 /** The media panel: the tool rail and the pane it opens (see the file comment). */
 export function MediaPanel() {
@@ -79,13 +77,14 @@ export function MediaPanel() {
     else if (p === "media" && tab === "sound") setTab("all");
   };
 
-  const soon = SOON[pane];
   let body;
   if (pane === "media" || pane === "audio") body = <Library tab={tab} setTab={setTab} />;
   else if (pane === "text") body = <TextAnimPane />;
   else if (pane === "transitions") body = <TransitionPane />;
   else if (pane === "edit") body = <EditCard />;
-  else if (soon) body = <SoonCard title={t(`editor.rail.${pane}`)} phase={soon.phase} body={t(soon.key)} />;
+  else if (pane === "effects") body = <EffectsPane />;
+  else if (pane === "stickers") body = <ShapesPane />;
+  else if (pane === "looks") body = <LooksPane />;
 
   return (
     <section className="ed-panel ed-media" aria-label={t(`editor.rail.${pane}`)}>
@@ -274,18 +273,6 @@ function EditCard() {
         ))}
       </div>
       {selection.length ? null : <p>{t("editor.tools.none")}</p>}
-    </div>
-  );
-}
-
-/** A rail tool that comes in a later phase. */
-function SoonCard({ title, phase, body }: { title: string; phase: string; body: string }) {
-  const { t } = useT();
-  return (
-    <div className="mp-pane">
-      <h2>{title}</h2>
-      <p className="mp-phase">{t("editor.soon.phase", { name: phase })}</p>
-      <p>{body}</p>
     </div>
   );
 }

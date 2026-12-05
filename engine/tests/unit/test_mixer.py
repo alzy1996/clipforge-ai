@@ -108,3 +108,34 @@ def test_loud_chain_is_render_py_chain():
     a = {"oversample": 4, "limit": 0.7943, "attack_ms": 5, "release_ms": 50}
     assert mixer.loud_chain(-3.25, a) == ("volume=-3.250dB,aresample=176400,"
                                           "alimiter=limit=0.7943:attack=5:release=50:level=disabled,aresample=44100")
+
+
+# ------------------------------------------------------------------------- T4: speed ≠ 1 (docs/05 §9)
+
+def test_varispeed_spans_mute_voice_and_mix_and_play_the_game_track_along_the_time_map():
+    calls: list = []
+    ramp = [5.0 + 0.5 * k / 30 for k in range(31)] + [5.5 + 2.0 * k / 30 for k in range(1, 31)]  # 0.5× then 2×
+    a = span(f0=0, f1=60, fadeIn=0, fadeOut=0, curve="cut", gain=1.0, src=ramp)
+    b = span(f0=60, f1=90, srcIn=20.0, fadeIn=0, fadeOut=0, curve="cut", gain=1.0, speed=2.0)
+    # one mixed track (VOD #1): silence on both varispeed spans
+    out = mixer.mix(plan([a, b], frames=90), [(0, 0.0)], clock_decode(calls))
+    assert np.abs(out).max() == 0 and calls == []
+    # voice (index 1) + game (index 2): only the game track is read, along the time map
+    out = mixer.mix(plan([a, b], frames=90), [(1, 0.0), (2, 0.0)], clock_decode(calls))
+    assert {c[0] for c in calls} == {2}
+    for f, want in ((15, 5.25), (30, 5.5), (45, 6.5), (75, 21.0)):
+        i = mixer.sample_of(f, 30, 1)
+        assert abs(out[i, 0] - want) < 2e-4 and abs(out[i, 1] + want) < 2e-4, (f, out[i, 0], want)
+    # pitch follows speed: the source advances 0.5× then 2× the output's pace
+    i0, i1 = mixer.sample_of(10, 30, 1), mixer.sample_of(20, 30, 1)
+    assert abs((out[i1, 0] - out[i0, 0]) / ((i1 - i0) / SR) - 0.5) < 1e-3
+    i0, i1 = mixer.sample_of(40, 30, 1), mixer.sample_of(50, 30, 1)
+    assert abs((out[i1, 0] - out[i0, 0]) / ((i1 - i0) / SR) - 2.0) < 1e-3
+
+
+def test_speed_one_spans_keep_the_t3_mix():
+    a = span(speed=1.0)
+    assert not mixer.is_varispeed(a) and mixer.is_varispeed(span(speed=0.5)) and mixer.is_varispeed(span(src=[5.0]))
+    x = mixer.mix(plan([a]), [(0, 0.0), (1, -3.0)], const_decode(0.5))
+    y = mixer.mix(plan([span()]), [(0, 0.0), (1, -3.0)], const_decode(0.5))
+    assert np.array_equal(x, y) and np.abs(x).max() > 0

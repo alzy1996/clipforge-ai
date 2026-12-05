@@ -455,3 +455,15 @@ export function edgeMargin(frameW: number, frameH: number): number {
 export function edgeShare(boxPx: number, framePx: number, marginPx: number): number {
   return framePx > 0 ? (Math.max(0, boxPx) + 2 * Math.max(0, marginPx)) / framePx : 0;
 }
+
+/**
+ * The CSS transform of a text's DOM box (.pv-text) for its keyed scale and turn (T4): centred on its
+ * place as T3's `translate(-50%, -50%)`, then turned and scaled about its centre, as the canvas draws it.
+ * Undefined = T3's own (panels.css).
+ */
+export function boxTransform(scale: number, rotation: number): string | undefined {
+  const s = Number.isFinite(scale) ? scale : 1;
+  const r = Number.isFinite(rotation) ? rotation : 0;
+  if (s === 1 && r === 0) return undefined;
+  return `translate(-50%, -50%)${r ? ` rotate(${Math.round(r * 1000) / 1000}deg)` : ""}${s !== 1 ? ` scale(${Math.round(s * 10000) / 10000})` : ""}`;
+}

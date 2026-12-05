@@ -6,12 +6,17 @@ import type { ClipRow, VodRow } from "../../engine/types";
 import { buildProject, buildSources, vodInfoOf } from "./build";
 import { wordCount } from "./captions";
 import { ANIM_MIN_FRAMES, animAllowed, transMaxFrames, transMinFrames, transitionKind } from "./catalog";
+import { effectKind } from "./catalogT4";
 import { itemEnd, mediaDur, srcLenOf } from "./ops";
+import { srcEndOf } from "./timeMap";
+import { normRamp, settleItem } from "./visual";
 import { fpsOf, rateOf, srcRate } from "./time";
 import { edgeFades, headRoom, mainOrder, post, pre, tailRoom } from "./transitions";
 import {
   DEFAULT_TEXT_STYLE,
   MIN_ITEM_FRAMES,
+  PROJECT_VERSION,
+  hosts,
   type AudioItem,
   type Ctx,
   type Item,
@@ -131,7 +136,7 @@ export function text(id: string, trackId: string, start: number, dur: number, mo
 /** A 30 fps (30/1) project with no transitions or edge fades; nextId 100 unless given. */
 export function proj(items: Item[], tracks: Track[] = stdTracks(), nextId = 100, more: Partial<Project> = {}): Project {
   return {
-    v: 2,
+    v: PROJECT_VERSION,
     jobId: "j1",
     vodId: "v1",
     fps: 30,
@@ -182,20 +187,26 @@ export function problems(p: Project, ctx: Ctx): string[] {
     if (n >= p.nextId) out.push(`${it.id}: id not below nextId ${p.nextId}`);
     const t = tracks.get(it.trackId);
     if (!t) out.push(`${it.id}: no track`);
-    else if (t.kind !== it.kind) out.push(`${it.id}: ${it.kind} on ${t.kind}`);
+    else if (!hosts(t.kind, it.kind)) out.push(`${it.id}: ${it.kind} on ${t.kind}`);
     if (!Number.isInteger(it.start) || it.start < 0) out.push(`${it.id}: start ${it.start}`);
     if (!Number.isInteger(it.dur) || it.dur < MIN_ITEM_FRAMES) out.push(`${it.id}: dur ${it.dur}`);
-    if (it.kind !== "text") {
+    if (it.kind === "still") {
       const s = ctx.sources[it.clipId];
-      const end = it.srcIn + (it.dur / rate) * it.speed;
+      if (!s) out.push(`${it.id}: unknown clip`);
+      else if (it.srcAt < s.min - 1e-6 || it.srcAt > s.max + 1e-6) out.push(`${it.id}: still at ${it.srcAt} outside ${s.min}…${s.max}`);
+    }
+    if (it.kind === "media" || it.kind === "audio") {
+      const s = ctx.sources[it.clipId];
+      const end = srcEndOf(it, rate);
       if (!s) out.push(`${it.id}: unknown clip`);
       else if (it.srcIn < s.min - 1e-6 || end > s.max + 1e-6) out.push(`${it.id}: source ${it.srcIn}…${end} outside ${s.min}…${s.max}`);
       if (it.kind === "audio" && it.speed !== 1) out.push(`${it.id}: audio speed ${it.speed}`);
       if (it.kind === "media") {
         if (!(typeof it.srcLen === "number" && it.srcLen > 0)) out.push(`${it.id}: srcLen ${it.srcLen}`);
-        else if (s && it.dur !== mediaDur(s, rate, it.srcIn, it.srcLen, it.speed)) {
-          out.push(`${it.id}: dur ${it.dur} not from srcLen ${it.srcLen} at ${it.speed}x`);
+        else if (s && it.dur !== mediaDur(s, rate, it.srcIn, it.srcLen, it.speed, it.ramp)) {
+          out.push(`${it.id}: dur ${it.dur} not from srcLen ${it.srcLen} at ${it.ramp ? "a ramp" : `${it.speed}x`}`);
         }
+        if (it.ramp !== undefined && normRamp(it.ramp) !== it.ramp) out.push(`${it.id}: ramp ${JSON.stringify(it.ramp)}`);
       }
     }
   }
@@ -210,6 +221,28 @@ export function problems(p: Project, ctx: Ctx): string[] {
     }
   }
   out.push(...v2Problems(p, ctx));
+  out.push(...v3Problems(p));
+  return out;
+}
+
+/** Project v3 rules (docs/05 §9.1): every item's v3 fields already legal (settle changes nothing), known effects, fx tracks last. */
+function v3Problems(p: Project): string[] {
+  const out: string[] = [];
+  for (const it of p.items) {
+    if (settleItem(it) !== it) out.push(`${it.id}: v3 fields not settled ${JSON.stringify(it)}`);
+    if (it.kind === "effect" && !effectKind(it.fx)) out.push(`${it.id}: effect ${it.fx}`);
+    if (it.kind !== "audio" && it.kf) {
+      for (const [prop, keys] of Object.entries(it.kf)) {
+        if (!keys || !keys.length || keys.length > 64) out.push(`${it.id}: ${prop} has ${keys?.length} keys`);
+        keys?.forEach((k, i) => {
+          if (!Number.isInteger(k.at) || (i > 0 && k.at <= keys[i - 1].at)) out.push(`${it.id}: ${prop} key ${i} at ${k.at}`);
+        });
+      }
+    }
+  }
+  const kinds = p.tracks.map((t) => t.kind);
+  const firstFx = kinds.indexOf("fx");
+  if (firstFx >= 0 && kinds.slice(firstFx).some((k) => k !== "fx")) out.push("fx tracks not last");
   return out;
 }
 
@@ -218,7 +251,7 @@ function v2Problems(p: Project, ctx: Ctx): string[] {
   const out: string[] = [];
   const rate = srcRate(p);
   const min = transMinFrames(rate);
-  if (p.v !== 2) out.push(`v ${p.v}`);
+  if (p.v !== PROJECT_VERSION) out.push(`v ${p.v}`);
   if (!(p.rate.num > 0 && p.rate.den > 0 && Math.round(p.rate.num / p.rate.den) === p.fps)) out.push(`rate ${p.rate.num}/${p.rate.den}`);
   for (const [side, v] of [["in", p.fadeIn], ["out", p.fadeOut]] as const) {
     if (v !== null && (!Number.isInteger(v) || v < min || v > transMaxFrames("fade", rate))) out.push(`fade ${side} ${v}`);

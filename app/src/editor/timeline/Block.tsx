@@ -3,9 +3,18 @@
  * blocks, cyan text blocks. Narrow blocks drop the chip, then the name. Memoized: a block re-renders
  * only when its own item, size, selection or drag offset changes (never per playing frame).
  * Pointer and key handling live in Timeline.tsx (one delegated handler for every block).
+ *
+ * T4: a freeze frame is a media-like block with a snowflake; a shape is a pink block with its line
+ * drawing; an effect is an amber block on the FX lane. A block with keyframes shows an "Animated"
+ * badge, and the selected block (only) shows its keys as diamonds in a 10 px strip along its
+ * bottom; a press on a diamond moves the playhead to that key.
  */
 import type { LucideIcon } from "lucide-react";
-import { Image as ImageIcon, Music, Type, VolumeX } from "lucide-react";
+import { Diamond, Image as ImageIcon, Music, Snowflake, Type, VolumeX, WandSparkles } from "lucide-react";
+import { isAnimated, keyPropsOf } from "../model/keys";
+import { StickerGlyph } from "../ShapesPane";
+import { useEditor } from "../state";
+import { keyMarks } from "../t4ui";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n/useT";
 import { itemEnd } from "../model/ops";
@@ -32,7 +41,7 @@ export interface BlockProps {
   zoom: number;
   /** Source name ("Funny_01") for clips; text items show their words. */
   name: string;
-  /** Media: the clip's picture URL. */
+  /** Media and freeze frames: the clip's picture URL. */
   thumb: string | null;
   selected: boolean;
   /** On a locked track: no trim handles, no grab cursor. */
@@ -96,6 +105,42 @@ function Wave({ clipId, srcIn, srcLen, blockW, alone, fake }: { clipId: string; 
   );
 }
 
+/** The selected block's keys as diamonds along its bottom (10 px strip); a press goes to that key. */
+function KeyStrip({ item, fps, zoom, width }: { item: Item; fps: number; zoom: number; width: number }) {
+  const marks = keyMarks(item, keyPropsOf(item.kind));
+  if (!marks.length) return null;
+  return (
+    <span className="tl-keys" aria-hidden="true">
+      {marks.map((m) => {
+        const x = Math.min(width - 5, Math.max(5, (m.at / fps) * zoom));
+        return (
+          <i
+            key={m.at}
+            className="tl-key"
+            style={{ left: x }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              useEditor.getState().setPlayhead(item.start + m.at);
+            }}
+          />
+        );
+      })}
+    </span>
+  );
+}
+
+/** The "Animated" badge of a keyed block (icon only when narrow). */
+function AnimatedBadge({ wide }: { wide: boolean }) {
+  const { t } = useT();
+  return (
+    <span className="tl-anim" title={t("editor.badge.animated")}>
+      <I as={Diamond} size={11} />
+      {wide ? <span>{t("editor.badge.animated")}</span> : <span className="sr-only">{t("editor.badge.animated")}</span>}
+    </span>
+  );
+}
+
 export const Block = memo(function Block({ item, fps, zoom, name, thumb, selected, locked, room, prevEnd, dx = 0, dy = 0, fake, chipEnd, chipStart }: BlockProps) {
   const { t } = useT();
   const { left, width } = blockBox((item.start / fps) * zoom, (item.dur / fps) * zoom, room);
@@ -123,6 +168,11 @@ export const Block = memo(function Block({ item, fps, zoom, name, thumb, selecte
     </>
   );
   const edge = <i className="ed-edge" data-edge={locked ? undefined : "end"} />;
+  const animated = isAnimated(item);
+  // Picture blocks spend their first 150 px on the picture and the name: the badge comes after.
+  const pictureKind = item.kind === "media" || item.kind === "still";
+  const badge = animated && width >= (pictureKind ? 220 : 48) ? <AnimatedBadge wide={width >= (pictureKind ? 300 : 190)} /> : null;
+  const keys = selected && animated ? <KeyStrip item={item} fps={fps} zoom={zoom} width={width} /> : null;
   const common = {
     className: cls,
     style,
@@ -155,6 +205,7 @@ export const Block = memo(function Block({ item, fps, zoom, name, thumb, selecte
             <bdi>{name}</bdi>
           </span>
         ) : null}
+        {badge}
         {width >= MEDIA_CHIP_PX ? (
           <span className="ed-chip">
             <I as={ImageIcon} size={15} />
@@ -162,6 +213,52 @@ export const Block = memo(function Block({ item, fps, zoom, name, thumb, selecte
         ) : null}
         {edge}
         {handles}
+        {keys}
+      </div>
+    );
+  }
+
+  if (item.kind === "still") {
+    const thumbW = Math.min(88, width - 12);
+    return (
+      <div {...common}>
+        {thumbW >= 8 ? (
+          <div className="ed-thumb" style={{ width: thumbW, backgroundImage: thumb ? `url("${thumb}")` : undefined }}>
+            {thumbW >= 40 ? (
+              <span className="tl-marks" title={t("editor.still")}>
+                <I as={Snowflake} size={11} />
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        {width >= MEDIA_NAME_PX ? (
+          <span className="ed-block-name">
+            <bdi>{name}</bdi>
+          </span>
+        ) : null}
+        {badge}
+        {edge}
+        {handles}
+        {keys}
+      </div>
+    );
+  }
+
+  if (item.kind === "effect" || item.kind === "sticker") {
+    return (
+      <div {...common} style={{ ...style, paddingInlineStart: width < 40 ? 4 : undefined }}>
+        {width >= 30 ? (
+          <span className="tl-glyph">{item.kind === "effect" ? <I as={WandSparkles} size={15} /> : <StickerGlyph shape={item.shape} color={item.color} size={20} />}</span>
+        ) : null}
+        {width >= 70 ? (
+          <span className="ed-block-name">
+            <bdi>{name}</bdi>
+          </span>
+        ) : null}
+        {badge}
+        {edge}
+        {handles}
+        {keys}
       </div>
     );
   }
@@ -197,6 +294,7 @@ export const Block = memo(function Block({ item, fps, zoom, name, thumb, selecte
           <bdi dir="auto">{name}</bdi>
         </span>
       ) : null}
+      {badge}
       {width >= TEXT_CHIP_PX ? (
         <span className="ed-chip">
           <I as={Type} size={16} />
@@ -204,6 +302,7 @@ export const Block = memo(function Block({ item, fps, zoom, name, thumb, selecte
       ) : null}
       {edge}
       {handles}
+      {keys}
     </div>
   );
 });

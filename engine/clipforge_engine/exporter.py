@@ -257,7 +257,8 @@ def run_timeline_batch(core: "Core", batch: dict[str, Any], token: CancelToken) 
                 gfx_list.write_text(timeline.ffconcat(gfx), encoding="utf-8")
             sharpen = rcfg["vertical"].get("sharpen") if fmt == "9x16" else None
             vg = timeline.build_video(plan, catalog=cat, vod_path=vod_path,
-                                      gfx_list=str(gfx_list) if gfx_list else None, sharpen=sharpen, cfr=cfr)
+                                      gfx_list=str(gfx_list) if gfx_list else None, sharpen=sharpen, cfr=cfr,
+                                      stage_dir=stage.dir)
             state["ts_parts"] += vg.timestamp_parts
             script = timeline.write_script(work / f"graph_{fmt}.txt", vg.graph)
             dst = render.unique_path(out_dir, timeline.output_name(game, frames, num, den, fmt))

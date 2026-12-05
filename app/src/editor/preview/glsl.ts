@@ -323,3 +323,175 @@ void main() {
   o = vec4(texelFetch(u_src, ivec2(px.x, u_dim.y - 1 - px.y), 0).rgb, 1.0);
 }
 `;
+
+// ------------------------------------------------------------------------------------------- T4
+
+/**
+ * T4 layer pass (docs/05 §9.1 "Preview"): one picture layer drawn with blending over what the target
+ * holds (black first), crop → colour → transform → composite:
+ * - crop: the layer's source rect on its texture (`u_uv`; bilinear, clamped half a texel inside the
+ *   rect, so nothing outside the crop bleeds in), or exact texels (mode 2: a 1:1 parity frame);
+ * - colour on whole 8-bit levels, as the export's gbrp chain: lutrgb table (row 0 of `u_curves`), the
+ *   colorchannelmixer terms (rows 1 … 9, lrint'ed, summed and clipped), then lut3d trilinear on an
+ *   RGBA32F 3D texture by hand (8 texelFetch, float32 as vf_lut3d.c, truncated) blended at strength
+ *   (truncated, top = the look);
+ * - transform: the box `u_rect` (target px, top-left + size of the unrotated box), turned clockwise
+ *   by the angle about its centre (`u_rot` = cos, sin); rounded corners `u_radius` px;
+ * - composite: alpha = trunc(255 × opacity) / 255 × corner coverage (GL blending SRC_ALPHA).
+ */
+export const LAYER2_FS = `${COMMON}
+precision highp sampler3D;
+uniform sampler2D u_tex;
+uniform int u_mode;
+uniform vec4 u_uv;
+uniform vec4 u_uvClamp;
+uniform ivec2 u_off;
+uniform vec4 u_rect;
+uniform vec2 u_rot;
+uniform float u_alpha;
+uniform float u_radius;
+uniform int u_color;
+uniform sampler2D u_curves;
+uniform sampler3D u_lut;
+uniform int u_lutSize;
+uniform float u_strength;
+out vec4 o;
+
+float tab(int row, float v) { return texelFetch(u_curves, ivec2(int(v), row), 0).r; }
+vec3 L3(int r, int g, int b) { return texelFetch(u_lut, ivec3(r, g, b), 0).rgb; }
+
+vec3 colorOf(vec3 c) {
+  c = vec3(tab(0, c.r), tab(0, c.g), tab(0, c.b));
+  c = clamp(vec3(tab(1, c.r) + tab(2, c.g) + tab(3, c.b),
+                 tab(4, c.r) + tab(5, c.g) + tab(6, c.b),
+                 tab(7, c.r) + tab(8, c.g) + tab(9, c.b)), 0.0, 255.0);
+  if (u_color == 2) {
+    float mx = float(u_lutSize - 1);
+    vec3 s = clamp((c * (1.0 / 255.0)) * mx, 0.0, mx);
+    ivec3 p = ivec3(s);
+    ivec3 n = min(p + 1, ivec3(u_lutSize - 1));
+    vec3 d = s - vec3(p);
+    vec3 c00 = mix(L3(p.x, p.y, p.z), L3(n.x, p.y, p.z), d.x);
+    vec3 c10 = mix(L3(p.x, n.y, p.z), L3(n.x, n.y, p.z), d.x);
+    vec3 c01 = mix(L3(p.x, p.y, n.z), L3(n.x, p.y, n.z), d.x);
+    vec3 c11 = mix(L3(p.x, n.y, n.z), L3(n.x, n.y, n.z), d.x);
+    vec3 v = mix(mix(c00, c10, d.y), mix(c01, c11, d.y), d.z);
+    v = clamp(trunc(v * 255.0), 0.0, 255.0);
+    c = trunc(v * u_strength + c * (1.0 - u_strength));
+  }
+  return c;
+}
+
+void main() {
+  vec2 pc = gl_FragCoord.xy;
+  vec2 hs = u_rect.zw * 0.5;
+  vec2 d = pc - (u_rect.xy + hs);
+  vec2 l = vec2(u_rot.x * d.x + u_rot.y * d.y, -u_rot.y * d.x + u_rot.x * d.y) + hs;
+  float cov = 1.0;
+  if (u_rot.y != 0.0) {
+    // A turned box: its edges cover partly (ffmpeg rotate blends the fill colour in bilinearly).
+    float e = min(min(l.x, l.y), min(u_rect.z - l.x, u_rect.w - l.y));
+    cov = clamp(e + 0.5, 0.0, 1.0);
+    if (cov <= 0.0) discard;
+    l = clamp(l, vec2(0.0), u_rect.zw - 0.001);
+  } else if (l.x < 0.0 || l.y < 0.0 || l.x >= u_rect.z || l.y >= u_rect.w) discard;
+  if (u_radius > 0.0) {
+    vec2 q = abs(l - hs) - (hs - u_radius);
+    float sd = length(max(q, 0.0)) - u_radius;
+    cov = min(cov, clamp(0.5 - sd, 0.0, 1.0));
+    if (cov <= 0.0) discard;
+  }
+  vec3 rgb;
+  if (u_mode == 2) rgb = texelFetch(u_tex, u_off + ivec2(l), 0).rgb;
+  else rgb = texture(u_tex, clamp(u_uv.xy + l / u_rect.zw * u_uv.zw, u_uvClamp.xy, u_uvClamp.zw)).rgb;
+  vec3 c = floor(rgb * 255.0 + 0.5);
+  if (u_color > 0) c = colorOf(c);
+  o = vec4(c / 255.0, u_alpha * cov);
+}
+`;
+
+/** T4 effect ops of FX_FS (`u_op`). */
+export const FXOP = { SHAKE: 1, RGB: 2 } as const;
+
+/**
+ * T4 single-pass effects on the composited picture (docs/05 §9.1):
+ * - SHAKE: the picture scaled to sw × sh (bilinear) and cropped W × H at (x, y): the export's fixed
+ *   `scale` + `crop` x / y by sendcmd;
+ * - RGB: rgbashift rh = +d, bh = −d, edge smear (red right, blue left; on gbrp, exact).
+ */
+export const FX_FS = `${COMMON}
+uniform sampler2D u_src;
+uniform int u_op;
+uniform ivec2 u_dim;
+uniform vec2 u_big;
+uniform vec2 u_off;
+uniform int u_d;
+out vec4 o;
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  if (u_op == ${FXOP.SHAKE}) {
+    o = vec4(texture(u_src, (vec2(px) + 0.5 + u_off) / u_big).rgb, 1.0);
+  } else {
+    int W = u_dim.x;
+    float r = texelFetch(u_src, ivec2(clamp(px.x - u_d, 0, W - 1), px.y), 0).r;
+    float g = texelFetch(u_src, px, 0).g;
+    float b = texelFetch(u_src, ivec2(clamp(px.x + u_d, 0, W - 1), px.y), 0).b;
+    o = vec4(r, g, b, 1.0);
+  }
+}
+`;
+
+/**
+ * T4 blur and glow (avgblur, one integer 2-D box, clamp to edge, floor; xfade_ref.avgblur) in two
+ * exact passes: H sums rows [x − rx, x + rx] into RGBA32F (whole levels), V sums those over
+ * [y − ry, y + ry] and floors by the area. Input `u_in`: 0 = RGB (to YUV levels), 1 = YUV levels
+ * stored as level / 255, 2 = glow highlights: Y' = (int)clip((Y − 255t) / (1 − t), 0, 255) (lutyuv),
+ * chroma 0. Output `u_out`: 0 = YUV levels / 255 (the next pass), 1 = RGB, 2 = glow: Y + (min(255,
+ * Y + G) − Y) × amount truncated (blend addition, luma only) over `u_orig`.
+ */
+export const BLURH_FS = `${COMMON}
+uniform sampler2D u_src;
+uniform int u_in;
+uniform int u_r;
+uniform float u_t;
+uniform ivec2 u_dim;
+out vec4 o;
+vec3 lv(ivec2 q) {
+  vec4 c = texelFetch(u_src, q, 0);
+  if (u_in == 1) return floor(c.rgb * 255.0 + 0.5);
+  vec3 y = yuvOf(c);
+  if (u_in == 2) return vec3(trunc(clamp((y.x - 255.0 * u_t) / (1.0 - u_t), 0.0, 255.0)), 0.0, 0.0);
+  return y;
+}
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  vec3 s = vec3(0.0);
+  for (int i = -u_r; i <= u_r; i++) s += lv(ivec2(clamp(px.x + i, 0, u_dim.x - 1), px.y));
+  o = vec4(s, 1.0);
+}
+`;
+
+export const BLURV_FS = `${COMMON}
+uniform sampler2D u_sums;
+uniform sampler2D u_orig;
+uniform int u_out;
+uniform int u_r;
+uniform int u_rx;
+uniform float u_amount;
+uniform ivec2 u_dim;
+out vec4 o;
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  vec3 s = vec3(0.0);
+  for (int i = -u_r; i <= u_r; i++) s += texelFetch(u_sums, ivec2(px.x, clamp(px.y + i, 0, u_dim.y - 1)), 0).rgb;
+  float area = float((2 * u_rx + 1) * (2 * u_r + 1));
+  vec3 m = floor((s + 0.5) / area);
+  if (u_out == 0) o = vec4(m / 255.0, 1.0);
+  else if (u_out == 1) o = rgbOf(m);
+  else {
+    vec3 y = yuvOf(texelFetch(u_orig, px, 0));
+    y.x = trunc(y.x + (min(255.0, y.x + m.x) - y.x) * u_amount);
+    o = rgbOf(y);
+  }
+}
+`;

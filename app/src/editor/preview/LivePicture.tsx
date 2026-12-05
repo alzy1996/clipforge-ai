@@ -20,12 +20,12 @@ import { Button, CodeLine, Spinner, cx, useDelayed } from "../../components/ui";
 import { engine } from "../../engine";
 import { useT } from "../../i18n/useT";
 import { previewPlan } from "../model/frame";
-import { hasTransitions, planAt, type LayerAt, type RenderPlan } from "../model/plan";
+import { hasTransitions, needsCompositor, planAt, type FxAt, type LayerAt, type RenderPlan } from "../model/plan";
 import type { Project } from "../model/types";
 import { useEditor } from "../state";
 import { PreviewDeck, type DeckView, type LayerSlot, type SourceState } from "./deck";
 import { backingSize, cropOnTexture } from "./framing";
-import { Compositor, type DrawLayer, type TexId } from "./gl";
+import { Compositor, loadLook, type DrawFx, type DrawLayer, type TexId } from "./gl";
 import "./gl.css";
 import { corsFailed, forgetPreview, keepPreviews, markCorsFailed, onCorsFailed, onPreviewSettled, peekPreview, previewEntry, probeCors } from "./media";
 
@@ -39,8 +39,11 @@ export interface Level {
 }
 /** Size of the sound pool (sounds on audio tracks at one moment; more are not played). */
 const POOL = 4;
-/** Picture elements: two layers in a transition and one preloading (docs/05 §8.4). */
-const SLOTS = 3;
+/**
+ * Picture elements (docs/05 §9.1 "4 decoder slots"): MEDIA 1, a transition's other side or a layer
+ * over it (PiP on MEDIA 2), and one preloading.
+ */
+const SLOTS = 4;
 /** How long the `noWebgl` chip stays (ms); it shows once per session. */
 const CHIP_MS = 8_000;
 let chipShown = false;
@@ -108,7 +111,9 @@ export function LivePicture({ level }: { level: Level }) {
           if (r === "cors") markCorsFailed();
         });
       }
-      return { state: "ready", source: { url, t0: e.reply.proxy_t0_s } };
+      // T4: the game-only sound proxy, when the engine made one (a recording with a separate mic track).
+      const game = (e.reply as { proxy_game_path?: string | null }).proxy_game_path;
+      return { state: "ready", source: { url, t0: e.reply.proxy_t0_s, ...(game ? { gameUrl: urlOf(game) } : {}) } };
     };
     const d = new PreviewDeck({ videos: vs, audios, source, setBuffering: (on) => ed().setBuffering(on) });
     deck.current = d;
@@ -315,6 +320,8 @@ interface PosterTex {
 class GlStage {
   private readonly videoTex = new Map<HTMLVideoElement, VideoTex>();
   private readonly posters = new Map<string, PosterTex>();
+  private readonly stills = new Map<string, TexId>();
+  private readonly lookAsked = new Set<string>();
   private box = { w: 0, h: 0 };
   private constructor(
     readonly comp: Compositor,
@@ -342,39 +349,109 @@ class GlStage {
     this.comp.dispose();
     this.videoTex.clear();
     this.posters.clear();
+    this.stills.clear();
   }
 
   /**
-   * Draws the frame at `playhead` when it runs a transition and every layer has a picture of its
-   * own clip; false otherwise (the canvas hides and the elements show, as in T2). A SecurityError
-   * from an upload is the session's CORS failure (media.ts markCorsFailed).
+   * Draws the frame at `playhead` when it needs the compositor (a transition, an edge fade, T4 layers:
+   * a box, turn, opacity, corners, colour, a still, layers over MEDIA 1, effects) and MEDIA 1's layers
+   * have a picture of their own clip; false otherwise (the canvas hides and the elements show, as in
+   * T2). A layer over MEDIA 1 without a picture yet is left out for that frame. Plan numbers (export
+   * px) are scaled to the canvas. A SecurityError from an upload is the session's CORS failure.
    */
   drawPlan(p: Project, playhead: number, sourceOf: (l: LayerAt) => LayerSource): boolean {
     if (this.comp.lost || corsFailed()) return false;
     const plan: RenderPlan = previewPlan(p);
     const fr = planAt(plan, playhead);
-    if (!fr.trans) return false;
+    if (!needsCompositor(fr)) return false;
     const out = backingSize(plan.out, this.box.w, this.box.h, window.devicePixelRatio || 1, this.comp.software);
     this.comp.setSize(out.w, out.h);
+    const sx = out.w / plan.out.w;
+    const sy = out.h / plan.out.h;
+    const base = fr.trans ? 2 : 0;
     const layers: DrawLayer[] = [];
-    for (const l of fr.layers) {
+    for (let i = 0; i < fr.layers.length; i++) {
+      const l = fr.layers[i];
+      const required = i < base || (base === 0 && i === 0);
       if (l === "black") {
         layers.push({ tex: null });
         continue;
       }
       const tex = this.layerTex(l, sourceOf(l));
-      if (tex === null) return false;
+      const size = tex === null || tex === "cors" ? null : this.comp.texSize(tex);
       if (tex === "cors") return false;
-      const size = this.comp.texSize(tex);
-      if (!size || size.w < 2) return false;
-      layers.push({ tex, crop: cropOnTexture(l.crop, plan.src, size.w, size.h) });
+      if (tex === null || !size || size.w < 2) {
+        if (required) return false;
+        continue;
+      }
+      if (l.color?.look) this.wantLook(l.color.look);
+      layers.push({
+        tex,
+        crop: cropOnTexture(l.crop, plan.src, size.w, size.h),
+        ...(l.tf ? { rect: { x: l.tf.x * sx, y: l.tf.y * sy, w: l.tf.w * sx, h: l.tf.h * sy }, rot: l.tf.rot, op: l.tf.op } : {}),
+        ...(l.radius ? { radius: l.radius } : {}),
+        ...(l.color ? { color: l.color } : {}),
+      });
     }
-    this.comp.draw({ layers, trans: { kind: fr.trans.kind, k: fr.trans.k, n: fr.trans.n } });
+    const fx: DrawFx[] = fr.fx.map((f): FxAt => {
+      switch (f.fx) {
+        case "shake":
+          return { fx: "shake", sw: f.sw * sx, sh: f.sh * sy, x: f.x * sx, y: f.y * sy };
+        case "blur":
+          return { fx: "blur", r: Math.round(f.r * sy) };
+        case "glow":
+          return { fx: "glow", r: Math.max(1, Math.round(f.r * sy)), t: f.t, amount: f.amount };
+        case "rgbSplit":
+          return { fx: "rgbSplit", d: Math.round(f.d * sx) };
+      }
+    });
+    if (fr.trans) {
+      this.comp.draw({ layers: layers.slice(0, 2), over: layers.slice(2), trans: { kind: fr.trans.kind, k: fr.trans.k, n: fr.trans.n }, edge: fr.trans.params.edge ?? 0, fx });
+    } else {
+      this.comp.draw({ layers, fx });
+    }
     return true;
+  }
+
+  /** Loads a look's cube once (vite import), then draws again. */
+  private wantLook(id: string): void {
+    if (this.comp.hasLook(id) || this.lookAsked.has(id)) return;
+    this.lookAsked.add(id);
+    void loadLook(id).then((cube) => {
+      if (!cube || this.comp.lost) return;
+      this.comp.setLook(id, cube);
+      this.changed();
+    });
+  }
+
+  /** A still's picture, captured once from a paused element on its frame (docs/05 §9.1). */
+  private stillTex(l: LayerAt, s: LayerSource): TexId | null {
+    const key = `${l.clip}@${l.srcFrame}`;
+    const have = this.stills.get(key);
+    if (have !== undefined) return have;
+    const v = s.video;
+    if (v && v.clipId === l.clip && v.el.paused && hasFrame(v.el)) {
+      const tex = this.comp.texture();
+      try {
+        this.comp.upload(tex, v.el);
+      } catch (e) {
+        this.comp.deleteTexture(tex);
+        if (e instanceof DOMException && e.name === "SecurityError") markCorsFailed();
+        return this.poster(s.poster);
+      }
+      if (this.stills.size >= 16) {
+        for (const t of this.stills.values()) this.comp.deleteTexture(t);
+        this.stills.clear();
+      }
+      this.stills.set(key, tex);
+      return tex;
+    }
+    return this.poster(s.poster);
   }
 
   /** The texture for a layer: its element's frame, else that element's last frame of the clip, else the poster. */
   private layerTex(l: LayerAt, s: LayerSource): TexId | null | "cors" {
+    if (l.still) return this.stillTex(l, s);
     const v = s.video;
     if (v && v.clipId === l.clip) {
       let t = this.videoTex.get(v.el);

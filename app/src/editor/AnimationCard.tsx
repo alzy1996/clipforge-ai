@@ -22,7 +22,7 @@ import { COALESCE, useEditor } from "./state";
 const ed = useEditor.getState;
 
 /** Which Text Setting tab is open. */
-export type TextTab = "style" | "anim";
+export type TextTab = "style" | "anim" | "move";
 export const useAnimTab = create<{ tab: TextTab; setTab: (tab: TextTab) => void }>((set) => ({
   tab: "style",
   setTab: (tab) => set({ tab }),

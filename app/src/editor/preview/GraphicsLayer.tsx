@@ -8,23 +8,27 @@
  * It draws synchronously when the store changes (before React paints the DOM words transparent) and
  * only when what it would draw changes: a static text is not redrawn every frame of playback.
  * Texts in `skip` (being typed in or dragged) are left to their DOM box.
+ *
+ * T4: stickers (TEXT tracks) are drawn here too, in track order with the texts, and keyed texts and
+ * stickers at their transform at the playhead (graphics.ts overlayKey: a moving item is redrawn on
+ * every frame, a resting one is not).
  */
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
-import { resolveFrame } from "../model/frame";
-import { currentColorOf, frameKey } from "../model/textAnim";
+import { countAt } from "../model/ops";
+import { currentColorOf } from "../model/textAnim";
 import { srcRate } from "../model/time";
-import type { Aspect, TextItem } from "../model/types";
+import type { Aspect } from "../model/types";
 import { useEditor } from "../state";
-import { drawGraphics } from "./graphics";
+import { BADGE_FONT, badgeText, drawGraphics, drawSticker, overlayAt, overlayKey, type OverlayItem } from "./graphics";
 import type { Rect } from "./look";
-import { OUT_SIZE, canvasSize, ensureFonts, layoutText, styleFor } from "./textLayout";
+import { OUT_SIZE, canvasSize, ensureFonts, fontsReady, layoutText, styleFor } from "./textLayout";
 
 /** What was drawn last: equal → nothing to draw. */
 interface Drawn {
   w: number;
   h: number;
   aspect: Aspect;
-  items: readonly TextItem[];
+  items: readonly OverlayItem[];
   keys: readonly string[];
   preset: unknown;
   tracks: unknown;
@@ -44,9 +48,9 @@ export function GraphicsLayer({ frame, aspect, skip }: { frame: Rect; aspect: As
     const p = s.project;
     const size = canvasSize(fr, asp, typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const f = Math.floor(s.playhead);
-    const texts = p ? resolveFrame(p, f).texts.filter((it) => !sk.includes(it.id)) : [];
+    const texts = p ? overlayAt(p, f).filter((it) => !sk.includes(it.id)) : [];
     const rate = p ? srcRate(p) : 30;
-    const keys = texts.map((it) => frameKey(it, f - it.start, rate) ?? `@${f - it.start}`);
+    const keys = texts.map((it) => overlayKey(it, f - it.start, rate) ?? `@${f - it.start}`);
     const prev = last.current;
     if (
       prev &&
@@ -70,15 +74,28 @@ export function GraphicsLayer({ frame, aspect, skip }: { frame: Rect; aspect: As
     const scale = el.height / out.h;
     g.setTransform(scale, 0, 0, scale, 0, 0);
     let complete = true;
+    const redraw = () => {
+      last.current = null;
+      draw();
+    };
     for (const it of texts) {
+      if (it.kind === "sticker") {
+        if (it.shape === "killBadge") {
+          const words = badgeText(countAt(it.counts, f - it.start) ?? 0);
+          if (!fontsReady(BADGE_FONT, words)) {
+            complete = false;
+            void ensureFonts(BADGE_FONT, words).then(redraw);
+            continue;
+          }
+        }
+        drawSticker(g, it, f - it.start, out.w, out.h);
+        continue;
+      }
       const layout = layoutText(it, asp);
       if (!layout) {
         // Its fonts are not loaded yet: load them WITH its words, then draw again.
         complete = false;
-        void ensureFonts(styleFor(it, asp).style, it.text).then(() => {
-          last.current = null;
-          draw();
-        });
+        void ensureFonts(styleFor(it, asp).style, it.text).then(redraw);
         continue;
       }
       drawGraphics(g, it, layout, f - it.start, rate, scale, { currentColor: p ? currentColorOf(p, s.ctx, it) : null });

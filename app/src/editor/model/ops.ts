@@ -8,11 +8,18 @@
  * - items are at least MIN_ITEM_FRAMES long; starts are ≥ 0;
  * - locked tracks are untouchable (nothing on them changes, nothing lands on them);
  * - clip items stay inside their source window (SourceInfo.min … max) at their speed;
- * - media items live on media tracks, audio items on audio tracks, text items on text tracks.
+ * - items live on tracks that host their kind (types.ts HOSTS): media / still on media tracks, audio on
+ *   audio, text / sticker on text tracks, effect on the fx track;
+ * - keyframes are tied to the content (docs/05 §9.1): a start trim moves them, a split adds a boundary
+ *   key to each part, a speed change re-times them; an end trim keeps them.
  */
+import { propLimits, baseProp, remapKf, shiftKf, splitKf } from "./keys";
 import { secToFrames, srcRate } from "./time";
+import { framesOver, hasRamp, maxFramesTo, speedMap, srcLenAt, srcTimeAt, type Timed } from "./timeMap";
 import {
+  COUNTS_MAX,
   DEFAULT_TEXT_STYLE,
+  hosts,
   MIN_ITEM_FRAMES,
   SPEED_MAX,
   SPEED_MIN,
@@ -21,9 +28,13 @@ import {
   type AudioItem,
   type Ctx,
   type Item,
+  type ItemKind,
+  type Keyframes,
   type MediaItem,
   type Project,
+  type RampPoint,
   type SourceInfo,
+  type StickerCount,
   type TextAlign,
   type TextFont,
   type TextItem,
@@ -57,7 +68,7 @@ export const STYLE_LIMITS = {
 const HEX_COLOR = /^#[0-9A-F]{6}$/i;
 /** Slack for frame limits computed from seconds (float error never costs a frame). */
 const FRAME_EPS = 1e-3;
-const KIND_ORDER: Record<TrackKind, number> = { media: 0, audio: 1, text: 2 };
+const KIND_ORDER: Record<TrackKind, number> = { media: 0, audio: 1, text: 2, fx: 3 };
 
 /** An item's place on its track. */
 interface Span {
@@ -83,11 +94,24 @@ export function srcLenOf(dur: number, fps: number, speed: number): number {
 /**
  * A media item's length in frames for its source length at `speed` (docs/05 §7.2):
  * round(srcLen × fps / speed), at least MIN_ITEM_FRAMES, at most what is left of the source window
- * after srcIn. Below MIN_ITEM_FRAMES only when the window cannot hold the minimum item.
+ * after srcIn. Below MIN_ITEM_FRAMES only when the window cannot hold the minimum item. With a speed
+ * ramp (docs/05 §9.1): round(fps × ∫ du / v(u)) over the source length (timeMap.ts).
  */
-export function mediaDur(src: Pick<SourceInfo, "max">, fps: number, srcIn: number, srcLen: number, speed: number): number {
-  const maxDur = Math.floor(((src.max - srcIn) * fps) / speed + FRAME_EPS);
-  return Math.min(Math.max(MIN_ITEM_FRAMES, Math.round((srcLen * fps) / speed)), maxDur);
+export function mediaDur(
+  src: Pick<SourceInfo, "max">,
+  fps: number,
+  srcIn: number,
+  srcLen: number,
+  speed: number,
+  ramp?: readonly RampPoint[],
+): number {
+  const t: Timed = { speed, ramp };
+  if (!hasRamp(t)) {
+    const maxDur = Math.floor(((src.max - srcIn) * fps) / speed + FRAME_EPS);
+    return Math.min(Math.max(MIN_ITEM_FRAMES, Math.round((srcLen * fps) / speed)), maxDur);
+  }
+  const want = Math.round(framesOver(t, srcIn, srcIn + srcLen, fps));
+  return Math.min(Math.max(MIN_ITEM_FRAMES, want), maxFramesTo(t, srcIn, src.max, fps));
 }
 
 /** Clip speed for the model: rounded to SPEED_STEP, then kept within SPEED_MIN … SPEED_MAX. */
@@ -143,7 +167,18 @@ export function fitSource(
   speed: number,
   srcIn: number,
   dur: number,
+  ramp?: readonly RampPoint[],
 ): { srcIn: number; dur: number } | null {
+  const t: Timed = { speed, ramp };
+  if (hasRamp(t)) {
+    if (framesOver(t, src.min, src.max, fps) < MIN_ITEM_FRAMES - FRAME_EPS) return null;
+    const m = speedMap(t, fps);
+    // The latest start that still leaves MIN_ITEM_FRAMES before the window's end.
+    const last = m.inv(m.F(src.max) - MIN_ITEM_FRAMES / fps);
+    const s = roundSec(clamp(srcIn, src.min, Math.max(src.min, last)));
+    const maxDur = Math.max(MIN_ITEM_FRAMES, maxFramesTo(t, s, src.max, fps));
+    return { srcIn: s, dur: clamp(Math.round(dur), MIN_ITEM_FRAMES, maxDur) };
+  }
   const minLen = (MIN_ITEM_FRAMES / fps) * speed;
   if (src.max - src.min < minLen - 1e-9) return null;
   const s = roundSec(clamp(srcIn, src.min, src.max - minLen));
@@ -208,16 +243,16 @@ export function nextCut(p: Project, frame: number): number | null {
   return cutFrames(p).find((c) => c > frame) ?? null;
 }
 
-/** Whether an item of `kind` may be put on `track` (same kind, not locked). */
-export function canHost(track: Track, kind: TrackKind): boolean {
-  return track.kind === kind && !track.locked;
+/** Whether an item of `kind` may be put on `track` (the track kind hosts it, types.ts HOSTS; not locked). */
+export function canHost(track: Track, kind: ItemKind): boolean {
+  return hosts(track.kind, kind) && !track.locked;
 }
 
 /**
  * Whether the app may pick `track` on its own for a new item of `kind` (Detach sound, T, a sound
  * tile's "+"): it can host it and is not hidden, so the new item is seen or heard.
  */
-export function canPlace(track: Track, kind: TrackKind): boolean {
+export function canPlace(track: Track, kind: ItemKind): boolean {
   return canHost(track, kind) && !track.hidden;
 }
 
@@ -357,7 +392,78 @@ function isFree(items: Item[], trackId: string, start: number, dur: number): boo
 /** The source window an item may use: its clip's proxy span, or (clip unknown) only what it shows now. */
 function windowOf(it: MediaItem | AudioItem, ctx: Ctx, fps: number): { min: number; max: number } {
   const src = sourceOf(ctx, it.clipId);
-  return src ? src : { min: it.srcIn, max: it.srcIn + (it.dur / fps) * it.speed };
+  return src ? src : { min: it.srcIn, max: srcTimeAt(it, it.dur, fps) };
+}
+
+/** Whether an item has a source window (media / audio: trims and splits move its srcIn). */
+function isClip(it: Item): it is MediaItem | AudioItem {
+  return it.kind === "media" || it.kind === "audio";
+}
+
+/** Kill-badge steps after a start trim by `d` (the content moved d frames earlier); the step in force at 0 stays. */
+function shiftCounts(counts: StickerCount[] | undefined, d: number): StickerCount[] | undefined {
+  if (!counts || d === 0) return counts;
+  return normCounts(counts.map((c) => ({ at: c.at - d, n: c.n })));
+}
+
+/**
+ * Kill-badge steps made legal: whole `at` and n ≥ 0, sorted, one per `at` (the last wins), steps
+ * before 0 folded into one at 0 (the latest of them), at most COUNTS_MAX (the latest go). Undefined
+ * when none is left.
+ */
+export function normCounts(raw: unknown): StickerCount[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const byAt = new Map<number, number>();
+  for (const c of raw) {
+    if (!isRecord(c) || !isNum(c.at) || !isNum(c.n)) continue;
+    byAt.set(Math.round(c.at), Math.max(0, Math.round(c.n)));
+  }
+  const sorted = [...byAt].sort((a, b) => a[0] - b[0]);
+  const before = sorted.filter(([at]) => at < 0);
+  const rest = sorted.filter(([at]) => at >= 0);
+  if (before.length && !rest.some(([at]) => at === 0)) rest.unshift([0, before[before.length - 1][1]]);
+  const out = rest.slice(0, COUNTS_MAX).map(([at, n]) => ({ at, n }));
+  if (!out.length) return undefined;
+  const same = out.length === raw.length && out.every((c, i) => isRecord(raw[i]) && raw[i].at === c.at && raw[i].n === c.n && Object.keys(raw[i]).length === 2);
+  return same ? (raw as StickerCount[]) : out;
+}
+
+/** The step a kill badge shows `local` frames from its start (null before the first step). */
+export function countAt(counts: readonly StickerCount[] | undefined, local: number): number | null {
+  let n: number | null = null;
+  for (const c of counts ?? []) if (c.at <= local) n = c.n;
+  return n;
+}
+
+/** An item with its keys (and kill-badge steps) moved for a start trim of `d` frames. */
+function shiftContent<T extends Item>(it: T, d: number): T {
+  if (it.kind === "audio") return it;
+  let next: Item = it;
+  const kf = shiftKf(it.kf, d);
+  if (kf !== it.kf) next = withKf(next, kf);
+  if (next.kind === "sticker" && next.counts) {
+    const counts = shiftCounts(next.counts, d);
+    if (counts !== next.counts) next = withField(next, "counts", counts);
+  }
+  return next as T;
+}
+
+/** `it` with `kf` (absent when undefined). */
+export function withKf<T extends Item>(it: T, kf: Keyframes | undefined): T {
+  if (it.kind === "audio") return it;
+  return withField(it, "kf", kf);
+}
+
+/** `it` with an optional field set, or removed when the value is undefined. */
+export function withField<T extends Item, K extends string>(it: T, key: K, value: unknown): T {
+  const rec = it as unknown as Record<string, unknown>;
+  if (value === undefined) {
+    if (!(key in rec)) return it;
+    const out = { ...rec };
+    delete out[key];
+    return out as unknown as T;
+  }
+  return rec[key] === value ? it : ({ ...rec, [key]: value } as unknown as T);
 }
 
 /** Re-lays the main track by start (closes gaps, ripples). */
@@ -386,7 +492,7 @@ export function insertClip(
   const none = { project: p, id: null };
   const src = sourceOf(ctx, clipId);
   const track = trackById(p, trackId);
-  if (!src || !track || track.locked || track.kind === "text") return none;
+  if (!src || !track || track.locked || (track.kind !== "media" && track.kind !== "audio")) return none;
   if (at !== "end" && !Number.isFinite(at)) return none;
   const span = fitSource(src, srcRate(p), 1, src.inS, secToFrames(src.outS - src.inS, srcRate(p)));
   if (!span) return none;
@@ -483,7 +589,7 @@ export function moveItems(
  * delta moves the edge right. Keeps the minimum length, the source window (at the item's speed),
  * frame 0 and the neighbours on a free track. On the main track the item stays packed: a start
  * trim changes srcIn and dur, an end trim changes dur, and later items ripple. Locked or unknown
- * item → {0, 0}. Text items have no source window (an open end is Infinity).
+ * item → {0, 0}. Text, still, sticker and effect items have no source window (an open end is Infinity).
  */
 export function trimLimits(p: Project, ctx: Ctx, id: string, edge: "start" | "end"): { min: number; max: number } {
   const it = itemById(p, id);
@@ -499,9 +605,9 @@ export function trimLimits(p: Project, ctx: Ctx, id: string, edge: "start" | "en
       const prevEnd = others.filter((x) => x.start < it.start).reduce((m, x) => Math.max(m, itemEnd(x)), 0);
       min = prevEnd - it.start;
     }
-    if (it.kind !== "text") {
+    if (isClip(it)) {
       const win = windowOf(it, ctx, srcRate(p));
-      min = Math.max(min, Math.ceil(((win.min - it.srcIn) * srcRate(p)) / it.speed - FRAME_EPS));
+      min = Math.max(min, Math.ceil(framesOver(it, it.srcIn, win.min, srcRate(p)) - FRAME_EPS));
     }
   } else {
     min = MIN_ITEM_FRAMES - it.dur;
@@ -510,9 +616,9 @@ export function trimLimits(p: Project, ctx: Ctx, id: string, edge: "start" | "en
       const next = others.find((x) => x.start >= itemEnd(it));
       if (next) max = next.start - itemEnd(it);
     }
-    if (it.kind !== "text") {
+    if (isClip(it)) {
       const win = windowOf(it, ctx, srcRate(p));
-      max = Math.min(max, Math.floor(((win.max - it.srcIn) * srcRate(p)) / it.speed - it.dur + FRAME_EPS));
+      max = Math.min(max, Math.floor(framesOver(it, it.srcIn, win.max, srcRate(p)) - it.dur + FRAME_EPS));
     }
   }
   // "+ 0" turns a -0 from Math.ceil into 0.
@@ -531,14 +637,16 @@ export function trimItem(p: Project, ctx: Ctx, id: string, edge: "start" | "end"
   if (edge === "end") next = patch(it, { dur: it.dur + d });
   else {
     const start = track.main ? it.start : it.start + d;
-    next =
-      it.kind === "text"
-        ? // Word by word keeps each word where it was on the timeline (docs/05 §8.2): wordAt − d, at least 0.
-          patch(it, { start, dur: it.dur - d, wordAt: shiftWords(it.wordAt, d) })
-        : patch<MediaItem | AudioItem>(it, { start, dur: it.dur - d, srcIn: roundSec(it.srcIn + (d / srcRate(p)) * it.speed) });
+    if (it.kind === "text") {
+      // Word by word keeps each word where it was on the timeline (docs/05 §8.2): wordAt − d, at least 0.
+      next = patch(it, { start, dur: it.dur - d, wordAt: shiftWords(it.wordAt, d) });
+    } else if (isClip(it)) {
+      next = patch<MediaItem | AudioItem>(it, { start, dur: it.dur - d, srcIn: roundSec(srcTimeAt(it, d, srcRate(p))) });
+    } else next = patch(it, { start, dur: it.dur - d });
+    next = shiftContent(next, d);
   }
   // A trim sets the source length the user chose from what the item now shows.
-  if (next.kind === "media") next = patch(next, { srcLen: srcLenOf(next.dur, srcRate(p), next.speed) });
+  if (next.kind === "media") next = patch(next, { srcLen: srcLenAt(next, next.srcIn, next.dur, srcRate(p)) });
   const q = { ...p, items: replace(p.items, next) };
   return track.main ? repackMain(q) : q;
 }
@@ -578,24 +686,38 @@ export function splitItems(
     const id = `i${nextId++}`;
     const cut = f - it.start;
     if (it.trackId === mainId) moved.set(it.id, id);
-    let right: Item =
-      it.kind === "text"
-        ? {
-            ...it,
-            id,
-            start: f,
-            dur: it.dur - cut,
-            animIn: it.animIn?.kind === "kinetic" ? it.animIn : null,
-            wordAt: shiftWords(it.wordAt, cut),
-          }
-        : { ...it, id, start: f, dur: it.dur - cut, srcIn: roundSec(it.srcIn + (cut / srcRate(p)) * it.speed) };
+    let right: Item;
+    if (it.kind === "text") {
+      right = {
+        ...it,
+        id,
+        start: f,
+        dur: it.dur - cut,
+        animIn: it.animIn?.kind === "kinetic" ? it.animIn : null,
+        wordAt: shiftWords(it.wordAt, cut),
+      };
+    } else if (isClip(it)) {
+      right = { ...it, id, start: f, dur: it.dur - cut, srcIn: roundSec(srcTimeAt(it, cut, srcRate(p))) };
+    } else right = { ...it, id, start: f, dur: it.dur - cut };
     let left: Item =
       it.kind === "text"
         ? patch(it, { dur: cut, animOut: null, wordAt: it.wordAt === null ? null : it.wordAt.map((v) => Math.min(v, cut - 1)) })
         : patch(it, { dur: cut });
     // Each part's source length is what it shows.
-    if (left.kind === "media") left = patch(left, { srcLen: srcLenOf(cut, srcRate(p), left.speed) });
-    if (right.kind === "media") right = { ...right, srcLen: srcLenOf(right.dur, srcRate(p), right.speed) };
+    if (left.kind === "media") left = patch(left, { srcLen: srcLenAt(left, left.srcIn, cut, srcRate(p)) });
+    if (right.kind === "media") right = { ...right, srcLen: srcLenAt(right, right.srcIn, right.dur, srcRate(p)) };
+    // Keys: each part keeps its own plus a boundary key with the value at the cut (docs/05 §9.1).
+    if (it.kind !== "audio" && it.kf) {
+      const k = splitKf(it.kf, cut, (prop) => baseProp(it, prop), cut, it.dur - cut, (prop) => propLimits(it.kind, prop));
+      left = withKf(left, k.left);
+      right = withKf(right, k.right);
+    }
+    // A kill badge's right part starts with the step in force at the cut.
+    if (it.kind === "sticker" && it.counts && right.kind === "sticker" && left.kind === "sticker") {
+      const n = countAt(it.counts, cut);
+      left = withField(left, "counts", normCounts(it.counts.filter((c) => c.at < cut)));
+      right = withField(right, "counts", normCounts([...(n === null ? [] : [{ at: 0, n }]), ...it.counts.filter((c) => c.at > cut).map((c) => ({ at: c.at - cut, n: c.n }))]));
+    }
     items = [...replace(items, left), right];
     newIds.push(id);
   }
@@ -678,7 +800,7 @@ export function pasteItems(
 ): { project: Project; newIds: string[] } {
   const none = { project: p, newIds: [] };
   if (!Number.isFinite(frame)) return none;
-  const usable = clipboard.filter((it) => it.kind === "text" || sourceOf(ctx, it.clipId));
+  const usable = clipboard.filter((it) => !(isClip(it) || it.kind === "still") || sourceOf(ctx, it.clipId));
   if (!usable.length) return none;
   const ratio = isNum(fromFps) && fromFps > 0 ? srcRate(p) / fromFps : 1;
   const frames = (f: number) => Math.round(f * ratio);
@@ -696,14 +818,23 @@ export function pasteItems(
   const pasted: Item[] = [];
   for (const it of usable) {
     const track = choose(it);
-    const src = it.kind === "text" ? undefined : sourceOf(ctx, it.clipId);
     if (!track) continue;
     const start = at + frames(it.start - earliest);
     const id = `i${nextId++}`;
-    if (it.kind === "text") {
-      pasted.push({ ...it, id, trackId: track.id, start, dur: Math.max(MIN_ITEM_FRAMES, frames(it.dur)) });
+    if (!isClip(it)) {
+      // Keys keep their seconds across rates, like the item's length.
+      let copy: Item = { ...it, id, trackId: track.id, start, dur: Math.max(MIN_ITEM_FRAMES, frames(it.dur)) };
+      if (ratio !== 1 && copy.kf) copy = withKf(copy, remapKf(copy.kf, (a) => a * ratio));
+      if (copy.kind === "sticker" && copy.counts && ratio !== 1) copy = withField(copy, "counts", normCounts(copy.counts.map((c) => ({ at: Math.round(c.at * ratio), n: c.n }))));
+      if (copy.kind === "still") {
+        const src = sourceOf(ctx, copy.clipId);
+        if (!src) continue;
+        copy = { ...copy, srcAt: roundSec(clamp(copy.srcAt, src.min, src.max)) };
+      }
+      pasted.push(copy);
       continue;
     }
+    const src = sourceOf(ctx, it.clipId);
     if (!src) continue;
     if (it.kind === "audio") {
       const span = fitSource(src, srcRate(p), 1, it.srcIn, frames(it.dur));
@@ -711,14 +842,17 @@ export function pasteItems(
       continue;
     }
     const speed = clampSpeed(it.speed);
-    const srcLen = isNum(it.srcLen) && it.srcLen > 0 ? it.srcLen : srcLenOf(it.dur, fromFps, it.speed);
-    const want = Math.max(MIN_ITEM_FRAMES, Math.round((srcLen * srcRate(p)) / speed));
-    const span = fitSource(src, srcRate(p), speed, it.srcIn, want);
+    const timed: Timed = { speed, ramp: it.ramp };
+    const srcLen = isNum(it.srcLen) && it.srcLen > 0 ? it.srcLen : srcLenAt({ speed: it.speed, ramp: it.ramp }, it.srcIn, it.dur, fromFps);
+    const want = Math.max(MIN_ITEM_FRAMES, hasRamp(timed) ? Math.round(framesOver(timed, it.srcIn, it.srcIn + srcLen, srcRate(p))) : Math.round((srcLen * srcRate(p)) / speed));
+    const span = fitSource(src, srcRate(p), speed, it.srcIn, want, it.ramp);
     if (!span) continue;
     // The chosen source length stays when the item fits as it was; else it is what the item now shows.
     const kept = span.dur === want && span.srcIn === roundSec(it.srcIn);
-    const len = kept ? roundSec(srcLen) : srcLenOf(span.dur, srcRate(p), speed);
-    pasted.push({ ...it, id, trackId: track.id, start, speed, srcIn: span.srcIn, dur: span.dur, srcLen: len });
+    const len = kept ? roundSec(srcLen) : srcLenAt(timed, span.srcIn, span.dur, srcRate(p));
+    let copy: MediaItem = { ...it, id, trackId: track.id, start, speed, srcIn: span.srcIn, dur: span.dur, srcLen: len };
+    if (ratio !== 1 && copy.kf) copy = withKf(copy, remapKf(copy.kf, (a) => a * ratio));
+    pasted.push(copy);
   }
   if (!pasted.length) return none;
 
@@ -754,12 +888,32 @@ export function setSpeed(p: Project, ctx: Ctx, id: string, speed: number): Proje
   if (!it || it.kind !== "media" || !track || track.locked || !Number.isFinite(speed)) return p;
   const src = sourceOf(ctx, it.clipId);
   const s = clampSpeed(speed);
-  if (!src || s === it.speed) return p;
+  // A constant speed replaces a ramp (even the same number then changes the item).
+  if (!src || (s === it.speed && !it.ramp)) return p;
   // From the stored source length, never from the rounded dur: 1× → 3× → 1× gives back the same dur.
-  const srcLen = isNum(it.srcLen) && it.srcLen > 0 ? it.srcLen : srcLenOf(it.dur, srcRate(p), it.speed);
+  const srcLen = isNum(it.srcLen) && it.srcLen > 0 ? it.srcLen : srcLenAt(it, it.srcIn, it.dur, srcRate(p));
   const dur = mediaDur(src, srcRate(p), it.srcIn, srcLen, s);
   if (dur < MIN_ITEM_FRAMES) return p;
-  const items = replace(p.items, patch(it, { speed: s, dur, srcLen }));
+  return retime(p, it, track, { ...withField(it, "ramp", undefined), speed: s, dur, srcLen });
+}
+
+/**
+ * Puts a re-timed media item (new speed or ramp, same srcIn and srcLen) in place: its keys move with
+ * the content (each key's source second keeps its key, docs/05 §9.1); main track: later items ripple;
+ * free track: later items on it are pushed right just enough to avoid an overlap.
+ */
+export function retime(p: Project, it: MediaItem, track: Track, next: MediaItem): Project {
+  const rate = srcRate(p);
+  let moved: MediaItem = next;
+  if (it.kf) {
+    const oldMap = speedMap(it, rate);
+    const newMap = speedMap(next, rate);
+    const o0 = oldMap.F(it.srcIn);
+    const n0 = newMap.F(next.srcIn);
+    moved = withKf(moved, remapKf(it.kf, (a) => (newMap.F(oldMap.inv(o0 + a / rate)) - n0) * rate));
+  }
+  const dur = moved.dur;
+  const items = replace(p.items, moved);
   if (track.main) return repackMain({ ...p, items });
   const pushed = new Map<string, number>();
   let cursor = it.start + dur;
@@ -799,6 +953,7 @@ export function setItemProps(p: Project, id: string, props: ItemPatch): Project 
     if (isNum(props.y)) ch.y = clamp(props.y, 0, 1);
     return commit(p, replace(p.items, patch(it, ch)));
   }
+  if (!isClip(it)) return p;
   const ch: Partial<MediaItem | AudioItem> = {};
   if (isNum(props.volume)) ch.volume = clamp(props.volume, 0, VOLUME_MAX);
   if (typeof props.muted === "boolean") ch.muted = props.muted;
@@ -880,11 +1035,12 @@ export function addTrack(p: Project, kind: TrackKind): { project: Project; id: s
   return { project: { ...p, tracks: [...p.tracks, track].sort(compareTracks), nextId: p.nextId + 1 }, id };
 }
 
-/** Removes a track that is empty, not the main track, not locked and not the last of its kind. */
+/** Removes a track that is empty, not the main track, not locked and not the last of its kind (an fx track may be the last). */
 export function removeTrack(p: Project, trackId: string): Project {
   const t = trackById(p, trackId);
   if (!t || t.main || t.locked || p.items.some((it) => it.trackId === trackId)) return p;
-  if (p.tracks.filter((x) => x.kind === t.kind).length < 2) return p;
+  // The fx track may go when empty; media, audio and text keep at least one track each.
+  if (t.kind !== "fx" && p.tracks.filter((x) => x.kind === t.kind).length < 2) return p;
   return { ...p, tracks: p.tracks.filter((x) => x.id !== trackId) };
 }
 

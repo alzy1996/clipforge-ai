@@ -10,15 +10,18 @@
  * is cut at every start, end and change frame; one sprite per static run, one per frame inside an
  * animated window; identical static runs (no text at all, say) share one file.
  *
+ * T4: the overlay also holds stickers, and texts / stickers may carry keys. A keyed item changes
+ * on every frame strictly inside a moving key segment (its own sprite each) and at each key; a kill
+ * badge also at each count step (graphics.ts overlayChangeFrames / overlayKey).
+ *
  * `gfx_<aspect>.json` (what E's engine reads) = {@link GfxManifest}: `runs` cover [0, frames) without
  * gaps, each naming one of `files` (PNG names allowed by export.put: ^[a-z0-9_.-]{1,64}\.png$).
  */
-import { resolveFrame } from "../model/frame";
 import { projectFrames } from "../model/ops";
-import { changeFrames, currentColorOf, frameKey } from "../model/textAnim";
+import { currentColorOf } from "../model/textAnim";
 import { srcRate } from "../model/time";
-import type { Aspect, Ctx, Project, Rate, TextItem } from "../model/types";
-import { drawGraphics } from "../preview/graphics";
+import type { Aspect, Ctx, Project, Rate } from "../model/types";
+import { BADGE_FONT, badgeText, drawGraphics, drawSticker, overlayAt, overlayChangeFrames, overlayKey, type OverlayItem } from "../preview/graphics";
 import { OUT_SIZE, ensureFonts, layoutText, loadFont, styleFor } from "../preview/textLayout";
 
 /** A stretch of frames [f0, f1) that one sprite covers. */
@@ -29,24 +32,24 @@ export interface SpriteRun {
   key: string;
   /** One frame inside an animation (its own sprite). */
   animated: boolean;
-  /** The texts drawn, bottom first, at which item frame (the run's first). */
+  /** The texts and stickers drawn, bottom first, at which item frame (the run's first). */
   texts: { id: string; k: number }[];
 }
 
 /**
- * The sprite runs of a project's texts (see the file comment): a gap-free cover of [0, frames),
- * frames = the project's length. Texts are those of resolveFrame (visible TEXT tracks, TEXT 1
- * lowest), so the export shows exactly the preview's texts.
+ * The sprite runs of a project's texts and stickers (see the file comment): a gap-free cover of
+ * [0, frames), frames = the project's length. Items are those of graphics.ts overlayAt (visible TEXT
+ * tracks, TEXT 1 lowest), so the export shows exactly the preview's overlay.
  */
 export function spriteRuns(p: Project, frames = projectFrames(p)): SpriteRun[] {
   const rate = srcRate(p);
   const shown = new Set(p.tracks.filter((t) => t.kind === "text" && !t.hidden).map((t) => t.id));
   const cuts = new Set<number>([0, frames]);
   for (const it of p.items) {
-    if (it.kind !== "text" || !shown.has(it.trackId)) continue;
+    if ((it.kind !== "text" && it.kind !== "sticker") || !shown.has(it.trackId)) continue;
     cuts.add(it.start);
     cuts.add(it.start + it.dur);
-    for (const f of changeFrames(it, rate)) cuts.add(it.start + f);
+    for (const f of overlayChangeFrames(it, rate)) cuts.add(it.start + f);
   }
   const at = [...cuts].filter((f) => f >= 0 && f <= frames).sort((a, b) => a - b);
   const runs: SpriteRun[] = [];
@@ -54,11 +57,11 @@ export function spriteRuns(p: Project, frames = projectFrames(p)): SpriteRun[] {
     const f0 = at[i];
     const f1 = at[i + 1];
     if (f1 <= f0) continue;
-    const texts = resolveFrame(p, f0).texts;
+    const texts = overlayAt(p, f0);
     const parts: string[] = [];
     let animated = false;
     for (const it of texts) {
-      const k = frameKey(it, f0 - it.start, rate);
+      const k = overlayKey(it, f0 - it.start, rate);
       if (k === null) animated = true;
       parts.push(`${it.id}:${k ?? `@${f0 - it.start}`}`);
     }
@@ -67,7 +70,7 @@ export function spriteRuns(p: Project, frames = projectFrames(p)): SpriteRun[] {
     if (animated) {
       // Every frame inside a window is its own cut, so this is one frame; split to be sure.
       for (let f = f0; f < f1; f++) {
-        const ts = resolveFrame(p, f).texts;
+        const ts = overlayAt(p, f);
         runs.push({
           f0: f,
           f1: f + 1,
@@ -179,12 +182,19 @@ export async function renderSprites(
   const out = opts.out ?? OUT_SIZE[aspect];
   const runs = spriteRuns(p);
   const { manifest, draw } = spritePlan(p, aspect, runs, out);
-  const byId = new Map(p.items.filter((it): it is TextItem => it.kind === "text").map((it) => [it.id, it]));
+  const byId = new Map(p.items.filter((it): it is OverlayItem => it.kind === "text" || it.kind === "sticker").map((it) => [it.id, it]));
 
   const used = new Set(runs.flatMap((r) => r.texts.map((t) => t.id)));
   for (const id of used) {
     const it = byId.get(id);
     if (!it) continue;
+    if (it.kind === "sticker") {
+      if (it.shape !== "killBadge") continue;
+      // Every count the badge shows, with its digits.
+      const words = [0, ...(it.counts ?? []).map((c) => c.n)].map(badgeText).join(" ");
+      if (!(await ensureFonts(BADGE_FONT, words))) throw new FontMissingError(loadFont(BADGE_FONT));
+      continue;
+    }
     const { style } = styleFor(it, aspect);
     if (!(await ensureFonts(style, it.text))) throw new FontMissingError(loadFont(style));
   }
@@ -205,6 +215,10 @@ export async function renderSprites(
     g.clearRect(0, 0, out.w, out.h);
     for (const t of r?.texts ?? []) {
       const it = byId.get(t.id);
+      if (it?.kind === "sticker") {
+        drawSticker(g, it, t.k, out.w, out.h);
+        continue;
+      }
       const layout = it ? layoutText(it, aspect, out.w, out.h) : null;
       if (!it || !layout) {
         if (it) throw new FontMissingError(loadFont(styleFor(it, aspect).style));

@@ -102,10 +102,224 @@
     "y_916": 0.68,
     "font": {"en": {"font": "Inter", "weight": 800}, "ar": {"font": "Cairo", "weight": 900}}
   },
+  "effects": {
+    "_note": "T4 (docs/05 §9.1): effect items on the FX track, applied to the picture under them, never to graphics. amount 0 … 1; params are each kind's own numbers ({default, min, max}). Never automatic.",
+    "default_s": 1.0,
+    "kinds": [
+      {
+        "id": "shake",
+        "default_amount": 0.5,
+        "params": {
+          "freq": {
+            "default": 8.0,
+            "min": 1.0,
+            "max": 30.0
+          },
+          "seed": {
+            "default": 1,
+            "min": 0,
+            "max": 9999
+          }
+        }
+      },
+      {
+        "id": "blur",
+        "default_amount": 0.5,
+        "params": {}
+      },
+      {
+        "id": "glow",
+        "default_amount": 0.3,
+        "params": {
+          "threshold": {
+            "default": 0.7,
+            "min": 0.3,
+            "max": 0.95
+          }
+        }
+      },
+      {
+        "id": "rgbSplit",
+        "default_amount": 0.4,
+        "params": {}
+      }
+    ],
+    "tiles": [
+      "shake",
+      "blur",
+      "glow",
+      "rgbSplit",
+      "facecam"
+    ]
+  },
+  "looks": {
+    "_note": "10 looks as 33³ .cube files (data/looks/<id>.cube, made by looks.py). Colour = look at strength, then exposure / contrast / saturation.",
+    "size": 33,
+    "kinds": [
+      {
+        "id": "warm"
+      },
+      {
+        "id": "cool"
+      },
+      {
+        "id": "tealOrange"
+      },
+      {
+        "id": "vivid"
+      },
+      {
+        "id": "matte"
+      },
+      {
+        "id": "noir"
+      },
+      {
+        "id": "bleach"
+      },
+      {
+        "id": "sunset"
+      },
+      {
+        "id": "night"
+      },
+      {
+        "id": "helldiver"
+      }
+    ],
+    "default_strength": 1.0
+  },
+  "stickers": {
+    "_note": "Shapes the app draws into the graphics overlay (TEXT tracks). size = height as a share of the frame's shorter side at scale 1.",
+    "default_s": 2.0,
+    "size": 0.2,
+    "kinds": [
+      {
+        "id": "arrow",
+        "color": "#FFD400"
+      },
+      {
+        "id": "circle",
+        "color": "#FF3B30"
+      },
+      {
+        "id": "ring",
+        "color": "#FF3B30"
+      },
+      {
+        "id": "box",
+        "color": "#5BFF93"
+      },
+      {
+        "id": "killBadge",
+        "color": "#FFFFFF"
+      }
+    ],
+    "counts_max": 32
+  },
+  "keyframes": {
+    "max_per_prop": 64,
+    "zoom_punch": {
+      "peak": 1.25,
+      "rise_s": 0.133,
+      "end_s": 0.4,
+      "ease_rise": "out",
+      "ease_fall": "inOut"
+    }
+  },
+  "speed": {
+    "min": 0.25,
+    "max": 4.0,
+    "ramp_points_max": 32,
+    "ramp_presets": [
+      {
+        "id": "slowmoHit",
+        "points": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            0.35,
+            1.0
+          ],
+          [
+            0.5,
+            0.25
+          ],
+          [
+            0.7,
+            0.25
+          ],
+          [
+            0.85,
+            1.0
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      {
+        "id": "speedUp",
+        "points": [
+          [
+            0.0,
+            1.0
+          ],
+          [
+            0.25,
+            2.5
+          ],
+          [
+            0.75,
+            2.5
+          ],
+          [
+            1.0,
+            1.0
+          ]
+        ]
+      },
+      {
+        "id": "rampIn",
+        "points": [
+          [
+            0.0,
+            3.0
+          ],
+          [
+            0.6,
+            3.0
+          ],
+          [
+            0.8,
+            0.5
+          ],
+          [
+            1.0,
+            0.5
+          ]
+        ]
+      }
+    ]
+  },
+  "freeze": {
+    "default_s": 1.0
+  },
+  "pip": {
+    "x": 0.86,
+    "y": 0.18,
+    "scale": 0.25,
+    "radius": 0.12
+  },
   "filters": {
-    "_note": "FFmpeg names the T3 graphs use (docs/05 §8.5, §8.6, §8.8). lgpl_proven: in the shipped LGPL n8.1.3 smoke lists already; lgpl_new: LGPL, proven by T3's own [win-build]; gpl_forbidden: never in a graph (the shipped build has none of them).",
+    "_note": "FFmpeg names the T3 graphs use (docs/05 §8.5, §8.6, §8.8). lgpl_proven: in the shipped LGPL n8.1.3 smoke lists already; lgpl_new: LGPL, proven by T3's own [win-build] (T3) and added for T4 (§9.1 export: hflip … rgbashift, each checked by tools/win/smoke_bundle.py); gpl_forbidden: never in a graph (the shipped build has none of them).",
     "lgpl_proven": ["avgblur", "color", "crop", "format", "fps", "overlay", "scale", "setsar", "unsharp"],
-    "lgpl_new": ["concat", "reverse", "sendcmd", "setpts", "settb", "trim", "xfade"],
+    "lgpl_new": ["concat", "reverse", "sendcmd", "setpts", "settb", "trim", "xfade",
+                 "alphamerge", "blend", "colorchannelmixer", "hflip", "lut3d", "lutrgb", "lutyuv", "null", "rgbashift",
+                 "rotate", "split", "tpad", "vflip"],
     "demuxers_new": ["concat", "image2"],
     "decoders_new": ["png"],
     "xfade_names": ["fade", "fadegrays", "fadeblack", "fadewhite", "wipeleft", "wiperight", "wipeup", "wipedown",

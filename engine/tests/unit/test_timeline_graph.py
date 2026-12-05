@@ -68,7 +68,7 @@ def test_a_good_plan_passes():
 
 
 @pytest.mark.parametrize("mutate,path", [
-    (lambda p: p.update(v=2), "v"),
+    (lambda p: p.update(v=3), "v"),
     (lambda p: p.update(jobId="j_2"), "jobId"),
     (lambda p: p["out"].update(aspect="9x16"), "out"),
     (lambda p: p["out"].update(w=1921), "out"),

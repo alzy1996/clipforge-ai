@@ -45,7 +45,10 @@ FILTERS = {"aformat", "alimiter", "amix", "anull", "aresample", "ass", "asplit",
            "ebur128", "format", "fps", "lutyuv", "overlay", "pad", "scale", "setsar", "showinfo", "split",
            "unsharp", "volume", "vstack",
            # T3 montage export (docs/05 §8.5, §8.8; catalog.json "filters".lgpl_new)
-           "concat", "reverse", "sendcmd", "setpts", "settb", "trim", "xfade"}
+           "concat", "reverse", "sendcmd", "setpts", "settb", "trim", "xfade",
+           # T4 export (docs/05 §9.1: transforms, looks, effects, freeze, PiP; mirrored pushL / pushU)
+           "alphamerge", "blend", "colorchannelmixer", "hflip", "lut3d", "lutrgb", "null", "rgbashift", "rotate", "tpad",
+           "vflip"}
 #: The montage's text sprites come in through an ffconcat list of PNGs (docs/05 §8.6).
 DEMUXERS = {"concat", "image2"}
 #: aac for every export + the four H.264 encoders the profile tries (libx264 is GPL: never shipped).

@@ -150,7 +150,7 @@ describe("renderPlan video spans", () => {
     const plan = renderPlan(project, c, PLAN_OUT["9x16"]);
     const crop = cropFor("9x16", plan.src.w, plan.src.h);
     for (const s of plan.video) {
-      if (s.t === "clip") expect(s.layer.crop).toEqual(crop);
+      if (s.t === "clip") for (const l of s.layers) expect(l.crop).toEqual(crop);
       if (s.t === "trans") for (const l of [s.a, s.b]) if (l !== "black") expect(l.crop).toEqual(crop);
     }
     expect(plan.out).toEqual({ aspect: "9x16", w: 1080, h: 1920 });
@@ -181,7 +181,9 @@ describe("renderPlan audio", () => {
       tracks,
     );
     const plan = plan16(p);
-    expect(plan.audio.map((s) => [s.item, s.gain])).toEqual([["s1", 0.5]]);
+    expect(plan.audio.filter((s) => s.src === "mix").map((s) => [s.item, s.gain])).toEqual([["s1", 0.5]]);
+    // T4: the sped clip plays only its game-only track (varispeed), never the mixed (voice) sound.
+    expect(plan.audio.filter((s) => s.src === "game").map((s) => [s.item, s.speed])).toEqual([["i1", 2]]);
   });
 
   it("puts each text on the overlay with that format's placement", () => {

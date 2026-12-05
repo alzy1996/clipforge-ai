@@ -6,7 +6,11 @@
   [in − pad, out + pad] for the Review player (docs/02 §7.1): the app's web view can't play every
   VOD (MKV, HEVC, several audio tracks). Same encoder chain as RENDER, 1-s GOP for quick seeking.
   The command line skips it (nothing plays it there).
-Files: cache/<vod>/previews/<clip_id>/{thumb.jpg, wave.json, proxy.mp4, proxy.json}.
+- T4 (docs/05 §9.1 "Preview"): when INGEST found a separate mic track, the same run also writes
+  `proxy_game.m4a`, the game-only track over the same span, which the editor plays varispeed
+  (`preservesPitch = false`) wherever the speed is not 1 (voice and mix are muted there). A recording
+  with one mixed track gets none: those frames are silent.
+Files: cache/<vod>/previews/<clip_id>/{thumb.jpg, wave.json, proxy.mp4, proxy_game.m4a, proxy.json}.
 """
 
 from __future__ import annotations
@@ -31,8 +35,9 @@ WAVE_RATE = 8000
 WAVE_STEP_S = 0.02
 PAD_S = 10.0  # fallback when a profile has no tuning.preview.pad_s
 #: proxy.json version. 2: t0_s is the first frame's exact time (proxy_start); a proxy made before
-#: it can start a frame late, so it is read as missing and made again.
-PROXY_V = 2
+#: it can start a frame late, so it is read as missing and made again. 3 (T4): `game` names
+#: proxy_game.m4a when the recording has a separate mic track (null otherwise).
+PROXY_V = 3
 
 
 def thumbnail(ctx, t: float, dst) -> None:
@@ -54,6 +59,17 @@ def peaks(pcm: np.ndarray, step: int) -> list[float]:
 def proxy_files(cache: Path, clip_id: str) -> tuple[Path, Path]:
     d = cache / "previews" / clip_id
     return d / "proxy.mp4", d / "proxy.json"
+
+
+def game_proxy_file(cache: Path, clip_id: str) -> Path:
+    return cache / "previews" / clip_id / "proxy_game.m4a"
+
+
+def game_index(plan: dict[str, Any] | None) -> int | None:
+    """The game-only audio index of render.audio_plan ([(voice), (game)]), None with one mixed track."""
+    if plan is None or len(plan["inputs"]) != 2:
+        return None
+    return int(plan["inputs"][1][0])
 
 
 def read_proxy(cache: Path, clip_id: str) -> dict[str, Any] | None:
@@ -106,6 +122,9 @@ def make_proxy(ctx, r: dict[str, Any]) -> dict[str, Any]:
     mp4, meta = proxy_files(ctx.cache, r["id"])
     mp4.parent.mkdir(parents=True, exist_ok=True)
     tmp = mp4.with_name(f"proxy.{new_id('t')}.part")
+    gi = game_index(plan)
+    game = game_proxy_file(ctx.cache, r["id"])
+    gtmp = game.with_name(f"proxy_game.{new_id('t')}.part")
     seek, t0 = proxy_start(a, rate)
     args = media.ffmpeg_base() + ["-v", "error", "-y", "-ss", f"{seek:.6f}", "-t", f"{b - seek:.6f}", "-i", ctx.vod["path"],
                                   "-filter_complex", graph, "-map", "[v]"]
@@ -113,18 +132,27 @@ def make_proxy(ctx, r: dict[str, Any]) -> dict[str, Any]:
         args += ["-map", "[a]", "-c:a", "aac", "-b:a", f"{int(tun['audio_kbps'])}k", "-ac", "2"]
     args += [*encoders.video_args(enc, bps, rate, cfg), "-fps_mode", "cfr", "-r", f"{rate:.6g}",
              "-movflags", "+faststart", "-f", "mp4", str(tmp)]
+    if gi is not None:
+        # the game-only track from the same input seek, so it lines up with the proxy's own (mixed) sound
+        args += ["-map", f"0:a:{gi}", "-vn", "-c:a", "aac", "-b:a", f"{int(tun['audio_kbps'])}k", "-ac", "2",
+                 "-movflags", "+faststart", "-f", "mp4", str(gtmp)]
     try:
         res = ctx.token.run(args, timeout=1800)
         if res.returncode != 0:
             raise EngineError("FFMPEG_FAILED", {"step": "proxy"}, detail=res.stderr.decode("utf-8", "replace")[-600:])
         os.replace(tmp, mp4)
+        if gi is not None:
+            os.replace(gtmp, game)
+        else:
+            game.unlink(missing_ok=True)
     finally:
-        if tmp.exists():
-            tmp.unlink()
+        for t in (tmp, gtmp):
+            if t.exists():
+                t.unlink()
     # t0_s unrounded (to the microsecond): the app maps a VOD second to proxy time with it, and a
     # value rounded up by 0.3 ms made every paused seek land on the frame before (REAL-2).
     info = {"v": PROXY_V, "t0_s": round(t0, 6), "duration_s": round(b - t0, 6), "span": [t_in, t_out], "height": height,
-            "encoder": enc}
+            "encoder": enc, "game": game.name if gi is not None else None}
     atomic_write_json(meta, info)
     return info
 

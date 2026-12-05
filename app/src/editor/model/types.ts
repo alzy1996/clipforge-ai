@@ -4,11 +4,12 @@
  * Time on the timeline is whole FRAMES; one timeline frame is one source frame at speed 1, so frames
  * convert to seconds at the recording's exact rate `srcRate(p) = rate.num / rate.den` (time.ts).
  * `Project.fps` is that rate rounded, for labels and the ruler only. Source time (`srcIn`) is VOD SECONDS.
+ * Project v3 (T4, docs/05 §9.1): transforms, keyframes, speed ramps, stills, stickers, effects, crop, colour.
  * Every operation in ops.ts is a pure function (project, ctx, …) → project that returns the same
  * object when it cannot apply, so the caller adds no undo step for it.
  */
 
-export const PROJECT_VERSION = 2 as const;
+export const PROJECT_VERSION = 3 as const;
 
 /** Shortest item, in frames (0.2 s at 30 fps). Split needs this much on both sides. */
 export const MIN_ITEM_FRAMES = 6;
@@ -23,7 +24,7 @@ export const VOLUME_MAX = 2;
 /** The engine's preview pad: a clip's proxy holds [final_in − PAD, final_out + PAD] (stages/preview.py). */
 export const SOURCE_PAD_S = 10;
 
-export type TrackKind = "media" | "audio" | "text";
+export type TrackKind = "media" | "audio" | "text" | "fx";
 export type Aspect = "16x9" | "9x16";
 
 /** What a track is for besides its kind (the screen names it from strings.json, never from the model). */
@@ -73,6 +74,66 @@ export interface MediaItem extends ItemBase {
   volume: number;
   /** "Detach sound" or the user muted it. */
   muted: boolean;
+  /** Place, size, turn and opacity in the frame; absent = IDENTITY_TF (fills the frame as in T3). */
+  tf?: Transform;
+  /** Keyframes of tf props (model/keys.ts); absent = none. */
+  kf?: Keyframes;
+  /**
+   * Speed ramp (docs/05 §9.1): 2 … RAMP_MAX_POINTS points over SOURCE time (VOD seconds), sorted,
+   * unique src, speed SPEED_MIN … SPEED_MAX; monotone cubic between them, constant outside. When set,
+   * `speed` is ignored for timing (it keeps the last constant speed) and dur follows timeMap.ts.
+   */
+  ramp?: RampPoint[];
+  crop?: CropRect;
+  color?: ColorAdjust;
+  /** Rounded corners (PiP), a share of the layer's shorter side, 0 … 0.5; absent = square. */
+  radius?: number;
+}
+
+/** A frozen frame of a clip (freeze frame): one source picture held for the item's length, silent. */
+export interface StillItem extends ItemBase {
+  kind: "still";
+  clipId: string;
+  /** VOD second of the picture it holds. */
+  srcAt: number;
+  tf?: Transform;
+  kf?: Keyframes;
+  crop?: CropRect;
+  color?: ColorAdjust;
+  radius?: number;
+}
+
+export type StickerShape = "arrow" | "circle" | "ring" | "box" | "killBadge";
+
+/** A kill badge's counter step: from local frame `at` (from the item's start) it shows `n`. */
+export interface StickerCount {
+  at: number;
+  n: number;
+}
+
+/** A shape drawn by the app over the picture (TEXT tracks), like a text. */
+export interface StickerItem extends ItemBase {
+  kind: "sticker";
+  shape: StickerShape;
+  /** "#RRGGBB". */
+  color: string;
+  /** Kill badge only: ≤ COUNTS_MAX steps, sorted, unique `at`, whole n ≥ 0. */
+  counts?: StickerCount[];
+  tf?: Transform;
+  kf?: Keyframes;
+}
+
+/** An effect on the FX track: applied to the picture under it (never to graphics) for its span. */
+export interface EffectItem extends ItemBase {
+  kind: "effect";
+  /** catalog.json effects.kinds id. */
+  fx: string;
+  /** 0 … 1 (the effect's strength). */
+  amount: number;
+  /** The kind's own numeric params (catalog defaults; unknown keys dropped). */
+  params: Record<string, number>;
+  /** Keyframes of "amount" only. */
+  kf?: Keyframes;
 }
 
 /** A clip's game sound on an audio track (from the Sound tab or "Detach sound"). Music files come in T5. */
@@ -142,9 +203,124 @@ export interface TextItem extends ItemBase {
   wordAt: number[] | null;
   /** The 9:16 placement; null = derived: same x, y and style.size × K916 (catalog text.k916). */
   at916: Placement | null;
+  /** v3: size factor (absent = 1), turn in degrees (absent = 0), opacity 0 … 1 (absent = 1). */
+  scale?: number;
+  rotation?: number;
+  opacity?: number;
+  /** v3: keyframes of x, y, scale, rotation, opacity (x / y in the 16:9 frame). */
+  kf?: Keyframes;
 }
 
-export type Item = MediaItem | AudioItem | TextItem;
+export type Item = MediaItem | AudioItem | TextItem | StillItem | StickerItem | EffectItem;
+export type ItemKind = Item["kind"];
+/** The items that show a clip's picture (MEDIA tracks). */
+export type PictureItem = MediaItem | StillItem;
+/** The items that can be on MEDIA 1 (and carry transitions). */
+export type MainItem = MediaItem | StillItem;
+
+/** Which item kinds each track kind holds (replaces kind === track.kind). */
+export const HOSTS: Readonly<Record<TrackKind, readonly ItemKind[]>> = {
+  media: ["media", "still"],
+  audio: ["audio"],
+  text: ["text", "sticker"],
+  fx: ["effect"],
+};
+
+/** Whether a track of `track` kind can hold an item of `item` kind. */
+export function hosts(track: TrackKind, item: ItemKind): boolean {
+  return (HOSTS[track] ?? []).includes(item);
+}
+
+// ---------------------------------------------------------------------------
+// v3 values (docs/05 §9.1)
+// ---------------------------------------------------------------------------
+
+/**
+ * A layer's place in the frame: centre x / y as a share of the frame (0.5 = middle, may go outside
+ * −1 … 2), scale (1 = fills the frame as in T3), rotation in degrees (clockwise), opacity 0 … 1.
+ */
+export interface Transform {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  opacity: number;
+}
+
+export const IDENTITY_TF: Readonly<Transform> = Object.freeze({ x: 0.5, y: 0.5, scale: 1, rotation: 0, opacity: 1 });
+
+/** Legal ranges of transform values: [min, max]. */
+export const TF_LIMITS: Readonly<Record<keyof Transform, readonly [number, number]>> = {
+  x: [-1, 2],
+  y: [-1, 2],
+  scale: [0.05, 10],
+  rotation: [-3600, 3600],
+  opacity: [0, 1],
+};
+
+/** How a key's value runs to the next key (the ease of the key the segment starts at). */
+export type Ease = "linear" | "in" | "out" | "inOut" | "bounce" | "hold";
+export const EASES: readonly Ease[] = ["linear", "in", "out", "inOut", "bounce", "hold"];
+
+/** One keyframe: `at` frames from the item's start (tied to the content), value, ease to the next key. */
+export interface Key {
+  at: number;
+  v: number;
+  ease: Ease;
+}
+
+/** The properties keys can drive. Media / still / sticker / text: the transform; effect: amount. */
+export type KeyProp = "x" | "y" | "scale" | "rotation" | "opacity" | "amount";
+export const TF_PROPS: readonly KeyProp[] = ["x", "y", "scale", "rotation", "opacity"];
+
+/** Keys per property: each list sorted by `at`, unique `at`, at most KEYS_MAX, never empty. */
+export type Keyframes = Partial<Record<KeyProp, Key[]>>;
+export const KEYS_MAX = 64;
+
+/** A speed-ramp point: at VOD second `src` the clip plays at `speed`. */
+export interface RampPoint {
+  src: number;
+  speed: number;
+}
+export const RAMP_MIN_POINTS = 2;
+export const RAMP_MAX_POINTS = 32;
+/** A ramp's points span at most this many source seconds (the time map's table stays small). */
+export const RAMP_SPAN_MAX_S = 600;
+
+/** Crop as shares of the source picture taken off each side: l + r ≤ CROP_MAX, t + b ≤ CROP_MAX. */
+export interface CropRect {
+  l: number;
+  t: number;
+  r: number;
+  b: number;
+}
+export const CROP_MAX = 0.9;
+
+/** Colour: a look (catalog looks id, null = none) at `strength`, then exposure / contrast / saturation. */
+export interface ColorAdjust {
+  look: string | null;
+  /** 0 … 1. */
+  strength: number;
+  /** EV, −2 … +2. */
+  exposure: number;
+  /** 0.5 … 1.5 (1 = as recorded). */
+  contrast: number;
+  /** 0 … 2 (1 = as recorded). */
+  saturation: number;
+}
+export const NEUTRAL_COLOR: Readonly<ColorAdjust> = Object.freeze({ look: null, strength: 1, exposure: 0, contrast: 1, saturation: 1 });
+export const COLOR_LIMITS = {
+  strength: [0, 1],
+  exposure: [-2, 2],
+  contrast: [0.5, 1.5],
+  saturation: [0, 2],
+} as const;
+
+/** Kill-badge counter steps per sticker. */
+export const COUNTS_MAX = 32;
+
+/** How a 16:9 recording fills a 9:16 frame: "crop" (T3's centre crop) or "blurFit" (layout C). */
+export type Fit916 = "crop" | "blurFit";
 
 /** An exact frame rate (30/1, 30000/1001). */
 export interface Rate {
@@ -179,7 +355,7 @@ export interface Project {
   /** The recording's exact rate; one timeline frame = one source frame at speed 1 (VFR: {round(avg), 1}). */
   rate: Rate;
   aspect: Aspect;
-  /** Display order, top → bottom: media tracks (n ascending), then audio, then text. */
+  /** Display order, top → bottom: media tracks (n ascending), then audio, then text, then fx (last). */
   tracks: Track[];
   /** Flat list; each item names its track. Order carries no meaning (sort by start when needed). */
   items: Item[];
@@ -191,6 +367,8 @@ export interface Project {
   fadeOut: number | null;
   /** Next number for "i<n>" / "t<n>" / "x<n>" ids. */
   nextId: number;
+  /** v3: how 9:16 is filled; absent = "crop". */
+  fit9x16?: Fit916;
 }
 
 /** What the model knows about each scanned clip (built from clips.list + the VOD row). */

@@ -18,13 +18,21 @@ import {
   sourceOf,
   srcLenOf,
 } from "./ops";
+import { srcLenAt } from "./timeMap";
 import { animAllowed, transitionKind } from "./catalog";
+import { effectKind, stickerDef } from "./catalogT4";
+import { settleKf } from "./keys";
+import { normColor, normCrop, normParams, normRamp, normTf, RADIUS_MAX } from "./visual";
+import { normCounts, withField } from "./ops";
 import { fpsOf, secToFrames } from "./time";
 import { settle } from "./transitions";
 import { upgradeProject } from "./upgrade";
 import {
   DEFAULT_TEXT_STYLE,
   MIN_ITEM_FRAMES,
+  TF_LIMITS,
+  hosts,
+  type ItemKind,
   PROJECT_VERSION,
   SOURCE_PAD_S,
   VOLUME_MAX,
@@ -42,7 +50,8 @@ import {
   type Transition,
 } from "./types";
 
-const KINDS: readonly TrackKind[] = ["media", "audio", "text"];
+const KINDS: readonly TrackKind[] = ["media", "audio", "text", "fx"];
+const HEX_COLOR = /^#[0-9A-F]{6}$/i;
 const ID_NUMBER = /^[itx](\d+)$/;
 /** Highest id number (and track number) a project from disk may use; nextId stays at most this. */
 const ID_MAX = 1_000_000_000;
@@ -196,16 +205,35 @@ function readItem(raw: unknown, tracks: Map<string, Track>, ctx: Ctx, fps: numbe
   // `fps` here is the exact source rate (frames ↔ source seconds).
   if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id || !idOk(raw.id) || typeof raw.trackId !== "string") return null;
   const track = tracks.get(raw.trackId);
-  if (!track || raw.kind !== track.kind || !isNum(raw.start) || !isNum(raw.dur)) return null;
+  if (!track || typeof raw.kind !== "string" || !hosts(track.kind, raw.kind as ItemKind) || !isNum(raw.start) || !isNum(raw.dur)) return null;
   const base = {
     id: raw.id,
     trackId: track.id,
     start: Math.max(0, Math.round(raw.start)),
     dur: Math.max(MIN_ITEM_FRAMES, Math.round(raw.dur)),
   };
+  const v3 = (it: Item): Item => readV3(it, raw);
+  if (raw.kind === "sticker") {
+    const def = stickerDef(raw.shape);
+    if (!def) return null;
+    const color = typeof raw.color === "string" && HEX_COLOR.test(raw.color) ? raw.color.toUpperCase() : def.color;
+    return v3({ ...base, kind: "sticker", shape: def.id, color });
+  }
+  if (raw.kind === "effect") {
+    const def = effectKind(raw.fx);
+    if (!def) return null;
+    const amount = isNum(raw.amount) ? clamp(raw.amount, 0, 1) : def.default_amount;
+    return v3({ ...base, kind: "effect", fx: def.id, amount, params: { ...normParams(def.id, raw.params) } });
+  }
+  if (raw.kind === "still") {
+    if (typeof raw.clipId !== "string" || !isNum(raw.srcAt)) return null;
+    const src = sourceOf(ctx, raw.clipId);
+    if (!src) return null;
+    return v3({ ...base, kind: "still", clipId: raw.clipId, srcAt: roundSec(clamp(raw.srcAt, src.min, src.max)) });
+  }
   if (raw.kind === "text") {
     if (typeof raw.text !== "string") return null;
-    return {
+    return v3({
       ...base,
       kind: "text",
       text: clipText(raw.text),
@@ -216,12 +244,14 @@ function readItem(raw: unknown, tracks: Map<string, Track>, ctx: Ctx, fps: numbe
       animOut: readAnim(raw.animOut, "out"),
       wordAt: Array.isArray(raw.wordAt) && raw.wordAt.every(isNum) ? (raw.wordAt as number[]).map((v) => Math.round(v)) : null,
       at916: readPlacement(raw.at916),
-    };
+    });
   }
   if (typeof raw.clipId !== "string" || !isNum(raw.srcIn)) return null;
   const src = sourceOf(ctx, raw.clipId);
   const speed = raw.kind === "media" && isNum(raw.speed) ? clampSpeed(raw.speed) : 1;
-  const span = src && fitSource(src, fps, speed, raw.srcIn, base.dur);
+  // A broken ramp is dropped (the item plays at its constant speed).
+  const ramp = raw.kind === "media" ? normRamp(raw.ramp) : undefined;
+  const span = src && fitSource(src, fps, speed, raw.srcIn, base.dur, ramp);
   if (!span) return null;
   const clip = {
     ...base,
@@ -236,8 +266,44 @@ function readItem(raw: unknown, tracks: Map<string, Track>, ctx: Ctx, fps: numbe
   // The saved source length stays when it still gives this dur; else (missing in a project saved
   // before it existed, or out of step) it is what the item shows.
   const saved = isNum(raw.srcLen) && raw.srcLen > 0 ? roundSec(raw.srcLen) : null;
-  const srcLen = saved !== null && mediaDur(src, fps, span.srcIn, saved, speed) === span.dur ? saved : srcLenOf(span.dur, fps, speed);
-  return { ...clip, kind: "media", srcLen };
+  const timed = { speed, ramp };
+  const srcLen = saved !== null && mediaDur(src, fps, span.srcIn, saved, speed, ramp) === span.dur ? saved : srcLenAt(timed, span.srcIn, span.dur, fps);
+  // dur follows the source length exactly (a ramp's integral may round one frame off what was saved).
+  const dur = ramp ? mediaDur(src, fps, span.srcIn, srcLen, speed, ramp) : span.dur;
+  const media: MediaItem = { ...clip, dur, kind: "media", srcLen, ...(ramp ? { ramp } : {}) };
+  return v3(media);
+}
+
+/**
+ * The v3 fields of an item from disk (docs/05 §9.1), each made legal or left out: tf (media, still,
+ * sticker), crop / colour / corner radius (media, still), keys (props of the kind), text scale /
+ * rotation / opacity, kill-badge counts. A broken field is dropped alone; the item stays.
+ */
+function readV3(it: Item, raw: Record<string, unknown>): Item {
+  let out: Item = it;
+  const set = (key: string, value: unknown) => {
+    if (value !== undefined) out = withField(out, key, value);
+  };
+  if (it.kind === "media" || it.kind === "still" || it.kind === "sticker") set("tf", normTf(raw.tf) && { ...normTf(raw.tf) });
+  if (it.kind === "media" || it.kind === "still") {
+    const crop = normCrop(raw.crop);
+    set("crop", crop && { ...crop });
+    const color = normColor(raw.color);
+    set("color", color && { ...color });
+    if (isNum(raw.radius) && raw.radius > 0) set("radius", clamp(raw.radius, 0, RADIUS_MAX));
+  }
+  if (it.kind === "text") {
+    for (const k of ["scale", "rotation", "opacity"] as const) if (isNum(raw[k])) set(k, clamp(raw[k] as number, ...TF_LIMITS[k]));
+  }
+  if (it.kind === "sticker" && it.shape === "killBadge") {
+    const counts = normCounts(raw.counts);
+    set("counts", counts && counts.map((c) => ({ ...c })));
+  }
+  if (it.kind !== "audio") {
+    const kf = settleKf(raw.kf, it.kind, it.dur);
+    set("kf", kf && JSON.parse(JSON.stringify(kf)));
+  }
+  return out;
 }
 
 /** A saved text animation, or null (missing, an unknown kind or one not allowed on that side: only that field resets). */
@@ -342,6 +408,7 @@ function validate(x: unknown, ctx: Ctx): Project | null {
     fadeIn: readFade(x.fadeIn),
     fadeOut: readFade(x.fadeOut),
     nextId,
+    ...(x.fit9x16 === "crop" || x.fit9x16 === "blurFit" ? { fit9x16: x.fit9x16 } : {}),
   });
   return settle(project, ctx).project;
 }

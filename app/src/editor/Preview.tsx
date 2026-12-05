@@ -18,8 +18,12 @@
  *   hidden while the pointer is within the text's reach (6 px around its box and grip), and a press
  *   there takes the text (.pv-reach). A grip stays put under the pointer until it leaves that reach.
  *
+ * T4: the toolbar's Crop opens Crop mode on the selected clip (else the MEDIA 1 clip under the
+ * playhead; CropOverlay.tsx), Adjust opens that clip's Colour tab.
+ *
  * The panel keeps the left-to-right order of the video controls in Arabic (editor.css .ed-preview).
  */
+import "./t4.css";
 import {
   ChevronDown,
   Crop,
@@ -42,7 +46,9 @@ import { resolveFrame } from "./model/frame";
 import { projectFrames } from "./model/ops";
 import { DEFAULT_FPS, fmtClock } from "./model/time";
 import type { Aspect } from "./model/types";
-import { I, Tool, addFromLibrary, soonToast, useMenu } from "./parts";
+import { I, Tool, addFromLibrary, useMenu } from "./parts";
+import { CropDone, CropLayer } from "./CropOverlay";
+import { startAdjust, startCrop, useT4Ui } from "./t4store";
 import { DemoPicture, LivePicture, type Level } from "./preview/LivePicture";
 import { firstPillMemo, frameRect, gripFor, inRounded, pillVisibility, within, type PillMemo, type PillText, type Rect } from "./preview/look";
 import { TextLayer, type Grab, type Grip } from "./preview/TextLayer";
@@ -114,6 +120,7 @@ export function Preview() {
   const playing = useEditor((s) => s.playing);
   const menu = useMenu();
   const menuOpen = menu.node !== null;
+  const cropping = useT4Ui((s) => s.cropId !== null);
 
   // --- the pills over a text (preview/look.ts pillVisibility) ---------------------------------
   /** The pills hidden now. */
@@ -381,7 +388,7 @@ export function Preview() {
   return (
     <section
       ref={panel}
-      className={cx("ed-panel ed-preview pv", over && "is-over", full && "is-full")}
+      className={cx("ed-panel ed-preview pv", over && "is-over", full && "is-full", cropping && "is-cropping")}
       aria-label={t("editor.preview")}
       onPointerDown={(e) => {
         const target = e.target as Element;
@@ -392,7 +399,7 @@ export function Preview() {
         // Within a selected text's reach where the frame clips it (beside the frame, in its rounded
         // corner, its snapped edge) the press takes that text instead: a press beside a grip the
         // frame's edge stopped keeps the text (R5-2) and moves it (R6-N1). The topmost text wins.
-        if (!e.currentTarget.contains(target) || target.closest(".pv-text, .ed-glass, .pv-error, [role='menu']")) return;
+        if (!e.currentTarget.contains(target) || target.closest(".pv-text, .ed-glass, .pv-error, .cr-layer, [role='menu']")) return;
         const near = boxes.current.texts.filter((tx) => tx.selected && within(e.clientX, e.clientY, tx)).at(-1);
         if (near) grab.current?.(e, near.id);
         else ed().clearSelection();
@@ -420,7 +427,9 @@ export function Preview() {
         <Still />
         {fake ? <DemoPicture /> : <LivePicture level={level} />}
         <TextLayer frame={frame} grips={grips} grab={grab} onPlaced={placed} onGripRest={gripRest} />
+        <CropLayer />
       </div>
+      <CropDone />
       {empty ? (
         <p className="pv-empty">
           <span>{t("editor.preview.empty")}</span>
@@ -440,15 +449,8 @@ export function Preview() {
       </button>
       <PlayPill hidden={isHidden("play")} />
       <div className={cx("ed-glass ed-ptools", isHidden("tools") && "is-hidden")} data-pill="tools">
-        <Tool icon={Crop} label={t("editor.crop")} title={t("editor.crop.soon")} size={16} soon onClick={() => soonToast("editor.crop.soon")} />
-        <Tool
-          icon={SlidersHorizontal}
-          label={t("editor.adjust")}
-          title={t("editor.adjust.soon")}
-          size={16}
-          soon
-          onClick={() => soonToast("editor.adjust.soon")}
-        />
+        <Tool icon={Crop} label={t("editor.crop")} title={t("editor.crop.hint")} size={16} onClick={startCrop} />
+        <Tool icon={SlidersHorizontal} label={t("editor.adjust")} title={t("editor.adjust.hint")} size={16} onClick={startAdjust} />
         <Tool
           icon={full ? Minimize : Maximize}
           label={full ? t("editor.exitFullscreen") : t("editor.fullscreen")}
