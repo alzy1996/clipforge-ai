@@ -39,7 +39,8 @@ def test_a_stderr_flood_runs_to_the_end_and_keeps_the_last_64_kb():
     assert r.returncode == 0
     assert [b["frame"] for b in blocks] == [str(i) for i in range(201)]
     assert blocks[-1]["progress"] == "end" and blocks[0] == {"frame": "0", "fps": "30", "progress": "continue"}
-    assert r.stderr.endswith("THE END\n") and len(r.stderr.encode()) <= procs.STDERR_RING_BYTES
+    # A Python child on Windows writes text-mode "\r\n"; the runner keeps raw bytes, as it should.
+    assert r.stderr.replace("\r\n", "\n").endswith("THE END\n") and len(r.stderr.encode()) <= procs.STDERR_RING_BYTES
 
 
 def test_a_failing_progress_callback_never_kills_the_run():
