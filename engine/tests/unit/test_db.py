@@ -7,7 +7,7 @@ from clipforge_engine import db
 from clipforge_engine.errors import EngineError
 
 TABLES = {"schema_version", "settings", "vods", "jobs", "stage_runs", "events", "segments", "clips",
-          "words", "marks", "layouts", "exports", "labels", "models"}
+          "words", "marks", "layouts", "exports", "labels", "models", "projects", "project_backups"}
 
 
 LATEST = len(db.list_migrations())

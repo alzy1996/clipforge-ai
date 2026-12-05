@@ -5,7 +5,10 @@
  *
  * Like the engine: one heavy lane (jobs + export batches, one at a time), job.paused repeating while
  * a stage waits for video memory, engine.heartbeat every 5 s (idle too), settings defaults with
- * is_default, uppercase labels.set verdicts, failed export files with path null + error.
+ * is_default, uppercase labels.set verdicts, failed export files with path null + error, editor
+ * projects (project.get / project.save) kept per job across a restart and removed with their recording,
+ * project.save `backup` keeping the replaced row, and a request line over 1 MiB answered with
+ * LINE_TOO_LONG (with the request's id when its head carries one) without being read.
  */
 import {
   DATA_ROOT,
@@ -48,6 +51,8 @@ export interface MockTransport extends Transport {
   readonly scenario: Scenario;
   /** Lines the app sent (tests). */
   readonly sent: string[];
+  /** Rows project.save with `backup: true` kept for a job, oldest first (the engine's project_backups; tests). */
+  projectBackups(jobId: string): SavedBackup[];
   simulateDrop(paths: string[]): void;
   /** Stop every timer (tests). */
   dispose(): void;
@@ -66,6 +71,31 @@ const fail = (code: string, key: string, params: Record<string, unknown> = {}): 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const basename = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const nowIso = () => new Date().toISOString();
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const jsonBytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
+
+/** Most bytes of project + history JSON one project.save may hold (the engine's PROJECT_MAX_BYTES). */
+export const MOCK_PROJECT_MAX_BYTES = 900_000;
+/** Longest request line the engine reads, newline included (protocol.MAX_LINE_BYTES). */
+export const MOCK_MAX_LINE_BYTES = 1 << 20;
+/** The id at the head of a line too long to read (before its "args"), as the engine finds it. */
+function idInHead(line: string): string | null {
+  const head = line.slice(0, 256).split('"args"', 1)[0];
+  return /"id"\s*:\s*"([A-Za-z0-9_.:-]{1,64})"/.exec(head)?.[1] ?? null;
+}
+
+/** A row of the engine's projects table (docs/05 §7.4). */
+interface SavedProject {
+  project: unknown;
+  history: unknown | null;
+  rev: number;
+  updated_at: string;
+}
+
+/** A row of the engine's project_backups table: a saved project that a `backup` save replaced. */
+export interface SavedBackup extends SavedProject {
+  backed_up_at: string;
+}
 
 /** Defaults the engine returns for unset keys the app uses (is_default: true). */
 const SETTING_DEFAULTS: Record<string, unknown> = {
@@ -135,6 +165,9 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
   const vods: VodRow[] = clone(scn.vods);
   const jobs: JobRun[] = clone(scn.jobs).map((j) => ({ ...j, kind: "job" as const }));
   const batches = new Map<string, Batch>();
+  // job id → its saved editor project. Like the engine's DB, it outlives restartEngine.
+  const projects = new Map<string, SavedProject>();
+  const backups = new Map<string, SavedBackup[]>(); // job id → rows a backup save replaced
   const downloads = new Map<string, number>(); // model name → token of its running download
   const modelTimers = new Map<string, ReturnType<typeof setInterval>>();
 
@@ -547,7 +580,12 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
         return fail("BUSY", "err.busy", { vod_id: v.id });
       }
       vods.splice(vods.indexOf(v), 1);
-      for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].status.vod_id === v.id) jobs.splice(i, 1);
+      for (let i = jobs.length - 1; i >= 0; i--) {
+        if (jobs[i].status.vod_id !== v.id) continue;
+        projects.delete(jobs[i].status.id); // the engine's rows cascade: vods → jobs → projects (+ backups)
+        backups.delete(jobs[i].status.id);
+        jobs.splice(i, 1);
+      }
       return { vod_id: v.id, removed: true };
     },
     "job.start": (a) => {
@@ -671,6 +709,11 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
         wave_path: `${dir}\\wave.json`,
       };
     },
+    // The fake engine's proxies are made at once: nothing to stop.
+    "clip.preview.cancel": (a) => {
+      findClip(a.clip_id);
+      return { clip_id: a.clip_id, cancelled: 0 };
+    },
     "labels.set": (a) => {
       const c = findClip(a.clip_id);
       if (a.verdict !== "KEEP" && a.verdict !== "DELETE" && a.verdict !== "NONE") return fail("BAD_ARGS", "err.bad_args", { arg: "verdict" });
@@ -679,6 +722,34 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
       c.updated_by = "user";
       c.updated_at = nowIso();
       return { clip_id: c.id, verdict: a.verdict };
+    },
+    "project.get": (a) => {
+      if (typeof a.job_id !== "string") return fail("BAD_ARGS", "err.bad_args", { arg: "job_id" });
+      findJob(a.job_id);
+      const saved = projects.get(a.job_id);
+      return saved ? clone(saved) : { project: null, rev: 0, history: null, updated_at: null };
+    },
+    "project.save": (a) => {
+      // The engine's order: argument types, then the project checks and size, then the job.
+      const { job_id: jobId, project: p, history: h = null, backup = null } = a;
+      if (typeof jobId !== "string") return fail("BAD_ARGS", "err.bad_args", { arg: "job_id" });
+      if (!isObject(p)) return fail("BAD_ARGS", "err.bad_args", { arg: "project" });
+      if (h !== null && !isObject(h)) return fail("BAD_ARGS", "err.bad_args", { arg: "history" });
+      if (backup !== null && typeof backup !== "boolean") return fail("BAD_ARGS", "err.bad_args", { arg: "backup" });
+      if (p.v !== 1 || p.jobId !== jobId || !Array.isArray(p.tracks) || !Array.isArray(p.items)) {
+        return fail("BAD_ARGS", "err.bad_args", { arg: "project" });
+      }
+      const size = jsonBytes(p);
+      if (size > MOCK_PROJECT_MAX_BYTES) return fail("BAD_ARGS", "err.bad_args", { arg: "project" });
+      if (h !== null && size + jsonBytes(h) > MOCK_PROJECT_MAX_BYTES) return fail("BAD_ARGS", "err.bad_args", { arg: "history" });
+      findJob(jobId);
+      // Stored as a copy: nothing the app holds can change the saved state.
+      const old = projects.get(jobId);
+      if (backup === true && old) backups.set(jobId, [...(backups.get(jobId) ?? []), { ...clone(old), backed_up_at: nowIso() }]);
+      const rev = (old?.rev ?? 0) + 1;
+      const row: SavedProject = { project: clone(p), history: clone(h), rev, updated_at: nowIso() };
+      projects.set(jobId, row);
+      return { rev, updated_at: row.updated_at };
     },
     "export.start": (a) => {
       const ids = a.clip_ids;
@@ -818,9 +889,16 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
     kind: "mock",
     scenario: scn,
     sent,
+    projectBackups: (jobId: string) => clone(backups.get(jobId) ?? []),
     async send(line: string) {
       sent.push(line);
       if (!alive) throw new Error("engine not running");
+      if (line.length * 3 + 1 > MOCK_MAX_LINE_BYTES && new TextEncoder().encode(line).length + 1 > MOCK_MAX_LINE_BYTES) {
+        // Like the engine: the line is skipped unread and answered from its head.
+        const error = { code: "LINE_TOO_LONG", key: "err.protocol", params: { max_bytes: MOCK_MAX_LINE_BYTES } };
+        later(latency, () => out({ v: 1, id: idInHead(line), ok: false, error }));
+        return;
+      }
       let msg: { v?: unknown; id?: unknown; cmd?: unknown; args?: unknown };
       try {
         msg = JSON.parse(line);

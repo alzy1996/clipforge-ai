@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 from typing import Any
 
@@ -20,6 +21,18 @@ from .util import json_safe
 
 MAX_LINE_BYTES = 1 << 20  # 1 MiB, newline included
 MAX_ID_LEN = 64
+#: How much of a too-long line is kept to find its request id (the app writes "v", "id", "cmd" first).
+HEAD_BYTES = 256
+_HEAD_ID = re.compile(rb'"id"\s*:\s*"([A-Za-z0-9_.:-]{1,%d})"' % MAX_ID_LEN)
+
+
+def id_in_head(head: bytes) -> str | None:
+    """The request id at the start of a line too long to parse (before its "args"), or None.
+
+    Lets the engine answer LINE_TOO_LONG to the request that caused it, so the app fails that one
+    command at once instead of waiting for its timeout."""
+    m = _HEAD_ID.search(head.split(b'"args"', 1)[0])
+    return m.group(1).decode("ascii") if m else None
 
 
 def parse_command(line: bytes) -> dict[str, Any]:
@@ -109,15 +122,17 @@ def read_line(stream, limit: int = MAX_LINE_BYTES) -> tuple[bytes | None, bool]:
     """Read one line of at most `limit` bytes. Returns (line, too_long). (None, False) = EOF.
 
     A longer line is consumed up to its newline and reported as too long, so one bad
-    message never desynchronises the stream.
+    message never desynchronises the stream; its first HEAD_BYTES come back in place of the
+    line (id_in_head finds the request id there).
     """
     line = stream.readline(limit + 1)
     if not line:
         return None, False
     if len(line) > limit or (len(line) == limit + 1 and not line.endswith(b"\n")):
+        head = line[:HEAD_BYTES]
         while not line.endswith(b"\n"):
             line = stream.readline(65536)
             if not line:
                 break
-        return b"", True
+        return head, True
     return line.rstrip(b"\r\n"), False

@@ -1,0 +1,359 @@
+/**
+ * Live preview playback on the real engine (docs/05 §7.5): two video elements (A / B) for the
+ * picture and a small pool of audio elements for the sounds that are not the picture's own.
+ * The store's play clock is the master; `sync` runs on every store change and media event:
+ *
+ * - The picture (frame.ts resolveFrame) plays on the element that already holds its clip nearest
+ *   the wanted time; the other element preloads the next picture (nextPictureAt), paused on the
+ *   frame it will first show (a clip coming back from under an overlay resumes mid-clip), so a cut
+ *   switches elements with no black frame. A clip that continues on the same element (a split, the
+ *   same clip next) is not preloaded.
+ * - The playhead's picture is asked for first; the next picture only once that proxy is ready (or
+ *   failed), since the engine makes one proxy at a time and the first request takes its slot.
+ * - An element is shown only once it has a frame for the wanted time; until then the element
+ *   shown before stays up (no black flash) while it holds the same clip, or while playing runs on
+ *   across a cut. After a jump (a click, a seek) an element holding another clip goes down at once,
+ *   and while the picture's proxy is still being made none is up: another clip never stands in for
+ *   the picture; the clip's own picture shows instead, dimmed under the spinner (REAL-8).
+ * - Playing: an element more than SYNC_S away from the clock is seeked (one about to start, like the
+ *   preloaded next clip at a cut, too: it starts where it sits when that is close enough). While any element the
+ *   frame needs (picture or sound) is loading or seeking, all of them pause, `setBuffering(true)`
+ *   holds the clock and the view says loading (the spinner); they start together when every one
+ *   is ready. Paused: elements sit half a frame into the wanted frame (a seek to a frame's exact
+ *   start can land on the frame before it after rounding), within STILL_S and 0.4 frame.
+ * - playbackRate = the item's speed; volume = master × item volume (an element cannot go above
+ *   1); muted unless the frame's sounds include the item (speed ≠ 1, muted items and hidden
+ *   tracks are silent: frame.ts).
+ *
+ * No DOM types: an element is anything MediaEl describes, so the unit tests drive the deck with
+ * fake elements. Proxy URLs come from `source` (preview/media.ts in the app).
+ */
+import { nextPictureAt, resolveFrame, type NextPicture } from "../model/frame";
+import { itemEnd } from "../model/ops";
+import type { MediaItem, Project } from "../model/types";
+
+/** The parts of an HTMLMediaElement the deck uses. */
+export interface MediaEl {
+  src: string;
+  currentTime: number;
+  playbackRate: number;
+  volume: number;
+  muted: boolean;
+  readonly paused: boolean;
+  readonly seeking: boolean;
+  readonly readyState: number;
+  play(): Promise<void>;
+  pause(): void;
+  load(): void;
+  removeAttribute(name: string): void;
+}
+
+/** A clip's proxy: its URL and the VOD second its time 0 shows. */
+export interface DeckSource {
+  url: string;
+  t0: number;
+}
+
+/** Where a clip's proxy stands. */
+export type SourceState = { state: "ready"; source: DeckSource } | { state: "loading" } | { state: "error"; code: string };
+
+/** What the deck plays: the store's project, clock and the preview's master volume. */
+export interface DeckInput {
+  project: Project;
+  /** Frames; fractional while playing. */
+  playhead: number;
+  playing: boolean;
+  /** Master volume 0 … 1. */
+  volume: number;
+  muted: boolean;
+}
+
+/** What the preview draws. */
+export interface DeckView {
+  /**
+   * Index of the video element to show, or null (a gap, or the picture's proxy is not ready yet:
+   * the clip's picture shows).
+   */
+  shown: number | null;
+  /** The picture's proxy is being made, loaded or seeked, or a sound holds the play clock. */
+  loading: boolean;
+  /** The picture's clip cannot be played. */
+  error: { clipId: string; code: string } | null;
+}
+
+/** What the deck drives and asks: the media elements, proxy sources and the store's clock hold. */
+export interface DeckDeps {
+  /** Exactly two picture elements. */
+  videos: readonly MediaEl[];
+  /** The sound pool; sounds beyond its size are not played. */
+  audios: readonly MediaEl[];
+  /** A clip's proxy; asks for it when it is not known yet. */
+  source(clipId: string): SourceState;
+  /** Holds the store's play clock while media loads. */
+  setBuffering(on: boolean): void;
+}
+
+/** Playing: a shown element further than this from the clock is seeked (seconds). */
+export const SYNC_S = 0.12;
+/** Paused: an element closer than this to the wanted time already shows that frame (seconds). */
+export const STILL_S = 0.02;
+/** HTMLMediaElement.readyState: a frame at the current time / enough to play on. */
+const HAVE_CURRENT_DATA = 2;
+const HAVE_FUTURE_DATA = 3;
+/** The code shown when an element cannot play its proxy (as review/Player.tsx). */
+export const PLAY_FAILED = "FFMPEG_FAILED";
+
+interface Slot {
+  el: MediaEl;
+  /** The proxy URL loaded (our own copy: el.src is resolved by the browser). */
+  url: string | null;
+  /** The element reported an error for this URL. */
+  failed: boolean;
+  /** Audio pool: the item this element plays. */
+  owner: string | null;
+}
+
+/** An element the frame needs now, and where it must be. */
+interface Need {
+  slot: Slot;
+  want: number;
+}
+
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+
+/** Whether `b` carries on from `a` on the same proxy with no jump (a split, or the clip's next part). */
+function continues(p: Project, a: MediaItem, b: MediaItem): boolean {
+  return b.clipId === a.clipId && b.start === itemEnd(a) && Math.abs(b.srcIn - (a.srcIn + (a.dur / p.fps) * a.speed)) < 1 / p.fps;
+}
+
+const quiet = () => undefined;
+
+/** Plays the frame at the store's clock on two video elements and an audio pool (see the file comment). */
+export class PreviewDeck {
+  private readonly video: Slot[];
+  private readonly audio: Slot[];
+  private shown: number | null = null;
+  private last: DeckInput | null = null;
+  private buffering = false;
+  private nextMemo: { project: Project; current: string | null; next: NextPicture | null } | null = null;
+
+  constructor(private readonly deps: DeckDeps) {
+    const slot = (el: MediaEl): Slot => ({ el, url: null, failed: false, owner: null });
+    this.video = deps.videos.slice(0, 2).map(slot);
+    this.audio = deps.audios.map(slot);
+  }
+
+  /** Brings the elements in line with `input` (default: the last input, after a media event). */
+  sync(input?: DeckInput): DeckView {
+    const inp = input ?? this.last;
+    if (!inp || this.video.length < 2) return { shown: null, loading: false, error: null };
+    const prev = this.last;
+    this.last = inp;
+    const { project: p, playing } = inp;
+    const frame = Math.max(0, inp.playhead);
+    // Playing on from the last pass (not a jump): at a cut the outgoing clip may stay up a moment.
+    const runOn = playing && prev !== null && prev.playing && prev.project === p && frame >= prev.playhead && frame - prev.playhead <= p.fps / 2;
+    // Paused elements aim half a frame in, and count as there within 0.4 frame (and STILL_S).
+    const half = 0.5 / p.fps;
+    const still = Math.min(STILL_S, 0.4 / p.fps);
+    const view = resolveFrame(p, frame);
+    const pic = view.picture;
+    const audible = new Set(view.sounds.map((s) => s.item.id));
+    const needs: Need[] = [];
+    const used = new Set<Slot>();
+    // The picture's proxy is not known yet / a sound's proxy is not known yet (both hold the clock).
+    let loading = false;
+    let soundWait = false;
+    let error: DeckView["error"] = null;
+
+    // The picture's proxy is asked for first; the next picture's only once that one is ready (or
+    // failed): the engine makes one proxy at a time, and the first request takes its slot.
+    const picSt = pic ? this.deps.source(pic.item.clipId) : null;
+    // The next picture: preloaded unless it carries on from this one on the same element.
+    const after = this.nextOf(p, frame, pic?.item ?? null);
+    const next = after && !(pic && after.frame === itemEnd(pic.item) && continues(p, pic.item, after.item)) ? after : null;
+    const nextSt = next && picSt?.state !== "loading" ? this.deps.source(next.item.clipId) : null;
+
+    // The picture.
+    let target: number | null = null;
+    if (pic && picSt) {
+      if (picSt.state === "loading") loading = true;
+      else if (picSt.state === "error") error = { clipId: pic.item.clipId, code: picSt.code };
+      else {
+        const want = pic.srcTime - picSt.source.t0;
+        target = this.pickVideo(picSt.source.url, want, nextSt?.state === "ready" ? nextSt.source.url : null);
+        const slot = this.video[target];
+        this.load(slot, picSt.source.url, want + half);
+        if (slot.failed) {
+          error = { clipId: pic.item.clipId, code: PLAY_FAILED };
+          target = null;
+        } else {
+          if (slot.el.playbackRate !== pic.item.speed) slot.el.playbackRate = pic.item.speed;
+          this.level(slot.el, audible.has(pic.item.id) ? inp.volume * pic.item.volume : 0, inp.muted || !audible.has(pic.item.id));
+          needs.push({ slot, want });
+          used.add(slot);
+        }
+      }
+    }
+
+    // The next picture, on the other element (never on the one still showing while the target loads).
+    if (next && nextSt?.state === "ready") {
+      const pre = target !== null ? 1 - target : this.shown !== null ? 1 - this.shown : 1;
+      const keepShown = pre === this.shown && target !== null && !this.canShow(this.video[target], true);
+      if (!keepShown && !used.has(this.video[pre])) {
+        const slot = this.video[pre];
+        const want = next.srcTime - nextSt.source.t0 + half;
+        this.load(slot, nextSt.source.url, want);
+        slot.el.muted = true;
+        if (!slot.el.paused) slot.el.pause();
+        this.seek(slot.el, want, still);
+        used.add(slot);
+      }
+    }
+
+    // Sounds that are not the picture's own, on the audio pool.
+    const sounds = view.sounds.filter((s) => !pic || s.item.id !== pic.item.id);
+    const ids = new Set(sounds.map((s) => s.item.id));
+    const free = this.audio.filter((a) => a.owner === null || !ids.has(a.owner));
+    for (const s of sounds) {
+      const slot = this.audio.find((a) => a.owner === s.item.id) ?? free.shift();
+      if (!slot) break;
+      slot.owner = s.item.id;
+      const st = this.deps.source(s.item.clipId);
+      if (st.state === "loading") {
+        soundWait = true;
+        continue;
+      }
+      if (st.state === "error") continue;
+      const want = s.srcTime - st.source.t0;
+      this.load(slot, st.source.url, want + half);
+      if (slot.failed) continue;
+      if (slot.el.playbackRate !== 1) slot.el.playbackRate = 1;
+      this.level(slot.el, inp.volume * s.item.volume, inp.muted);
+      needs.push({ slot, want });
+      used.add(slot);
+    }
+
+    // Alignment, then play together or wait together. Playing, an element (one about to start too,
+    // such as the preloaded next clip taking over at a cut) is left alone within SYNC_S of the clock:
+    // re-seeking the preloaded one by half a frame held the clock at the cut (R1-7).
+    for (const n of needs) {
+      this.seek(n.slot.el, playing ? n.want : n.want + half, playing ? SYNC_S : still);
+    }
+    const ready = !loading && !soundWait && needs.every((n) => this.canShow(n.slot, playing));
+    const held = playing && !ready && error === null;
+    for (const n of needs) {
+      if (playing && ready) {
+        if (n.slot.el.paused) n.slot.el.play().catch(quiet);
+      } else if (!n.slot.el.paused) n.slot.el.pause();
+    }
+    for (const s of [...this.video, ...this.audio]) {
+      if (used.has(s)) continue;
+      if (!s.el.paused) s.el.pause();
+      if (this.audio.includes(s)) s.owner = null;
+    }
+    this.setBuffering(held);
+
+    // Which element is visible. With no element for the picture (a gap, its proxy still being made,
+    // or an error) none is, and after a jump an element holding another clip goes down while the
+    // picture's element loads: it would show that clip as if it were the one at the playhead
+    // (REAL-8); the clip's own picture shows instead. The same clip stays up while its element
+    // seeks, and playing on across a cut keeps the outgoing clip up until the next one has a frame.
+    if (!pic || target === null) this.shown = null;
+    else if (target !== this.shown && this.canShow(this.video[target], false)) this.shown = target;
+    else if (this.shown !== null && this.video[this.shown].url === null) this.shown = null;
+    else if (this.shown !== null && !runOn && this.video[this.shown].url !== this.video[target].url) this.shown = null;
+    const settled = target !== null && this.shown === target && this.canShow(this.video[target], false);
+    return { shown: this.shown, loading: (!!pic && !error && !settled) || held, error };
+  }
+
+  /** An element reported a media error: its proxy cannot be played (shown with Retry). */
+  failed(el: MediaEl): void {
+    const slot = [...this.video, ...this.audio].find((s) => s.el === el);
+    if (slot && slot.url !== null) slot.failed = true;
+  }
+
+  /** Retry: elements holding this proxy URL (or all, with no URL) load it again. */
+  reset(url?: string): void {
+    for (const s of [...this.video, ...this.audio]) {
+      if (url !== undefined && s.url !== url) continue;
+      s.failed = false;
+      s.url = null;
+    }
+  }
+
+  /** Stops every element and lets the clock run. */
+  dispose(): void {
+    for (const s of [...this.video, ...this.audio]) {
+      s.el.pause();
+      s.el.removeAttribute("src");
+      s.el.load();
+      s.url = null;
+      s.owner = null;
+    }
+    this.shown = null;
+    this.setBuffering(false);
+  }
+
+  private setBuffering(on: boolean): void {
+    if (on === this.buffering) return;
+    this.buffering = on;
+    this.deps.setBuffering(on);
+  }
+
+  /**
+   * The video element for a proxy at a time: one that holds it (nearest the time), else the hidden
+   * one (with nothing shown: the one not holding the next picture, `avoid`).
+   */
+  private pickVideo(url: string, want: number, avoid: string | null): number {
+    let best: number | null = null;
+    for (let i = 0; i < 2; i++) {
+      const s = this.video[i];
+      if (s.url !== url || s.failed) continue;
+      if (best === null) {
+        best = i;
+        continue;
+      }
+      const d = Math.abs(s.el.currentTime - want);
+      const b = Math.abs(this.video[best].el.currentTime - want);
+      if (d < b - SYNC_S || (Math.abs(d - b) <= SYNC_S && i === this.shown)) best = i;
+    }
+    if (best !== null) return best;
+    if (this.shown !== null) return 1 - this.shown;
+    return this.video[0].url !== null && this.video[0].url === avoid ? 1 : 0;
+  }
+
+  private load(slot: Slot, url: string, want: number): void {
+    if (slot.url === url) return;
+    slot.url = url;
+    slot.failed = false;
+    slot.el.src = url;
+    slot.el.currentTime = Math.max(0, want);
+  }
+
+  private seek(el: MediaEl, want: number, tolerance: number): void {
+    if (el.seeking) return;
+    if (Math.abs(el.currentTime - want) > tolerance) el.currentTime = Math.max(0, want);
+  }
+
+  private level(el: MediaEl, volume: number, muted: boolean): void {
+    const v = clamp01(volume);
+    if (Math.abs(el.volume - v) > 1e-3) el.volume = v;
+    if (el.muted !== muted) el.muted = muted;
+  }
+
+  /** An element has the wanted frame (playing: and data to play on), and is not seeking. */
+  private canShow(slot: Slot, playing: boolean): boolean {
+    return !slot.failed && !slot.el.seeking && slot.el.readyState >= (playing ? HAVE_FUTURE_DATA : HAVE_CURRENT_DATA);
+  }
+
+  /** nextPictureAt, computed again only when the project or the current picture changes. */
+  private nextOf(p: Project, frame: number, current: MediaItem | null): NextPicture | null {
+    const m = this.nextMemo;
+    const id = current?.id ?? null;
+    if (m && m.project === p && m.current === id && (id !== null || m.next === null || m.next.frame >= frame)) return m.next;
+    const next = nextPictureAt(p, frame);
+    this.nextMemo = { project: p, current: id, next };
+    return next;
+  }
+}

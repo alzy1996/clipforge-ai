@@ -335,6 +335,13 @@ export interface ClipPreviewReply {
   wave_path: string | null;
 }
 
+/** `clip.preview.cancel {clip_id}`: the clip.preview calls for the clip stop (they answer CANCELLED). */
+export interface ClipPreviewCancelReply {
+  clip_id: string;
+  /** How many calls were stopped (0: none was building or waiting). */
+  cancelled: number;
+}
+
 /** `labels.set {clip_id, verdict}` */
 export interface LabelsSetReply {
   clip_id: string;
@@ -371,6 +378,30 @@ export interface LogsExportReply {
   zip_path: string;
 }
 
+/**
+ * `project.get {job_id}` (docs/05 §7.4): the scan's saved editor project and undo history. A scan never
+ * saved has project, history and updated_at null and rev 0. The engine stores both as given; the editor
+ * checks their shape (app/src/editor/model/types.ts).
+ */
+export interface ProjectGetReply {
+  project: unknown | null;
+  rev: number;
+  history: unknown | null;
+  updated_at: string | null;
+}
+
+/**
+ * `project.save {job_id, project, history?, backup?}`: rev goes up by one per save. Each save replaces both
+ * the project and the history (no history = none kept). `backup: true` first copies the row it replaces
+ * into the engine's project_backups table (the editor asks for it when the saved project could not be
+ * opened). BAD_ARGS {arg: "project" | "history" | "backup"} when the project is not a v1 project of this
+ * job, history is not an object, backup is not a boolean, or their JSON passes 900 000 bytes.
+ */
+export interface ProjectSaveReply {
+  rev: number;
+  updated_at: string;
+}
+
 /** Command name → [args, reply]. */
 export interface CommandMap {
   hello: [{ app_version: string }, HelloReply];
@@ -389,7 +420,10 @@ export interface CommandMap {
   "job.list": [{ limit?: number }, JobListReply];
   "clips.list": [{ job_id: string }, ClipsListReply];
   "clip.preview": [{ clip_id: string }, ClipPreviewReply];
+  "clip.preview.cancel": [{ clip_id: string }, ClipPreviewCancelReply];
   "labels.set": [{ clip_id: string; verdict: "KEEP" | "DELETE" | "NONE" }, LabelsSetReply];
+  "project.get": [{ job_id: string }, ProjectGetReply];
+  "project.save": [{ job_id: string; project: unknown; history?: unknown; backup?: boolean }, ProjectSaveReply];
   "export.start": [{ clip_ids: string[]; formats: Format[]; layout: Layout916; out_dir: string }, ExportStartReply];
   "export.cancel": [{ batch_id: string }, ExportCancelReply];
   "settings.get": [{ key: string }, SettingsGetReply];

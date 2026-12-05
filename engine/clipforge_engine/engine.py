@@ -73,8 +73,14 @@ class Engine:
             "job.list": lambda a: {"jobs": core.list_jobs(_arg(a, "limit", int, False, 20))},
             "clips.list": lambda a: {"clips": core.list_clips(_arg(a, "job_id", str))},
             "clip.preview": lambda a: core.clip_preview(_arg(a, "clip_id", str)),
+            "clip.preview.cancel": lambda a: core.clip_preview_cancel(_arg(a, "clip_id", str)),
             "labels.set": lambda a: core.set_label(_arg(a, "clip_id", str), _arg(a, "verdict", str),
                                                    _arg(a, "note", str, False)),
+            # The editor's project for a scan, autosaved by the app (docs/05 §7.4).
+            "project.get": lambda a: core.project_get(_arg(a, "job_id", str)),
+            "project.save": lambda a: core.project_save(_arg(a, "job_id", str), _arg(a, "project", dict),
+                                                        _arg(a, "history", dict, False),
+                                                        _arg(a, "backup", bool, False) is True),
             "export.start": lambda a: core.start_export(_arg(a, "clip_ids", list), _arg(a, "formats", list),
                                                         _arg(a, "layout", str), _arg(a, "out_dir", str)),
             "export.cancel": lambda a: core.cancel_export(_arg(a, "batch_id", str)),
@@ -93,8 +99,10 @@ class Engine:
                 _log.info("stdin closed — stopping")
                 return
             if too_long:
-                self.writer.send(protocol.reply_err(None, EngineError("LINE_TOO_LONG",
-                                                                      {"max_bytes": protocol.MAX_LINE_BYTES})))
+                # Answer the request that was too long when its id can be read (the app then fails that
+                # command at once); else id null, logged by the app.
+                self.writer.send(protocol.reply_err(protocol.id_in_head(line), EngineError(
+                    "LINE_TOO_LONG", {"max_bytes": protocol.MAX_LINE_BYTES})))
                 continue
             if not line.strip():
                 continue

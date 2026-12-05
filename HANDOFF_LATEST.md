@@ -1,6 +1,6 @@
 # HANDOFF — ClipForge (latest)
 
-**Updated:** 2026-12-04 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → v0.1 Windows app (`docs/04`): steps 1–6 **DONE** (test installer: private pre-release `v0.1.0-test.11`, owner-review fixes in), step 7 Sam's install test **NEXT** (waiting for Sam's GO) · PR #2 merged by Sam · **AI credits spent:** 0
+**Updated:** 2026-12-05 · Phase 1 **APPROVED** (2026-12-03) · Phase 2 **APPROVED** (2026-12-04: VOD #1 10 / 10 KEEP, PR #1 merged) · **"App first" APPROVED** (2026-12-04) → v0.1 Windows app (`docs/04`): steps 1–6 **DONE** (test installer `v0.1.0-test.11`), step 7 Sam's install test still open · **Timeline + Montage v0.2 APPROVED** (2026-12-04, `docs/05`): T1 look test **OK** (Sam, 2026-12-04) · **T2 real timeline DONE** (2026-12-05), waiting for Sam's **T2 OK** (or **ALL PHASES** = T3–T6 without stops) · **AI credits spent:** 0
 
 ## 1. Status
 
@@ -12,6 +12,7 @@
 | Phase 1 — clickable UI preview | LIVE (private artifact, link in §2) |
 | Phase 2 — Clip Brain v0 (command line) | **APPROVED** 2026-12-04. All 9 steps (`docs/02` §19). VOD #1 → 10 clips, 40 / 40 exports pass QC, **Sam: 10 / 10 KEEP** (pass mark ≥ 6 / 10). PR #1 merged. |
 | **App first** — v0.1 Windows app + installer (`docs/04`) | **APPROVED** 2026-12-04. Steps 1–3 (shell, engine commands, S1–S5 on the real engine) merged with PR #2. Step 4 (S0 + S6 on the real engine) **DONE**. Step 5 **DONE**: windows-build 7 green → private pre-release `v0.1.0-test.7`. Step 6 **DONE**: owner review verdict FIXES (8 must-fix, 18 should-fix), all 26 fixed and re-shot in EN + AR; windows-build 11 green → `v0.1.0-test.11`. Step 7 (Sam installs on his RTX 3070) **NEXT**. |
+| **Timeline + Montage v0.2** (`docs/05`) | **APPROVED** 2026-12-04. **T1** look test (static editor, fake data, EN + AR) **OK'd by Sam** 2026-12-04. **T2** real timeline **DONE** 2026-12-05 (spec `docs/05` §7): built, reviewed by 5 lenses (56 findings: 14 must, 25 should, 17 nit), every must + should fixed, 6 verification rounds (last: browser + real video both APPROVED), demo link updated. **Next:** Sam's T2 OK → T3 (transitions, text animations, inspector). |
 | Phases 3–5 | NOT STARTED. Order (Sam, 2026-12-04): App first → P3 vision → the rest of P4 + P5 (`docs/01` §9). |
 
 ## 2. Links
@@ -19,13 +20,13 @@
 - **Work branch:** `claude/sweet-babbage-wxpqth`.
 - **PR #1** (Phase 1 docs + Phase 2 engine): merged into `main` on Sam's **MERGE**, 2026-12-03.
 - **PR #2** (App first steps 1–3 + the Windows build pipeline): **merged by Sam on GitHub**, 2026-12-04 08:53 UTC, at `a6578f7` (before the Windows fix).
-- **PR #3 (draft, open):** https://github.com/alzy1996/clipforge-ai/pull/3: the Windows fix (`702b2d1`), builds 7 + 11, the owner-review fixes, and the rest of App first.
+- **PR #3 (draft, open):** https://github.com/alzy1996/clipforge-ai/pull/3: the Windows fix (`702b2d1`), builds 7 + 11, the owner-review fixes, the rest of App first, the browser demo build, **T1** (`2f9f26f`) and **T2** (the real timeline).
   - Same branch as PR #2. A force-push and a new branch were both refused, so the branch keeps `702b2d1` (the commit the installer was built from) and only adds commits on top. Its diff against `main` is exactly the new work.
 - **Installer (private pre-release, test build):** https://github.com/alzy1996/clipforge-ai/releases/tag/v0.1.0-test.11 (built from `9e7eb2d`, with the owner-review fixes)
   - `ClipForge_0.1.0_x64-setup.exe`, 188 MiB (197,414,948 bytes), SHA-256 `8a5d1dbb2c8368a5b66367fa2d96d251fe6b54fdbd5b5f2aab268677a82e8728`. Unsigned: Windows SmartScreen warns ("More info" → "Run anyway").
   - **Use only test.11.** `v0.1.0-test.7` is the older build from before the owner review.
-- **Clickable demo of the v0.1 app (private artifact, no install):** https://claude.ai/artifact/Fo5a1tXQsQ2wNyYRJN7RpQ (published 2026-12-04, built from the same code as PR #3's head)
-  - The real app UI (every screen, EN + AR) on the fake engine, which starts from VOD #1's real engine replies. The marks in it are sample marks, not Sam's. Pictures are our neutral art and the player runs on a fake clock (no video). Nothing is saved: a reload starts over.
+- **Clickable demo of the app (private artifact, no install):** https://claude.ai/artifact/Fo5a1tXQsQ2wNyYRJN7RpQ (republished 2026-12-05 with T2, built from the same code as PR #3's head)
+  - The real app UI (every screen, EN + AR) on the fake engine, which starts from VOD #1's real engine replies. The marks in it are sample marks, not Sam's. Pictures are our neutral art and the player runs on a fake clock (no video). The editor (T2) saves into the fake engine for the visit; a reload starts over.
   - Below 1280 px wide the whole window scales down to fit (best on a laptop; on a phone, turn it sideways). Scanning a new recording needs the Windows app (GPU).
   - Rebuild + republish: §6.
 - **UI preview (private artifact, older):** https://claude.ai/artifact/E6fRjVgtHQiVNxhPEHjK86
@@ -101,6 +102,14 @@
 
 **10× feature:** MARK IT hotkey (default F9) + marked-only mode.
 
+**Editor (v0.2, `docs/05`)**
+- Layout + colours = Sam's reference picture (T1, OK'd). Only 3 differences: our logo/name, readable grey text, Arabic mirrors the panels (the timeline and the video controls stay left → right).
+- T2 model (`app/src/editor/model/`, pure functions, `docs/05` §7.2): positions in whole frames at the recording's fps; MEDIA 1 is magnetic (packed from 0, ripple); free tracks never overlap (nearest free slot, ties right); min item 6 frames; speed 0.25–4× keeps the clip's source length (`srcLen`), sound silent at speed ≠ 1; locked tracks untouchable, hidden ones not drawn or heard; an op that cannot apply returns the same object (no undo step).
+- First open = the kept clips in rank order, named `Funny_01`, `Skill_02` …; Start over is one undo step.
+- Saving (engine): `project.get` / `project.save`, tables `projects` (0003) + `project_backups` (0004, a project the app could not open is copied there first). Autosave 600 ms after the last change, flush on leave; up to 900 000 bytes of project + history; history trimmed to fit. Switching scans with unsaved changes asks first.
+- Preview: the 540p proxies, built one at a time, newest request first; while one is being made the clip's own picture shows dimmed under "Loading the clip…". Glass pills over a text step aside (come back on hover / keyboard focus).
+- Not in T2 (honest "comes in Tn" labels in the app): transitions + text animations (T3); keyframes, zoom punch, ramps, effects, stickers, looks, crop (T4); music + SFX (T5); Auto Montage + montage export (T6).
+
 ## 5. Results so far (measured)
 
 **Phase 2 on VOD #1** (`docs/02` §18)
@@ -126,6 +135,13 @@
   - Windows job time: run 3 = 6 min 6 s · run 4 = 22 min 8 s · run 7 = 14 min 8 s · run 11 = 11 min 14 s (Windows minutes bill ×2).
 - **Owner review (step 6):** verdict FIXES, 8 must-fix + 18 should-fix, all fixed (report kept in scratch: `owner_review_v01.md`). Each item checked against the code and on screenshots in EN + AR at 1280×800, 1920×1080 and 1280×720. On the real engine through the dev bridge, Home shows VOD #1's picture (a combat frame, made in 0.3 s) in EN and AR.
 - **Tests:** 296 engine unit tests pass on Linux (2 Windows-only skip); app 57 vitest + typecheck + build; Rust 4. CI runs them on every push; the Windows build runs the engine tests on the bundled Python.
+
+**T2 (real timeline, 2026-12-05)**
+- **Review:** 5 independent lenses (logic, browser clicks EN + AR, real engine with VOD #1 video through the dev bridge, saving / data safety, T1 look + Arabic + accessibility) → 56 findings (14 must, 25 should, 17 nit). Three fixers, then 6 independent verification rounds (each: a browser lens EN + AR and a real-video lens on VOD #1), each round's findings fixed before the next. Round 6: **both lenses APPROVED**; its 2 actionable nits (a press up to 6 px outside a caption at the frame's edge did nothing; the first mouse drag in typed words was cancelled) fixed and re-run. All must + should fixed; small nits deferred (§7 item 14).
+- **Preview pills (measured, 1280×800 + 1920×1080, EN + AR):** 100 grip drags 0 fails; pointer grazing the pills 0 fails; no page text selected by a picture drag; Delete hands focus to the next block.
+- **Logic fuzz:** 24,000 random actions through the real store: 0 rule breaks; undo / redo exact on all 9,988 changing actions.
+- **Real video (VOD #1 proxies):** paused frames match the playhead exactly (+0 frames); play drift after a cut median 0.058 s; save → reload → undo round-trips.
+- **Tests:** app 444 vitest + typecheck + demo build; engine 336 unit tests pass (7 skip: Windows-only + YAMNet model).
 
 ## 6. Method that worked
 - **VOD #1 download:** Sam's WeTransfer link. The allow-list got `wetransfer.com` + `download.wetransfer.com` (Sam approved). The file is read-only at `/home/user/clipforge-vods/` (outside both repos; lost when the session ends).
@@ -162,8 +178,12 @@
 11. **Verify list** still open in `docs/02`: hotkey swallow · NVIDIA redistribution terms · Qwen3-VL VRAM · AMD/Intel free-VRAM counter · llama-server `--device` flags · `zscale` / `libplacebo` in the LGPL build.
 12. **Pin exception:** `pin-project-lite` 0.2.19 (soundness fix; all older 0.2.x yanked). Re-run `tools/win/lock_age.py` after 2026-12-16 and drop the `--allow`.
 13. **Windows N editions** need the Media Feature Pack for `h264_mf` when the PC has no NVIDIA / AMD / Intel encoder.
+14. **T2 deferred nits:** (a) after a cut the picture runs ~0.06 s behind the clock and jumps a little on Pause: tune `SYNC_S` on the real Windows app (no way to measure it here); (b) moving / trimming a timeline block from the keyboard needs its own spec (today: trim-to-playhead menu, cut / paste at the playhead). (c) small feel items: the words under a pill read clear ~0.4 s after the mouse leaves the preview (250 ms grace + fade); the next clip's trim start zone begins 7 px inside it; the dimmed poster reaches full dim at ~0.3 s; a `clip.preview.cancel` that arrives before its request registered stops nothing (never seen in a real run); the bottom corner handles of a text pushed into the frame's very corner are partly cut by the picture's 18 px rounded corner (the centre still grabs); at 1920×1080 a selected text that covers a whole small pill (aspect, tools) makes it reachable only after deselecting (Esc), as rule 6 says. (d) the press reach around a selected text is 7 px on its right / bottom side and ~8 px on its left / top (browser edge rounding; harmless).
+15. **Editor speed on first open:** the 540p proxies are built one at a time on demand (CPU here: up to ~94 s for one reply while 9 queue). Measure on the RTX 3070; T6 may pre-build them after a scan.
+16. **Text Setting at 1280×800** is 47 px taller than the panel: the cut edge fades and a chevron scrolls to the rest (fits from a 900 px high window).
 
 ## 8. Next steps
+0. **Sam: try T2** on the demo link (§2) → **T2 OK** (Claude builds T3, then stops) or **ALL PHASES** (Claude builds T3 → T6 without stopping, then T7 installer for the RTX 3070), or `FIX: <what>`.
 1. **Sam (step 7), after Sam's GO:** install `v0.1.0-test.11` (link in §2) on the RTX 3070 and use it on a recording → one verdict line, e.g. `INSTALL OK` or `PROBLEM: <screen> – <what happened>`.
 2. **Claude, after Sam's verdict:** fix what step 7 finds (and §7 issue 7 in the same `[win-build]` run). Claude merges PR #3 only on Sam's one-word **MERGE**.
 3. **Sam:** send **VOD #2**: 20–60 min, your voice on its own mic track, some laughs; say EN / AR / mixed. The VOD #1 WeTransfer link expires **2026-12-06**.
@@ -173,5 +193,5 @@
 ## 9. Re-attach in a new session
 - **VOD #1:** the WeTransfer link from the chat (expires 2026-12-06), or send the file again.
 - **VOD #2**, when ready.
-- **The UI reference screenshot** (not stored in the repo).
+- **The UI reference screenshot** (not stored in the repo; T1 matches it).
 - Scratch data (models, job database, renders, screenshots) is lost with the session. Rebuild it with `clipforge models fetch whisper` + a fresh run. Sam's marks stay safe in the scoreboard's database; the installer stays on the GitHub pre-release.

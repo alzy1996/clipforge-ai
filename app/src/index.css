@@ -77,7 +77,9 @@
     font-size: 15px;
     line-height: 24px;
   }
-  html[lang="ar"] * {
+  /* Except the editor's preview text: it is the user's own look and carries its own spacing
+     (look.ts gives Arabic words 0, so Arabic stays unspaced there too). */
+  html[lang="ar"] :not(.pv-text, .pv-text *) {
     letter-spacing: 0 !important;
   }
   button,

@@ -13,8 +13,9 @@ import threading
 import time
 import zipfile
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from . import PROTOCOL_VERSION, __version__, hardware, jobs, log, models
 from .db import Store
@@ -31,6 +32,11 @@ CAPTION_LANGS = ("auto", "en", "ar")
 LAYOUTS = ("A", "C")
 #: Options for jobs started by the app (docs/02 §7.1): stop before RENDER, make 540p proxies.
 APP_JOB_OPTIONS = {"stop_before": "render", "proxies": True}
+#: The editor project model version the engine stores (docs/05 §7.4, app/src/editor/model/types.ts).
+PROJECT_VERSION = 1
+#: Most bytes of project + history JSON one save may hold, so the project.get reply line stays under the
+#: protocol's 1 MiB (docs/05 §7.4).
+PROJECT_MAX_BYTES = 900_000
 Emit = Callable[[str, dict[str, Any]], None]
 
 
@@ -45,6 +51,73 @@ SETTING_DEFAULTS: dict[str, Callable[[], Any]] = {"export.out_dir": default_out_
 
 def _noop(_e: str, _d: dict[str, Any]) -> None:
     pass
+
+
+def _strict_json(obj: Any, arg: str) -> str:
+    """Compact JSON as the protocol sends it; NaN / ±inf (not JSON) or a lone UTF-16 surrogate in a
+    string (not UTF-8) → BAD_ARGS naming `arg`."""
+    try:
+        text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        text.encode("utf-8")
+        return text
+    except (ValueError, UnicodeEncodeError):  # UnicodeEncodeError is a ValueError; named for the reader
+        raise EngineError("BAD_ARGS", {"arg": arg}) from None
+
+
+class BuildGate:
+    """Proxy builds asked for by clip.preview (docs/02 §7.1). At most `slots` run at once; a waiting
+    request that may start goes newest first (while the user scrubs the editor's timeline, the clip
+    under the playhead is the one asked for last); a clip already being built is waited for, never
+    built twice at the same time. Nine libx264 builds at once took 38–62 s each on 4 cores against
+    16 s for the longest alone (T2 review REAL-1), so builds queue instead. A waiter whose token is
+    cancelled leaves the queue (Cancelled); `wake` makes waiters look at their tokens again."""
+
+    def __init__(self, slots: int = 1) -> None:
+        self._cond = threading.Condition()
+        self._slots = max(1, slots)
+        self._active: set[str] = set()
+        self._waiting: list[tuple[int, str]] = []  # (arrival, key), newest last
+        self._seq = 0
+
+    def _next(self) -> tuple[int, str] | None:
+        """The waiter that may start now: the newest whose clip is not being built; None when full."""
+        if len(self._active) >= self._slots:
+            return None
+        return next((w for w in reversed(self._waiting) if w[1] not in self._active), None)
+
+    @contextmanager
+    def slot(self, key: str, token: CancelToken | None = None) -> Iterator[None]:
+        """Holds one build slot for `key` (a clip id) while the block runs; raises Cancelled when
+        `token` is cancelled while it waits."""
+        with self._cond:
+            self._seq += 1
+            me = (self._seq, key)
+            self._waiting.append(me)
+            while self._next() != me:
+                if token is not None and token.cancelled:
+                    self._waiting.remove(me)
+                    self._cond.notify_all()
+                    raise Cancelled()
+                self._cond.wait()
+            self._waiting.remove(me)
+            self._active.add(key)
+            self._cond.notify_all()  # another slot may still be free for the next waiter
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._active.discard(key)
+                self._cond.notify_all()
+
+    def wake(self) -> None:
+        """Waiters look at their tokens again (after a cancel)."""
+        with self._cond:
+            self._cond.notify_all()
+
+    def waiting(self) -> int:
+        """Requests waiting for a slot (tests)."""
+        with self._cond:
+            return len(self._waiting)
 
 
 class Core:
@@ -64,6 +137,11 @@ class Core:
         self._exports: dict[str, dict[str, Any]] = {}
         self._dl_lock = threading.Lock()
         self._downloads: dict[str, CancelToken] = {}
+        #: clip.preview proxy builds: one at a time, newest request first (REAL-1).
+        self._proxy_gate = BuildGate(1)
+        #: clip id → the tokens of its clip.preview calls still running (clip.preview.cancel stops them).
+        self._preview_lock = threading.Lock()
+        self._previews: dict[str, list[CancelToken]] = {}
         self._recover_interrupted()
 
     # --- lifecycle ----------------------------------------------------------
@@ -375,22 +453,58 @@ class Core:
         return rows
 
     def clip_preview(self, clip_id: str) -> dict[str, Any]:
-        """Paths the Review player needs. Makes the 540p proxy when it is missing or no longer covers
-        the clip (a later trim). Runs beside the heavy lane: it writes only its own files."""
+        """Paths the Review player and the editor need. Makes the 540p proxy when it is missing or no
+        longer covers the clip (a later trim). Runs beside the heavy lane: it writes only its own files.
+        Builds wait for the proxy gate (one at a time, the newest request first); a proxy that is
+        ready answers at once. `clip_preview_cancel` stops the wait or the build (CANCELLED)."""
+        token = CancelToken()
+        with self._preview_lock:
+            self._previews.setdefault(clip_id, []).append(token)
+        try:
+            return self._clip_preview(clip_id, token)
+        except Cancelled:
+            raise EngineError("CANCELLED", {"clip_id": clip_id}) from None
+        finally:
+            with self._preview_lock:
+                mine = self._previews.get(clip_id, [])
+                if token in mine:
+                    mine.remove(token)
+                if not mine:
+                    self._previews.pop(clip_id, None)
+
+    def _clip_preview(self, clip_id: str, token: CancelToken) -> dict[str, Any]:
         from .stages import common, preview
         row = self.clip_rows([clip_id])[0]
-        token = CancelToken()
         ctx = self.job_ctx(row["job_id"], token)
-        px = preview.read_proxy(ctx.cache, clip_id)
         t_in, t_out = common.final_span(row)
-        if px is None or not (px["t0_s"] <= t_in + 1e-3 and t_out <= px["t0_s"] + px["duration_s"] + 1e-3):
-            px = preview.make_proxy(ctx, row)
+
+        def covers(px: dict[str, Any] | None) -> bool:
+            return px is not None and px["t0_s"] <= t_in + 1e-3 and t_out <= px["t0_s"] + px["duration_s"] + 1e-3
+
+        px = preview.read_proxy(ctx.cache, clip_id)
+        if not covers(px):
+            with self._proxy_gate.slot(clip_id, token):
+                px = preview.read_proxy(ctx.cache, clip_id)  # made while this request waited?
+                if not covers(px):
+                    token.check()
+                    px = preview.make_proxy(ctx, row)
         d = ctx.cache / "previews" / clip_id
         wave = d / "wave.json"
         return {"clip_id": clip_id, "proxy_path": str(preview.proxy_files(ctx.cache, clip_id)[0]),
                 "proxy_t0_s": px["t0_s"], "proxy_duration_s": px["duration_s"],
                 "thumb_path": str(d / "thumb.jpg") if (d / "thumb.jpg").exists() else None,
                 "wave_path": str(wave) if wave.exists() else None}
+
+    def clip_preview_cancel(self, clip_id: str) -> dict[str, Any]:
+        """Stops every clip.preview call for the clip that is waiting for the proxy gate or building
+        (the editor's playhead has left it: the build slot goes to the clip it wants now). Those calls
+        answer CANCELLED; the half-made proxy is removed (make_proxy). A ready proxy is not touched."""
+        with self._preview_lock:
+            tokens = list(self._previews.get(clip_id, []))
+        for tok in tokens:
+            tok.cancel()
+        self._proxy_gate.wake()
+        return {"clip_id": clip_id, "cancelled": len(tokens)}
 
     # --- exports (heavy lane, docs/02 §7.1) ----------------------------------
     def start_export(self, clip_ids: list[Any], formats: list[Any], layout: str, out_dir: str) -> dict[str, Any]:
@@ -531,3 +645,52 @@ class Core:
             c.execute("UPDATE clips SET status=?, updated_by='user', updated_at=? WHERE id=?",
                       (status, utc_now(), clip_id))
         return {"clip_id": clip_id, "verdict": verdict}
+
+    # --- editor projects (docs/05 §7.4) ------------------------------------------
+    def project_get(self, job_id: str) -> dict[str, Any]:
+        """The scan's saved editor project and undo history. A scan never saved has project and history
+        null and rev 0. NOT_FOUND when the job does not exist."""
+        row = self.store.one("SELECT p.project_json, p.history_json, p.rev, p.updated_at FROM jobs j "
+                             "LEFT JOIN projects p ON p.job_id=j.id WHERE j.id=?", (job_id,))
+        if not row:
+            raise EngineError("NOT_FOUND", {"what": "job", "id": job_id})
+        if row["project_json"] is None:
+            return {"project": None, "rev": 0, "history": None, "updated_at": None}
+        history = row["history_json"]
+        return {"project": json.loads(row["project_json"]), "rev": row["rev"],
+                "history": json.loads(history) if history is not None else None, "updated_at": row["updated_at"]}
+
+    def project_save(self, job_id: str, project: Any, history: Any = None, backup: bool = False) -> dict[str, Any]:
+        """Store the scan's editor project (the app's autosave) with its undo history; each save replaces
+        both (no history = none kept) and puts rev up by one. With `backup`, the row being replaced is
+        first copied to project_backups (the app asks for it when it could not open the saved project, so
+        a damaged or newer one is never lost). BAD_ARGS (arg project / history) unless the project is a v1
+        model of this job with tracks and items lists, history is an object or None, and their JSON
+        together is at most PROJECT_MAX_BYTES. NOT_FOUND when the job does not exist."""
+        v = project.get("v") if isinstance(project, dict) else None
+        if (type(v) is not int or v != PROJECT_VERSION or project.get("jobId") != job_id
+                or not isinstance(project.get("tracks"), list) or not isinstance(project.get("items"), list)):
+            raise EngineError("BAD_ARGS", {"arg": "project"})
+        if history is not None and not isinstance(history, dict):
+            raise EngineError("BAD_ARGS", {"arg": "history"})
+        project_json = _strict_json(project, "project")
+        history_json = None if history is None else _strict_json(history, "history")
+        size = len(project_json.encode("utf-8"))
+        if size > PROJECT_MAX_BYTES:
+            raise EngineError("BAD_ARGS", {"arg": "project"})
+        if history_json is not None and size + len(history_json.encode("utf-8")) > PROJECT_MAX_BYTES:
+            raise EngineError("BAD_ARGS", {"arg": "history"})
+        now = utc_now()
+        with self.store.tx() as c:
+            if not c.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
+                raise EngineError("NOT_FOUND", {"what": "job", "id": job_id})
+            if backup:
+                c.execute("INSERT INTO project_backups (job_id, project_json, history_json, rev, updated_at, backed_up_at) "
+                          "SELECT job_id, project_json, history_json, rev, updated_at, ? FROM projects WHERE job_id=?",
+                          (now, job_id))
+            c.execute("INSERT INTO projects (job_id, project_json, history_json, rev, updated_at) VALUES (?,?,?,1,?) "
+                      "ON CONFLICT(job_id) DO UPDATE SET project_json=excluded.project_json, "
+                      "history_json=excluded.history_json, rev=rev+1, updated_at=excluded.updated_at",
+                      (job_id, project_json, history_json, now))
+            rev = c.execute("SELECT rev FROM projects WHERE job_id=?", (job_id,)).fetchone()["rev"]
+        return {"rev": rev, "updated_at": now}

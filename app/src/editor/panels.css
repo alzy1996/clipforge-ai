@@ -1,0 +1,719 @@
+/*
+ * The live panels above the timeline (docs/05 §7.5) on top of the T1 look in editor.css: every T1
+ * size and colour stays; this file adds only what T2 needs. pv- = preview, mp- = media panel,
+ * in- = inspector, tb- = top bar.
+ */
+
+/* ---------- preview ---------- */
+.pv.is-over {
+  box-shadow: inset 0 0 0 2px var(--ed-green);
+}
+.pv:fullscreen {
+  border-radius: 0;
+}
+/* The picture keeps T1's rounded corners (the panel's 18 px) inside the panel. */
+.pv-frame {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 18px;
+  background: #000;
+}
+.pv:fullscreen .pv-frame {
+  border-radius: 0;
+}
+.pv-still,
+.pv-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.pv-still {
+  background: center / cover no-repeat;
+}
+.pv-video {
+  object-fit: cover;
+  visibility: hidden;
+}
+.pv-video.is-on {
+  visibility: visible;
+}
+.pv-texts {
+  position: absolute;
+  inset: 0;
+}
+.pv-text {
+  position: absolute;
+  width: max-content;
+  max-width: 96%;
+  padding: 0.1em 0.3em;
+  transform: translate(-50%, -50%);
+  border: 1px solid transparent;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.pv-text:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+/* A selected text comes above the other texts; a shown glass pill stays above it (.pv .ed-glass). */
+.pv-text.is-sel,
+.pv-text.is-typing,
+.pv-text.is-dragging {
+  z-index: 4;
+}
+/* The T1 glass box. */
+.pv-text.is-sel,
+.pv-text.is-typing {
+  background: rgba(255, 255, 255, 0.13);
+  backdrop-filter: blur(6px);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+.pv-text.is-typing {
+  cursor: text;
+}
+.pv-words {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.pv-edit {
+  min-width: 1ch;
+  user-select: text;
+  caret-color: #fff;
+}
+/* The glass box already shows that the words are being typed. */
+.ed .pv-edit:focus-visible {
+  outline: none;
+}
+.pv-text .ed-handle {
+  touch-action: none;
+}
+.pv-text .ed-handle.tl,
+.pv-text .ed-handle.br {
+  cursor: nwse-resize;
+}
+.pv-text .ed-handle.tr,
+.pv-text .ed-handle.bl {
+  cursor: nesw-resize;
+}
+/* A selected text's reach for presses (Preview.tsx .pv-reach, look.ts within): TEXT_REACH_PX (6 px)
+   around its box, and its grip with everything between them (set inline). Painted under the words,
+   handles and grip; a shown glass pill is above it and keeps its clicks (R4-F2). -8px: the box's
+   1-px border, the 6 px the pills count, and 1 px so a press on that far edge is still the text's
+   (Preview.tsx PRESS_REACH_PX, R5V-F2). */
+.pv-reach {
+  position: absolute;
+  inset: -8px;
+  cursor: move;
+}
+/* The grip of a selected text that lies under the pills (preview/look.ts gripFor): above them, in the
+   text's glass. Pointing at it hides the pills over the text; dragging it moves the text. */
+.pv-grip {
+  position: absolute;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 20px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.13);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  cursor: move;
+  touch-action: none;
+}
+.pv-empty {
+  position: absolute;
+  inset: 0 0 64px;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0 24px;
+  pointer-events: none;
+  text-align: center;
+}
+.pv-empty span {
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(14, 15, 17, 0.78);
+  color: var(--ed-ink-2);
+  font-size: 13px;
+  font-weight: 700;
+}
+.pv-spin {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+/* No video up yet (the clip's proxy is being made or loaded): the clip's own picture, dimmed after
+   0.12 s with a short fade, so a proxy that loads in a few frames never darkens it (R1-1). */
+.pv-spin.is-wait {
+  background: rgba(0, 0, 0, 0.55);
+  animation: pv-dim-in 0.15s ease-out 0.12s both;
+}
+@keyframes pv-dim-in {
+  from {
+    background: transparent;
+  }
+}
+/* The badge comes after BADGE_MS (Preview.tsx) and fades in. */
+.pv-spin-badge {
+  animation: pv-badge-in 0.2s ease-out both;
+}
+@keyframes pv-badge-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pv-spin-badge {
+    animation: none;
+  }
+  /* The same wait, with no fade. */
+  .pv-spin.is-wait {
+    animation-duration: 0s;
+  }
+}
+/* Readable on a busy game frame: a dark badge with the words, not a bare ring. */
+.pv-spin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 9px;
+  padding-inline: 12px 16px;
+  border-radius: 999px;
+  background: rgba(14, 15, 17, 0.86);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+  color: #f1f2f4;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.pv-spin-badge .spin {
+  border-color: rgba(255, 255, 255, 0.28);
+  border-top-color: #fff;
+}
+/* A shown pill is above every text and takes the clicks in its box. A pill over a text hides while
+   the pointer is off the preview (preview/look.ts pillVisibility) and lets clicks through to the
+   text; keyboard focus in it always shows it. */
+.pv .ed-glass {
+  z-index: 5;
+  transition: opacity 0.15s ease;
+  /* Their words (the clock) cannot be selected and dragged: a native drag cancels the pointer and the
+     panel would take it as gone, hiding the pill under a resting mouse (R2-2). */
+  user-select: none;
+}
+.pv .ed-glass.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+.pv .ed-glass.is-hidden:focus-visible,
+.pv .ed-glass.is-hidden:has(:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pv .ed-glass {
+    transition: none;
+  }
+}
+.pv-error {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.66);
+  text-align: center;
+  font-size: 13px;
+}
+.pv-error p {
+  margin: 0;
+}
+/* The app's own button here: editor.css gives every .ed button the text colour around it. */
+.ed .pv-error button {
+  font: revert-layer;
+  color: revert-layer;
+}
+.pv-bar {
+  cursor: pointer;
+  touch-action: none;
+}
+.pv-bar::before {
+  content: "";
+  position: absolute;
+  inset: -9px 0;
+}
+.pv-bar:focus-visible {
+  outline-offset: 6px;
+}
+.pv-mute {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 26px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  cursor: pointer;
+}
+.pv-mute:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.pv-vol {
+  cursor: pointer;
+  touch-action: none;
+}
+.pv-vol::before {
+  content: "";
+  position: absolute;
+  inset: -4px -14px;
+}
+
+/* ---------- media panel ---------- */
+/* The rail's white mark sits beside the open tool (T1: beside Media). */
+.ed-rail-btn[aria-current="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -24.5px;
+  top: calc(50% - 11.5px);
+  width: 2px;
+  height: 23px;
+  border-radius: 1px;
+  background: #e8e9eb;
+}
+.mp-lib {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.mp-lib .ed-import,
+.mp-lib .ed-tabs {
+  flex: none;
+}
+.mp-scroll {
+  flex: 1;
+  min-height: 0;
+  margin-top: 15px;
+  padding-bottom: 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3a3b3e transparent;
+}
+.mp-tiles {
+  margin-top: 0;
+  /* The T1 gap: with 10 px the second row's names fall under the panel's edge (Arabic ones most). */
+  row-gap: 4px;
+}
+/* One fixed line for a name: Arabic (Cairo) lines are taller and were cut at the bottom. */
+.ed-tile > .mp-name {
+  line-height: 20px;
+}
+.mp-tile {
+  position: relative;
+}
+.mp-tile > .mp-used {
+  position: absolute;
+  top: 6px;
+  inset-inline-start: 6px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ed-green);
+  color: #0e0f11;
+  overflow: visible;
+}
+.mp-tile > .mp-len {
+  position: absolute;
+  top: 54px;
+  inset-inline-end: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(14, 15, 17, 0.78);
+  color: #e6e7e9;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.mp-add {
+  position: absolute;
+  top: 6px;
+  inset-inline-end: 6px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(14, 15, 17, 0.72);
+  cursor: pointer;
+}
+/* MEDIA 1 is locked: the "+" says so (tooltip, and a toast on click). */
+.mp-add[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.mp-add:hover {
+  background: var(--ed-green);
+  color: #0e0f11 !important;
+}
+.mp-note {
+  margin: 0;
+  padding: 4px 2px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ed-ink-3);
+}
+.mp-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 14px 14px 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3a3b3e transparent;
+}
+.mp-pane h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+.mp-pane p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ed-ink-2);
+}
+.mp-pane .mp-phase {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #2a1d3d;
+  color: #cfaef7;
+  font-size: 12px;
+  font-weight: 700;
+}
+.mp-grid {
+  display: grid;
+  gap: 8px;
+}
+.mp-big {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--ed-field);
+  font-size: 13.5px;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+}
+.mp-big:hover:not(:disabled) {
+  background: #2b2c2f;
+}
+.mp-big:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ed .mp-primary {
+  background: #fbfbfb;
+  color: #141517;
+}
+.ed .mp-primary:hover {
+  background: #e4e5e8;
+}
+.ed .mp-danger {
+  color: #ff9b8f;
+}
+
+/* ---------- inspector ---------- */
+/* T1's head is 24 px tall where the card is drawn (its 26 px row was squeezed by the cards). */
+.ed-inspector > .ed-insp-head {
+  height: 24px;
+}
+.in-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0 -6px;
+  /* No top padding: the first card starts where T1's did (142 px at 1280 × 800). The bottom margin
+     keeps the "more below" chevron (5 px up, 22 px tall) under the body, never on a field (V2-D2). */
+  padding: 0 6px 4px;
+  margin-bottom: 11px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3a3b3e transparent;
+}
+/* More cards than fit (DESIGN-6): the cut edge fades out, so a card is never just a cut-off strip,
+   and the chevron (.in-more) sits just under the fade. The fade depths are FADE_TOP_PX and
+   FADE_BOTTOM_PX in panels.ts: a field reached with Tab is scrolled clear of them. */
+.in-body.is-more-below {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+.in-body.is-more-above {
+  mask-image: linear-gradient(to bottom, transparent, #000 22px);
+}
+.in-body.is-more-above.is-more-below {
+  mask-image: linear-gradient(to bottom, transparent, #000 22px, #000 calc(100% - 40px), transparent);
+}
+.in-more {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 11px;
+  background: var(--ed-field);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  color: #e6e7e9;
+  cursor: pointer;
+}
+.in-more:hover {
+  background: #2b2c2f;
+}
+.in-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.in-fields:disabled {
+  opacity: 0.55;
+}
+.in-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.in-row > span,
+.in-row > label {
+  flex: 0 0 34%;
+  min-width: 0;
+  font-size: 12.5px;
+  color: #d4d5d8;
+}
+.in-ctl {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.in-ro {
+  flex: 1;
+  justify-content: flex-start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.in-num,
+.in-hex {
+  flex: 1;
+  cursor: text;
+}
+.in-num input,
+.in-hex input[type="text"] {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.in-num input::placeholder {
+  color: #e6e7e9;
+  opacity: 1;
+}
+/* One field greyed out on its own (letter spacing for Arabic words); the tooltip says why. */
+.in-num.is-off {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.in-num.is-off input {
+  cursor: not-allowed;
+}
+.in-num:focus-within,
+.in-hex:focus-within {
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+}
+.in-swatch {
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  cursor: pointer;
+}
+.in-color {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.in-meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 5px;
+  margin: 0;
+  font-size: 12px;
+}
+.in-meta dt {
+  color: var(--ed-ink-3);
+  white-space: nowrap;
+}
+.in-meta dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: end;
+  color: #e6e7e9;
+  font-variant-numeric: tabular-nums;
+}
+.in-name {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 800;
+}
+.in-hint,
+.in-note,
+.in-why {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ed-ink-3);
+}
+.in-note {
+  color: #e9c46a;
+}
+.in-why span {
+  color: var(--ed-ink-2);
+  font-weight: 700;
+}
+.in-seg {
+  flex: 1;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--ed-pill);
+}
+.in-seg .ed-align {
+  height: 28px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.in-toggle {
+  flex: 0 0 36px;
+  height: 30px;
+}
+.in-toggle[aria-pressed="true"] {
+  color: #ff9b8f;
+}
+.in-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ed-field);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.in-btn:hover:not(:disabled) {
+  background: #2b2c2f;
+}
+.in-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ed .in-danger {
+  color: #ff9b8f;
+}
+.in-words {
+  width: 100%;
+  /* One compact line (T2 adds the words to the T1 card); it grows as lines are typed. */
+  min-height: 30px;
+  max-height: 120px;
+  field-sizing: content;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  resize: vertical;
+  background: var(--ed-field);
+  color: #e6e7e9;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.in-words:focus-visible {
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+}
+
+/* ---------- top bar ---------- */
+.tb-save {
+  position: absolute;
+  inset-inline-start: calc(100% + 14px);
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  background: #1c1d1f;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ed-crumb .tb-save.is-error {
+  background: #2c1a1a;
+  color: #ff9b8f;
+}
+.tb-retry {
+  padding: 0 0 0 4px;
+  border: 0;
+  background: none;
+  color: #fff !important;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}

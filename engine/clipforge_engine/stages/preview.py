@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 import json
+import math
 import os
 from pathlib import Path
 
@@ -29,6 +30,9 @@ THUMB = (320, 180)
 WAVE_RATE = 8000
 WAVE_STEP_S = 0.02
 PAD_S = 10.0  # fallback when a profile has no tuning.preview.pad_s
+#: proxy.json version. 2: t0_s is the first frame's exact time (proxy_start); a proxy made before
+#: it can start a frame late, so it is read as missing and made again.
+PROXY_V = 2
 
 
 def thumbnail(ctx, t: float, dst) -> None:
@@ -53,14 +57,33 @@ def proxy_files(cache: Path, clip_id: str) -> tuple[Path, Path]:
 
 
 def read_proxy(cache: Path, clip_id: str) -> dict[str, Any] | None:
-    """The proxy's sidecar ({t0_s, duration_s, span, height, encoder}) when proxy.mp4 exists."""
+    """The proxy's sidecar ({v, t0_s, duration_s, span, height, encoder}) when proxy.mp4 exists and
+    the sidecar is of this version (PROXY_V); None otherwise, so an older proxy is made again."""
     mp4, meta = proxy_files(cache, clip_id)
     if not (mp4.exists() and meta.exists()):
         return None
     try:
-        return json.loads(meta.read_text(encoding="utf-8"))
+        info = json.loads(meta.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    return info if isinstance(info, dict) and info.get("v") == PROXY_V else None
+
+
+def proxy_start(a: float, rate: float) -> tuple[float, float]:
+    """Where a proxy that should cover from `a` (VOD seconds) starts: (seek_s, t0_s).
+
+    t0_s is the last source frame time k / rate at or before `a`, and is what the proxy's first
+    frame shows. ffmpeg's input seek keeps the first frame whose stored time is at or after the
+    seek point, and those stored times are exact on some files (1/15360) and rounded to the
+    millisecond on others (many OBS recordings), so seeking to k / rate, or to `a` rounded to the
+    millisecond, keeps frame k on one kind and drops it on the other (the proxy then starts a frame
+    late, or t0_s says it starts 0.3 ms after it does). Seeking a quarter frame before k / rate is
+    past frame k − 1 and before frame k on both, and the CFR output still puts frame k at 0 s.
+    """
+    if not rate > 0:
+        return max(0.0, a), max(0.0, a)
+    k = max(0, math.floor(a * rate + 1e-3))
+    return max(0.0, (k - 0.25) / rate), k / rate
 
 
 def make_proxy(ctx, r: dict[str, Any]) -> dict[str, Any]:
@@ -83,7 +106,8 @@ def make_proxy(ctx, r: dict[str, Any]) -> dict[str, Any]:
     mp4, meta = proxy_files(ctx.cache, r["id"])
     mp4.parent.mkdir(parents=True, exist_ok=True)
     tmp = mp4.with_name(f"proxy.{new_id('t')}.part")
-    args = media.ffmpeg_base() + ["-v", "error", "-y", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", ctx.vod["path"],
+    seek, t0 = proxy_start(a, rate)
+    args = media.ffmpeg_base() + ["-v", "error", "-y", "-ss", f"{seek:.6f}", "-t", f"{b - seek:.6f}", "-i", ctx.vod["path"],
                                   "-filter_complex", graph, "-map", "[v]"]
     if plan is not None:
         args += ["-map", "[a]", "-c:a", "aac", "-b:a", f"{int(tun['audio_kbps'])}k", "-ac", "2"]
@@ -97,7 +121,9 @@ def make_proxy(ctx, r: dict[str, Any]) -> dict[str, Any]:
     finally:
         if tmp.exists():
             tmp.unlink()
-    info = {"t0_s": round(a, 3), "duration_s": round(b - a, 3), "span": [t_in, t_out], "height": height,
+    # t0_s unrounded (to the microsecond): the app maps a VOD second to proxy time with it, and a
+    # value rounded up by 0.3 ms made every paused seek land on the frame before (REAL-2).
+    info = {"v": PROXY_V, "t0_s": round(t0, 6), "duration_s": round(b - t0, 6), "span": [t_in, t_out], "height": height,
             "encoder": enc}
     atomic_write_json(meta, info)
     return info

@@ -1,0 +1,718 @@
+/**
+ * The inspector (docs/05 §7.5) in the T1 look, for what is selected:
+ *
+ * - nothing → Project Setting: the frame (16 : 9 / 9 : 16), frame rate, length and clip count;
+ * - a clip → Clip Setting: name, place on the timeline, the part of the recording, speed, volume,
+ *   mute, Detach sound and why the clip was picked;
+ * - a sound → Sound Setting: volume and mute;
+ * - a text → the T1 "Text Setting" card, live, plus the words themselves;
+ * - several → how many, Duplicate and Delete.
+ *
+ * Every field changes the project at once; a run of changes to one field (typing, a colour drag)
+ * is one undo step (state.ts coalesceKey). Items on a locked track are shown but cannot change.
+ * When the cards are taller than the panel (Text Setting in a window under 900 px high) the cut edge
+ * fades and a chevron at the bottom scrolls on, so the hidden cards can be found (DESIGN-6).
+ */
+import type { LucideIcon } from "lucide-react";
+import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
+  ArrowDownToLine,
+  ChevronDown,
+  ChevronsUpDown,
+  Copy,
+  CopyPlus,
+  Italic,
+  RotateCcw,
+  Trash2,
+  Type,
+  Underline,
+  Unlink,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { cx, noMouseFocus } from "../components/ui";
+import { fmtClock as fmtSec } from "../i18n/format";
+import { useT } from "../i18n/useT";
+import { cueParts } from "../review/why";
+import { SPEED_STEP, STYLE_LIMITS, TEXT_FONTS, TEXT_MAX_CHARS, TEXT_WEIGHTS, itemById, itemEnd, projectFrames, trackById } from "./model/ops";
+import { fmtClock, fmtTimecode } from "./model/time";
+import {
+  SPEED_MAX,
+  SPEED_MIN,
+  VOLUME_MAX,
+  type Aspect,
+  type AudioItem,
+  type Item,
+  type MediaItem,
+  type Project,
+  type TextAlign,
+  type TextItem,
+  type TextStyle,
+} from "./model/types";
+import { fmtNumber, parseHex, parseNumber, revealBy, scrollEdges, wordsToCommit } from "./panels";
+import { isArabic } from "./preview/look";
+import { I, askStartOver, useMenu } from "./parts";
+import { useEditor } from "./state";
+import type { MenuEntry } from "./timeline/ContextMenu";
+
+const ed = useEditor.getState;
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+
+const ASPECTS: Aspect[] = ["16x9", "9x16"];
+const WEIGHT_KEY: Record<TextStyle["weight"], string> = {
+  400: "editor.weight.regular",
+  600: "editor.weight.semibold",
+  700: "editor.weight.bold",
+  800: "editor.weight.extrabold",
+  900: "editor.weight.black",
+};
+const ALIGNS: [TextAlign, LucideIcon, string][] = [
+  ["left", AlignLeft, "editor.alignLeft"],
+  ["center", AlignCenter, "editor.alignCenter"],
+  ["right", AlignRight, "editor.alignRight"],
+  ["justify", AlignJustify, "editor.justify"],
+];
+
+/** The inspector for the current selection (see the file comment). */
+export function Inspector() {
+  const { t } = useT();
+  const project = useEditor((s) => s.project) as Project;
+  const selection = useEditor((s) => s.selection);
+  const menu = useMenu();
+  const items = selection.map((id) => itemById(project, id)).filter((it): it is Item => it !== undefined);
+  const one = items.length === 1 ? items[0] : null;
+  const locked = one ? (trackById(project, one.trackId)?.locked ?? false) : false;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ above: false, below: false });
+
+  // More cards than fit: measured after every render (the selection or a field changed them), on
+  // scroll, and whenever the panel or a card changes size (a window resize, a taller words field).
+  const look = useCallback(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const e = scrollEdges(el.scrollTop, el.scrollHeight, el.clientHeight);
+    setEdges((cur) => (cur.above === e.above && cur.below === e.below ? cur : e));
+  }, []);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(el);
+    for (const card of el.querySelectorAll(".ed-card")) ro.observe(card);
+    return () => ro.disconnect();
+  });
+  // A field reached with the keys is scrolled clear of the faded edges (V2-D1), after the browser's
+  // own scroll into view. Not while a pointer is down in the panel: the pointer put it there.
+  const pressed = useRef(false);
+  const reveal = (e: FocusEvent<HTMLDivElement>) => {
+    const el = bodyRef.current;
+    const field = e.target;
+    if (!el || pressed.current || !(field instanceof HTMLElement) || !field.matches(":focus-visible")) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== field) return;
+      const box = el.getBoundingClientRect();
+      const r = field.getBoundingClientRect();
+      const by = revealBy(r.top - box.top, r.bottom - box.top, el.clientHeight);
+      if (by !== 0) el.scrollBy({ top: by });
+    });
+  };
+  const scrollOn = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    el.scrollBy({ top: Math.max(40, el.clientHeight * 0.8), behavior: still ? "auto" : "smooth" });
+  };
+
+  let title: string;
+  let body: ReactNode;
+  if (!items.length) {
+    title = t("editor.setting.project");
+    body = <ProjectSetting project={project} />;
+  } else if (!one) {
+    title = t("editor.selected", { n: items.length });
+    body = <ManySetting />;
+  } else if (one.kind === "text") {
+    title = t("editor.textSetting");
+    body = <TextSetting item={one} locked={locked} />;
+  } else if (one.kind === "media") {
+    title = t("editor.setting.clip");
+    body = <ClipSetting item={one} project={project} locked={locked} />;
+  } else {
+    title = t("editor.setting.sound");
+    body = <SoundSetting item={one} project={project} locked={locked} />;
+  }
+
+  const openMore = (el: HTMLElement) => {
+    const s = ed();
+    const entries: MenuEntry[] = items.length
+      ? [
+          { label: t("editor.copy"), icon: Copy, onSelect: () => s.copy() },
+          { label: t("editor.duplicate"), icon: CopyPlus, onSelect: () => s.duplicate() },
+          ...(one?.kind === "media"
+            ? [{ label: t("editor.detachSound"), icon: Unlink, disabled: locked || one.muted, onSelect: () => s.detachSound(one.id) }]
+            : []),
+          { label: t("editor.delete"), icon: Trash2, danger: true, onSelect: () => s.deleteSelection(false) },
+        ]
+      : [
+          { label: t("editor.text.add"), icon: Type, onSelect: () => s.addTextAtPlayhead(t("editor.text.new")) },
+          { label: t("editor.startOver"), icon: RotateCcw, danger: true, onSelect: askStartOver },
+        ];
+    menu.open(el, t("editor.more"), entries);
+  };
+
+  return (
+    <section className="ed-panel ed-inspector" aria-label={title}>
+      <div className="ed-insp-head">
+        <h2>{title}</h2>
+        <button
+          type="button"
+          className="ed-more"
+          aria-label={t("editor.more")}
+          title={t("editor.more")}
+          aria-haspopup="menu"
+          onClick={(e) => openMore(e.currentTarget)}
+          {...noMouseFocus}
+        >
+          <svg width="18" height="8" viewBox="0 0 18 8" aria-hidden="true">
+            <circle cx="3" cy="4" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+            <circle cx="9" cy="4" r="1.3" fill="currentColor" />
+            <circle cx="15" cy="4" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          </svg>
+        </button>
+      </div>
+      <div
+        ref={bodyRef}
+        className={cx("in-body", edges.above && "is-more-above", edges.below && "is-more-below")}
+        onScroll={look}
+        onFocus={reveal}
+        onPointerDown={() => (pressed.current = true)}
+        onPointerUp={() => (pressed.current = false)}
+        onPointerCancel={() => (pressed.current = false)}
+        onPointerLeave={() => (pressed.current = false)}
+      >
+        {locked ? <p className="in-note">{t("editor.locked")}</p> : null}
+        {body}
+      </div>
+      {edges.below ? (
+        // For the mouse: keys reach every field with Tab, and the panel scrolls to it.
+        <button
+          type="button"
+          className="in-more"
+          tabIndex={-1}
+          aria-label={t("editor.inspector.more")}
+          title={t("editor.inspector.more")}
+          onClick={scrollOn}
+          {...noMouseFocus}
+        >
+          <I as={ChevronDown} size={16} />
+        </button>
+      ) : null}
+      {menu.node}
+    </section>
+  );
+}
+
+/** A labelled row of a card: the T1 ".ed-prop" label on the inline start, the control after it. */
+function Row({ label, children, htmlFor }: { label: string; children: ReactNode; htmlFor?: string }) {
+  return (
+    <div className="in-row">
+      {htmlFor ? <label htmlFor={htmlFor}>{label}</label> : <span>{label}</span>}
+      <div className="in-ctl">{children}</div>
+    </div>
+  );
+}
+
+/** A value that cannot be changed here, in a T1 field. */
+function ReadOnly({ children, ltr }: { children: ReactNode; ltr?: boolean }) {
+  return (
+    <span className="ed-field in-ro" dir={ltr ? "ltr" : undefined}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * A typed number in a T1 field: a value in range changes the project as it is typed (one undo
+ * step for the run, `coalesceKey`); leaving the field clamps a number out of range and puts back a
+ * text that is not a number. ↑ ↓ step it.
+ */
+function NumberField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  decimals = 2,
+  suffix,
+  icon,
+  grow,
+  id,
+  disabled,
+  reason,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  decimals?: number;
+  suffix?: string;
+  icon?: LucideIcon;
+  grow?: number;
+  id?: string;
+  /** Greyed out on its own (a locked track greys the whole fieldset instead). */
+  disabled?: boolean;
+  /** Why it is greyed out: the tooltip, and read with the field's name. */
+  reason?: string;
+  onCommit: (n: number) => void;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const put = (n: number) => {
+    const v = clamp(Math.round(n / step) * step, min, max);
+    if (Math.abs(v - value) > 1e-9) onCommit(Number(v.toFixed(6)));
+    return v;
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") e.currentTarget.blur();
+    else if (e.key === "Escape") {
+      setText(null);
+      e.currentTarget.blur();
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      const v = put(value + (e.key === "ArrowUp" ? step : -step));
+      setText(fmtNumber(v, decimals));
+    }
+  };
+  return (
+    <span className={cx("ed-field in-num", disabled && "is-off")} style={grow ? { flex: grow } : undefined} title={disabled ? reason : undefined}>
+      <input
+        id={id}
+        type="text"
+        inputMode="decimal"
+        dir="ltr"
+        disabled={disabled}
+        aria-label={disabled && reason ? `${label}. ${reason}` : label}
+        value={text ?? fmtNumber(value, decimals)}
+        onFocus={(e) => {
+          setText(fmtNumber(value, decimals));
+          e.currentTarget.select();
+        }}
+        onChange={(e) => {
+          setText(e.target.value);
+          const n = parseNumber(e.target.value);
+          if (n !== null && n >= min && n <= max) put(n);
+        }}
+        onBlur={() => {
+          const n = text === null ? null : parseNumber(text);
+          if (n !== null) put(n);
+          setText(null);
+        }}
+        onKeyDown={onKey}
+      />
+      {suffix ? <small>{suffix}</small> : null}
+      {icon ? <I as={icon} size={14} /> : null}
+    </span>
+  );
+}
+
+/** A colour: the swatch (opens the system picker) and the six hex digits. */
+function HexField({ label, value, onCommit }: { label: string; value: string; onCommit: (hex: string) => void }) {
+  const { t } = useT();
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <span className="ed-field in-hex" style={{ flex: 1.4 }}>
+      <label className="ed-swatch in-swatch" style={{ background: value }} title={t("editor.pickColor")}>
+        <input
+          type="color"
+          className="in-color"
+          aria-label={`${label}: ${t("editor.pickColor")}`}
+          value={value.toLowerCase()}
+          onChange={(e) => {
+            const hex = parseHex(e.target.value);
+            if (hex) onCommit(hex);
+          }}
+        />
+      </label>
+      <input
+        type="text"
+        dir="ltr"
+        aria-label={`${label} ${t("editor.hex")}`}
+        maxLength={7}
+        spellCheck={false}
+        value={text ?? value.replace("#", "")}
+        onFocus={(e) => {
+          setText(value.replace("#", ""));
+          e.currentTarget.select();
+        }}
+        onChange={(e) => {
+          setText(e.target.value);
+          const hex = parseHex(e.target.value);
+          if (hex && hex !== value) onCommit(hex);
+        }}
+        onBlur={() => setText(null)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+        }}
+      />
+      <small>{t("editor.hex")}</small>
+    </span>
+  );
+}
+
+/** A T1 field that opens a menu of choices (Font, Weight). */
+function PickField({ label, value, grow, items }: { label: string; value: string; grow?: number; items: MenuEntry[] }) {
+  const menu = useMenu();
+  return (
+    <>
+      <button
+        type="button"
+        className="ed-field"
+        style={grow ? { flex: grow } : undefined}
+        aria-label={`${label}: ${value}`}
+        aria-haspopup="menu"
+        onClick={(e) => menu.open(e.currentTarget, label, items)}
+      >
+        <span>{value}</span>
+        <I as={ChevronDown} size={14} />
+      </button>
+      {menu.node}
+    </>
+  );
+}
+
+function ProjectSetting({ project }: { project: Project }) {
+  const { t } = useT();
+  const total = projectFrames(project);
+  const clips = project.items.filter((it) => it.kind === "media").length;
+  return (
+    <div className="ed-card">
+      <Row label={t("editor.aspect")}>
+        <div className="in-seg" role="group" aria-label={t("editor.aspect")}>
+          {ASPECTS.map((a) => (
+            <button key={a} type="button" className="ed-align" aria-pressed={project.aspect === a} onClick={() => ed().setAspect(a)}>
+              <span dir="ltr">{t(`editor.aspect.${a}`)}</span>
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row label={t("editor.frameRate")}>
+        <ReadOnly>{t("editor.fps", { n: project.fps })}</ReadOnly>
+      </Row>
+      <Row label={t("editor.length")}>
+        <ReadOnly ltr>{fmtClock(total, project.fps)}</ReadOnly>
+      </Row>
+      <Row label={t("editor.clipCount")}>
+        <ReadOnly ltr>{clips}</ReadOnly>
+      </Row>
+    </div>
+  );
+}
+
+/** Where an item sits on the timeline (mm:ss:ff) and which part of the recording it shows. */
+function Place({ item, fps }: { item: MediaItem | AudioItem; fps: number }) {
+  const { t } = useT();
+  const srcOut = item.srcIn + (item.dur / fps) * item.speed;
+  return (
+    <dl className="in-meta">
+      <dt>{t("editor.used")}</dt>
+      <dd>{t("editor.range", { a: fmtTimecode(item.start, fps), b: fmtTimecode(itemEnd(item), fps) })}</dd>
+      <dt>{t("editor.source")}</dt>
+      <dd>{t("editor.range", { a: fmtSec(item.srcIn), b: fmtSec(srcOut) })}</dd>
+    </dl>
+  );
+}
+
+/**
+ * Volume (0 … 200 %) and the mute switch of a clip or a sound. A media element cannot play louder
+ * than as recorded, so above 100 % a note says the preview plays it at 100 %.
+ */
+function Loudness({ item }: { item: MediaItem | AudioItem }) {
+  const { t } = useT();
+  const id = useId();
+  return (
+    <>
+      <Row label={t("editor.volume")} htmlFor={id}>
+        <NumberField
+          id={id}
+          label={t("editor.volume")}
+          value={item.volume * 100}
+          min={0}
+          max={VOLUME_MAX * 100}
+          step={1}
+          decimals={0}
+          suffix="%"
+          onCommit={(n) => ed().setItemProps(item.id, { volume: n / 100 }, { coalesceKey: `vol:${item.id}` })}
+        />
+        <button
+          type="button"
+          className="ed-align in-toggle"
+          aria-pressed={item.muted}
+          aria-label={item.muted ? t("editor.unmute") : t("editor.mute")}
+          title={item.muted ? t("editor.unmute") : t("editor.mute")}
+          onClick={() => ed().setItemProps(item.id, { muted: !item.muted })}
+        >
+          <I as={item.muted ? VolumeX : Volume2} size={16} />
+        </button>
+      </Row>
+      {item.volume > 1 && !item.muted ? <p className="in-hint">{t("editor.volume.capped")}</p> : null}
+    </>
+  );
+}
+
+function ClipSetting({ item, project, locked }: { item: MediaItem; project: Project; locked: boolean }) {
+  const { t, tx } = useT();
+  const name = useEditor((s) => s.ctx.sources[item.clipId]?.name ?? item.clipId);
+  const row = useEditor((s) => s.clips.find((c) => c.id === item.clipId));
+  const cue = row ? cueParts(row) : null;
+  const speedId = useId();
+  return (
+    <fieldset className="in-fields" disabled={locked}>
+      <div className="ed-card">
+        <p className="in-name">
+          <bdi>{name}</bdi>
+        </p>
+        <Place item={item} fps={project.fps} />
+        {cue ? (
+          <p className="in-why">
+            <span>{t("editor.why")}</span> {t("review.cue", { cue: tx(cue.label), t: cue.t })}
+          </p>
+        ) : null}
+      </div>
+      <div className="ed-card">
+        <Row label={t("editor.speed")} htmlFor={speedId}>
+          <NumberField
+            id={speedId}
+            label={t("editor.speed")}
+            value={item.speed}
+            min={SPEED_MIN}
+            max={SPEED_MAX}
+            step={SPEED_STEP}
+            suffix="×"
+            onCommit={(n) => ed().setSpeed(item.id, n, { coalesceKey: `speed:${item.id}` })}
+          />
+        </Row>
+        <p className="in-hint">{t("editor.speed.note")}</p>
+        <Loudness item={item} />
+        <button type="button" className="in-btn" disabled={item.muted} onClick={() => ed().detachSound(item.id)}>
+          <I as={Unlink} size={16} />
+          {t("editor.detachSound")}
+        </button>
+      </div>
+    </fieldset>
+  );
+}
+
+function SoundSetting({ item, project, locked }: { item: AudioItem; project: Project; locked: boolean }) {
+  const name = useEditor((s) => s.ctx.sources[item.clipId]?.name ?? item.clipId);
+  return (
+    <fieldset className="in-fields" disabled={locked}>
+      <div className="ed-card">
+        <p className="in-name">
+          <bdi>{name}</bdi>
+        </p>
+        <Place item={item} fps={project.fps} />
+      </div>
+      <div className="ed-card">
+        <Loudness item={item} />
+      </div>
+    </fieldset>
+  );
+}
+
+function TextSetting({ item, locked }: { item: TextItem; locked: boolean }) {
+  const { t } = useT();
+  const st = item.style;
+  const wordsId = useId();
+  const key = (field: string) => ({ coalesceKey: `style:${item.id}:${field}` });
+  const style = (patch: Partial<TextStyle>, field: string) => ed().setItemProps(item.id, { style: patch }, key(field));
+  const [sizeLo, sizeHi] = STYLE_LIMITS.size;
+  const [lsLo, lsHi] = STYLE_LIMITS.letterSpacing;
+  const [lhLo, lhHi] = STYLE_LIMITS.lineHeight;
+  // The words field while it is emptied (by id, so another text never shows it): see wordsToCommit.
+  const [emptiedId, setEmptied] = useState<string | null>(null);
+  const emptied = emptiedId === item.id;
+  // Arabic letters must join, so they are never letter-spaced (look.ts): the field would do nothing.
+  const arabic = isArabic(item.text);
+
+  const fonts: MenuEntry[] = TEXT_FONTS.map((f) => ({ label: f, dir: "ltr", onSelect: () => style({ font: f }, "font") }));
+  const weights: MenuEntry[] = TEXT_WEIGHTS.map((w) => ({ id: String(w), label: t(WEIGHT_KEY[w]), onSelect: () => style({ weight: w }, "weight") }));
+
+  return (
+    <fieldset className="in-fields" disabled={locked}>
+      <div className="ed-card">
+        <label className="sr-only" htmlFor={wordsId}>
+          {t("editor.text.words")}
+        </label>
+        <textarea
+          id={wordsId}
+          className="in-words"
+          dir="auto"
+          rows={1}
+          maxLength={TEXT_MAX_CHARS}
+          placeholder={t("editor.text.words")}
+          value={emptied ? "" : item.text}
+          onChange={(e) => {
+            const words = wordsToCommit(e.target.value);
+            setEmptied(words === null ? item.id : null);
+            if (words !== null) ed().setItemProps(item.id, { text: words }, { coalesceKey: `text:${item.id}` });
+          }}
+          // An emptied field saves nothing; leaving it brings the last words back.
+          onBlur={() => setEmptied(null)}
+        />
+        <div className="ed-card-row">
+          <PickField label={t("editor.font")} value={st.font} grow={1.6} items={fonts} />
+          <NumberField
+            label={t("editor.size")}
+            value={st.size}
+            min={sizeLo}
+            max={sizeHi}
+            step={1}
+            decimals={0}
+            suffix={t("editor.px")}
+            onCommit={(n) => style({ size: n }, "size")}
+          />
+          <PickField label={t("editor.weight")} value={t(WEIGHT_KEY[st.weight])} grow={1.25} items={weights} />
+        </div>
+        <div className="ed-card-row">
+          <LineHeightField value={st.lineHeight} min={lhLo} max={lhHi} onCommit={(v) => style({ lineHeight: v }, "lineHeight")} />
+          <NumberField
+            label={t("editor.letterSpacing")}
+            disabled={arabic}
+            reason={t("editor.letterSpacing.arabic")}
+            value={st.letterSpacing}
+            min={lsLo}
+            max={lsHi}
+            step={0.1}
+            decimals={1}
+            suffix="%"
+            icon={ChevronsUpDown}
+            onCommit={(n) => style({ letterSpacing: n }, "letterSpacing")}
+          />
+        </div>
+        <div className="ed-card-row">
+          {ALIGNS.map(([a, icon, k]) => (
+            <button key={a} type="button" className="ed-align" aria-label={t(k)} title={t(k)} aria-pressed={st.align === a} onClick={() => style({ align: a }, "align")}>
+              <I as={icon} size={17} />
+            </button>
+          ))}
+          <button
+            type="button"
+            className="ed-align"
+            aria-label={t("editor.italic")}
+            title={t("editor.italic")}
+            aria-pressed={st.italic}
+            onClick={() => style({ italic: !st.italic }, "italic")}
+          >
+            <I as={Italic} size={17} />
+          </button>
+          <button
+            type="button"
+            className="ed-align"
+            aria-label={t("editor.underline")}
+            title={t("editor.underline")}
+            aria-pressed={st.underline}
+            onClick={() => style({ underline: !st.underline }, "underline")}
+          >
+            <I as={Underline} size={17} />
+          </button>
+        </div>
+      </div>
+      <div className="ed-card ed-prop">
+        <span>{t("editor.color")}</span>
+        <HexField label={t("editor.color")} value={st.color} onCommit={(hex) => style({ color: hex }, "color")} />
+        <NumberField
+          label={`${t("editor.color")} ${t("editor.opacity")}`}
+          value={st.colorOpacity * 100}
+          min={0}
+          max={100}
+          step={1}
+          decimals={0}
+          suffix="%"
+          onCommit={(n) => style({ colorOpacity: n / 100 }, "colorOpacity")}
+        />
+      </div>
+      <div className="ed-card ed-prop">
+        <span>{t("editor.border")}</span>
+        <HexField label={t("editor.border")} value={st.border} onCommit={(hex) => style({ border: hex }, "border")} />
+        <NumberField
+          label={`${t("editor.border")} ${t("editor.opacity")}`}
+          value={st.borderOpacity * 100}
+          min={0}
+          max={100}
+          step={1}
+          decimals={0}
+          suffix="%"
+          onCommit={(n) => style({ borderOpacity: n / 100 }, "borderOpacity")}
+        />
+      </div>
+    </fieldset>
+  );
+}
+
+/** Line height: "Auto" (empty) or a number; the T1 field with its icon. */
+function LineHeightField({ value, min, max, onCommit }: { value: number | null; min: number; max: number; onCommit: (v: number | null) => void }) {
+  const { t } = useT();
+  const [text, setText] = useState<string | null>(null);
+  const shown = value === null ? "" : fmtNumber(value, 2);
+  const read = (s: string): number | null | undefined => {
+    if (!s.trim()) return null;
+    const n = parseNumber(s);
+    return n === null ? undefined : n;
+  };
+  return (
+    <span className="ed-field in-num">
+      <input
+        type="text"
+        inputMode="decimal"
+        dir="ltr"
+        aria-label={t("editor.lineHeight")}
+        placeholder={t("editor.auto")}
+        value={text ?? shown}
+        onFocus={(e) => {
+          setText(shown);
+          e.currentTarget.select();
+        }}
+        onChange={(e) => {
+          setText(e.target.value);
+          const v = read(e.target.value);
+          if (v === null && value !== null) onCommit(null);
+          else if (typeof v === "number" && v >= min && v <= max && v !== value) onCommit(v);
+        }}
+        onBlur={() => {
+          const v = text === null ? undefined : read(text);
+          if (typeof v === "number") {
+            const c = clamp(v, min, max);
+            if (c !== value) onCommit(c);
+          }
+          setText(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+        }}
+      />
+      <I as={ArrowDownToLine} size={14} />
+    </span>
+  );
+}
+
+function ManySetting() {
+  const { t } = useT();
+  return (
+    <div className="ed-card in-many">
+      <button type="button" className="in-btn" onClick={() => ed().duplicate()}>
+        <I as={CopyPlus} size={16} />
+        {t("editor.duplicate")}
+      </button>
+      <button type="button" className="in-btn in-danger" onClick={() => ed().deleteSelection(false)}>
+        <I as={Trash2} size={16} />
+        {t("editor.delete")}
+      </button>
+    </div>
+  );
+}

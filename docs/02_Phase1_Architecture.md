@@ -431,7 +431,7 @@ DIRECTOR (P3)
 
 ## 7. IPC protocol (app ⇄ engine)
 
-One JSON object per line · UTF-8 · `\n` · ≤ 1 MiB per line · `"v": 1` on every message.
+One JSON object per line · UTF-8 · `\n` · ≤ 1 MiB per line · `"v": 1` on every message. A longer line is skipped unread and answered `LINE_TOO_LONG {max_bytes}` with the request's `id` when its first 256 bytes carry one (else `id: null`); the app never sends one (its client refuses it at once with the same code).
 
 ```json
 {"v":1,"id":"c17","cmd":"job.start","args":{"vod_id":"v_3f2a9c1e0b7d","mode":"both","formats":["16x9","9x16"],"caption_lang":"auto"}}
@@ -488,13 +488,16 @@ The app uses these exact shapes. Real samples from VOD #1 are in `app/src/engine
 | `models.download` | `{name}` → `{name, state: "downloading"}`. Events: `models.progress {name, done_bytes, total_bytes, pct}`, then `models.done {name}` or `models.failed {name, code, key, params}`. Resumes a partial download. |
 | `models.cancel` | `{name}` → `{name, state: "cancelling"}` while it downloads, else its current state. The partial file is kept for resume; the download then ends with `models.failed {code: "CANCELLED"}`. |
 | `vod.remove` | `{vod_id, delete_cache?: false}` → `{vod_id, removed: true}`. Refused with `BUSY` while a job of that VOD is queued or running. |
-| `clips.list` | each clip row also carries `thumb_path`, `proxy_path` (absolute, or `null` if not made) and `proxy_t0_s` (the VOD time where the proxy starts) |
-| `clip.preview` | `{clip_id}` → `{clip_id, proxy_path, proxy_t0_s, proxy_duration_s, thumb_path, wave_path}`. Re-makes the proxy if it is missing. Proxy: H.264 + AAC MP4, 540 px high, `[in − 10 s, out + 10 s]`. |
+| `clips.list` | each clip row also carries `thumb_path`, `proxy_path` (absolute, or `null` if not made) and `proxy_t0_s` (the VOD time of the proxy's first frame) |
+| `clip.preview` | `{clip_id}` → `{clip_id, proxy_path, proxy_t0_s, proxy_duration_s, thumb_path, wave_path}`. Re-makes the proxy if it is missing, no longer covers the clip, or was made before `proxy.json` version 2. Proxy: H.264 + AAC MP4, 540 px high, `[in − 10 s, out + 10 s]`. Builds run one at a time, the newest request first, and one clip is never built twice at once (T2 review: nine at once took 38 to 62 s each on 4 cores); a proxy that exists answers at once. The app allows `clip.preview` 10 minutes. `proxy_t0_s` is exact (to the µs): the start is snapped to the source frame k at or before `in − 10 s` and ffmpeg seeks a quarter frame before it, so frame k is the first frame whether the file stores exact or millisecond-rounded frame times (the old `-ss` rounded to 3 decimals started a frame late on one kind and 0.3 ms early on the other). |
+| `clip.preview.cancel` | `{clip_id}` → `{clip_id, cancelled}`. Stops every `clip.preview` of that clip still waiting for the build slot or building (ffmpeg is stopped, the part file removed); each answers `CANCELLED`, and `cancelled` counts them (0: nothing to stop). The editor sends it for a clip the playhead has left while the clip under it still needs its proxy (T2 review REAL-1 / R1-2). |
 | `export.start` | `{clip_ids, formats, layout: "A"\|"C", out_dir}` → `{batch_id, queue_position}`. Same encode + QC as RENDER (§12). Files are never overwritten (`_v2`, `_v3`). |
 | `export.cancel` | `{batch_id}` → `{batch_id, status: "cancelled"\|"cancelling"}`. A batch still in the queue is `cancelled` at once and also sends `export.failed {code: "CANCELLED"}`; a running one stops after the current file is cleaned up (no `.part` file left). |
 | `job.list` | `{limit?: 20}` → `{jobs[{job_id, vod_id, vod_name, vod_path, status, stage, mode, formats, created_at, finished_at, error_code, clips, kept, deleted}]}`, newest first (Home) |
 | `settings.get` | `{key}` → `{key, value, is_default}`. An unset key the app uses returns its default with `is_default: true` (e.g. `export.out_dir` = `<Videos>\ClipForge`). |
 | `logs.export` | → `{zip_path}` (a zip of the log folder in `<data>\exports\`; the user decides where to send it) |
+| `project.get` | `{job_id}` → `{project, rev, history, updated_at}`: the scan's saved editor project (T2, `docs/05` §7.4). Never saved: `project: null`, `rev: 0`, `history: null`, `updated_at: null`. `NOT_FOUND` when the job does not exist. |
+| `project.save` | `{job_id, project, history?, backup?: false}` → `{rev, updated_at}`. Replaces the project and its undo history (no `history` = none kept); `rev` goes up by one per save. With `backup: true` the row being replaced is first copied to `project_backups` (migration 0004; the app asks for it when it could not open the saved project, so nothing is lost silently); `BAD_ARGS {arg: "backup"}` when it is not a boolean. `BAD_ARGS {arg: "project"}` unless `project.v == 1`, `project.jobId == job_id` and `tracks` / `items` are lists; `BAD_ARGS {arg: "history"}` when `history` is not an object. The JSON of project + history may be at most 900 000 bytes (so the `project.get` reply stays under the 1 MiB line), else `BAD_ARGS` naming the one that passed it. `NOT_FOUND` when the job does not exist. Table `projects` (migration 0003), one row per job; removing the recording removes it. |
 
 **Export events:**
 - `export.progress {batch_id, clip_id, format, files_done, files_total, overall_pct}`: as each file starts (a clip's first file starts with its loudness passes, so its row shows a progress bar from the first second, not "queued")
@@ -673,6 +676,24 @@ CREATE TABLE models (
   status TEXT NOT NULL CHECK (status IN ('missing','downloading','ready','corrupt')),
   updated_at TEXT NOT NULL
 );
+
+-- 0003 (T2, docs/05 §7.4): the editor project of a scan, one row per job, autosaved by the app.
+CREATE TABLE projects (
+  job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  project_json TEXT NOT NULL,                  -- timeline model v 1 (app/src/editor/model/types.ts)
+  history_json TEXT,                           -- last undo steps, or NULL
+  rev INTEGER NOT NULL DEFAULT 0,              -- +1 per save
+  updated_at TEXT NOT NULL
+);
+
+-- 0004 (T2): a saved project the app could not open is copied here before it is replaced.
+CREATE TABLE project_backups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  project_json TEXT NOT NULL, history_json TEXT,
+  rev INTEGER NOT NULL, updated_at TEXT NOT NULL, backed_up_at TEXT NOT NULL
+);
+CREATE INDEX project_backups_job ON project_backups(job_id);
 ```
 
 **Folders**

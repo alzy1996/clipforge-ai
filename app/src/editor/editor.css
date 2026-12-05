@@ -13,6 +13,8 @@
   --ed-ruler: #232728;
   --ed-tl-head: #191a1c;
   --ed-tracks: #131416;
+  /* Keyboard focus on the timeline's blocks (white is their selection). */
+  --ed-focus: #b48cff;
   --ed-media: #8835e5;
   --ed-media-edge: #a577da;
   --ed-media-chip: #5a2a95;
@@ -52,6 +54,39 @@
 .ed :focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
+}
+/* "Skip to the timeline": out of sight until the keyboard reaches it (first Tab stop). */
+.ed-skip {
+  position: fixed;
+  top: 8px;
+  inset-inline-start: 8px;
+  z-index: 60;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--ed-pill);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+.ed-skip:focus {
+  transform: none;
+}
+/* The engine is stopped or starting: greyed out and inert (EditorScreen) under the banner. */
+.ed.is-down {
+  opacity: 0.5;
+}
+.ed-engine {
+  position: fixed;
+  top: 84px;
+  left: 50%;
+  z-index: 55;
+  width: min(760px, calc(100% - 32px));
+  transform: translateX(-50%);
+}
+.ed-engine > div {
+  padding: 0;
 }
 
 /* ---------- top bar ---------- */
@@ -128,7 +163,8 @@
   background: none;
   border: 0;
   cursor: pointer;
-  max-width: 320px;
+  /* A whole "HELLDIVERS 2_dd-mm-yyyy_hh-mm-ss-mmm.mp4" name fits; longer ones end in "…" (full name in the tooltip). */
+  max-width: 344px;
 }
 .ed-crumb bdi {
   overflow: hidden;
@@ -198,16 +234,6 @@
   flex-direction: column;
   align-items: center;
   padding-top: 6px;
-}
-.ed-rail::after {
-  content: "";
-  position: absolute;
-  inset-inline-end: 0;
-  top: 13px;
-  width: 2px;
-  height: 23px;
-  border-radius: 1px;
-  background: #e8e9eb;
 }
 .ed-rail-btn {
   position: relative;
@@ -532,7 +558,8 @@
 }
 .ed-field small {
   font-size: 10.5px;
-  color: #7c7f83;
+  /* 5.09 : 1 on the field (#7c7f83 was 3.96 : 1, under WCAG AA for small text). */
+  color: #8f9294;
 }
 .ed-field svg {
   color: #8b8e92;
@@ -831,6 +858,8 @@
 .ed-block-text {
   background: var(--ed-text-clip);
   padding-inline-start: 16px;
+  /* Dark words on the cyan block: 5.95 : 1 (white was 2.91 : 1). */
+  color: #0e0f11;
 }
 .ed-block-text .ed-chip {
   background: var(--ed-text-chip);
