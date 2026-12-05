@@ -124,6 +124,7 @@ jobs:
           python -m pip install --no-deps --require-hashes --only-binary :all: --target "$RUNNER_TEMP/testdeps" -r tools/win/requirements-test.lock
       - name: Engine unit tests on the bundled Python and wheels
         if: ${{ !cancelled() }}
+        timeout-minutes: 25
         working-directory: engine
         env:
           PYTHONPATH: ${{ runner.temp }}\testdeps
@@ -131,7 +132,7 @@ jobs:
           CLIPFORGE_FONTS: ${{ runner.temp }}\assets\fonts
         run: |
           export PATH="$(cygpath -u "$RUNNER_TEMP")/testffmpeg:$PATH"
-          ../app/src-tauri/engine-dist/python/python.exe -X utf8 -m pytest -q
+          ../app/src-tauri/engine-dist/python/python.exe -X utf8 -m pytest -v -o faulthandler_timeout=240 -o console_output_style=classic
 
       - name: Rust toolchain (app/src-tauri/rust-toolchain.toml)
         if: ${{ !cancelled() }}
