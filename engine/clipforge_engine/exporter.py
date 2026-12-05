@@ -227,7 +227,12 @@ def run_timeline_batch(core: "Core", batch: dict[str, Any], token: CancelToken) 
         # 1. The sound, once.
         progress(None, "audio", 0.0, 0.0, force=True)
         aplan = render.audio_plan(ctx)
-        audio = mixer.make_audio(plans[formats[0]], vod_path, aplan["inputs"] if aplan else None, a, work, token)
+        # T5: imported files and SFX ({id: audio file}); Core.asset_paths comes with package B's assets.
+        asset_ids = sorted({x["clip"] for x in plans[formats[0]]["audio"] if x.get("origin")})
+        resolve = getattr(core, "asset_paths", None)
+        assets = resolve(asset_ids) if (asset_ids and callable(resolve)) else None
+        audio = mixer.make_audio(plans[formats[0]], vod_path, aplan["inputs"] if aplan else None, a, work, token,
+                                 assets=assets)
         progress(None, "audio", 100.0, AUDIO_SHARE, force=True)
         enc = encoders.choose(core.paths, rcfg, token)
         game = render.game_slug(ctx.profile)
@@ -256,9 +261,11 @@ def run_timeline_batch(core: "Core", batch: dict[str, Any], token: CancelToken) 
                 gfx_list = stage.dir / f"gfx_{fmt}.ffconcat"
                 gfx_list.write_text(timeline.ffconcat(gfx), encoding="utf-8")
             sharpen = rcfg["vertical"].get("sharpen") if fmt == "9x16" else None
+            vid_ids = sorted(timeline.layer_assets(plan))
+            vfiles = core.asset_video_files(vid_ids) if vid_ids else None
             vg = timeline.build_video(plan, catalog=cat, vod_path=vod_path,
                                       gfx_list=str(gfx_list) if gfx_list else None, sharpen=sharpen, cfr=cfr,
-                                      stage_dir=stage.dir)
+                                      stage_dir=stage.dir, asset_files=vfiles)
             state["ts_parts"] += vg.timestamp_parts
             script = timeline.write_script(work / f"graph_{fmt}.txt", vg.graph)
             dst = render.unique_path(out_dir, timeline.output_name(game, frames, num, den, fmt))

@@ -314,6 +314,40 @@
     "scale": 0.25,
     "radius": 0.12
   },
+  "import": {
+    "_note": "T5: an imported image becomes a still this long (seconds); video and audio come in at their full length.",
+    "image_default_s": 3.0
+  },
+  "music": {
+    "_note": "T5 (docs/05 §9.2): an imported song's default level sits bedLu LU under the timeline's game sound: gain_dB = clamp((L_game + bedLu) - L_music, gain_min_db, gain_max_db).",
+    "bedLu": -12,
+    "gain_min_db": -30,
+    "gain_max_db": 6
+  },
+  "duck": {
+    "_note": "T5: music / SFX under the voice, from the computed envelope (never sidechaincompress). Linear in dB between breakpoints; attack from speech onset, release after it.",
+    "db": -12,
+    "attack_s": 0.15,
+    "release_s": 0.4
+  },
+  "volume_line": {
+    "points_max": 64,
+    "db_min": -60,
+    "db_max": 6
+  },
+  "sfx": {
+    "_note": "T5: SFX made in code by sfx.py (numpy, fixed seeds, no licences, no AI). Seconds, 44.1 kHz, peak -3 dBFS, 3 variants each; ids are '<kind>_<variant>'. An added SFX's default level sits relLu LU from the timeline's game sound: gain_dB = clamp((L_game + relLu) - L_sfx, music.gain_min_db, music.gain_max_db); volume 1 when either loudness is unknown.",
+    "relLu": 0,
+    "rate": 44100,
+    "peak_dbfs": -3,
+    "variants": 3,
+    "kinds": [
+      {"id": "whoosh", "dur_s": 0.6},
+      {"id": "hit", "dur_s": 0.35},
+      {"id": "riser", "dur_s": 2.0},
+      {"id": "boom", "dur_s": 1.5}
+    ]
+  },
   "filters": {
     "_note": "FFmpeg names the T3 graphs use (docs/05 §8.5, §8.6, §8.8). lgpl_proven: in the shipped LGPL n8.1.3 smoke lists already; lgpl_new: LGPL, proven by T3's own [win-build] (T3) and added for T4 (§9.1 export: hflip … rgbashift, each checked by tools/win/smoke_bundle.py); gpl_forbidden: never in a graph (the shipped build has none of them).",
     "lgpl_proven": ["avgblur", "color", "crop", "format", "fps", "overlay", "scale", "setsar", "unsharp"],

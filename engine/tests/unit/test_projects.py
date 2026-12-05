@@ -333,14 +333,14 @@ def test_backup_arg_and_a_too_long_line_over_json_lines(core):
         eng.stopping.set()
 
 
-# --- project versions (docs/05 §8.2: one bump per phase; v2 = T3, v3 = T4) --------------------------------
+# --- project versions (docs/05 §8.2: one bump per phase; v2 = T3, v3 = T4, v4 = T5) -----------------------
 def test_every_version_up_to_project_version_is_kept_as_given(core):
     job = _job(core)
     for v in range(1, PROJECT_VERSION + 1):
         p = {**_project(job), "v": v, "transitions": [], "fadeIn": None, "fadeOut": None}
         core.project_save(job, p)
         assert core.project_get(job)["project"] == p
-    assert PROJECT_VERSION == 3
+    assert PROJECT_VERSION == 4
 
 
 def test_project_version_matches_the_app():

@@ -18,6 +18,7 @@ import {
   stickerDefaultFrames,
   zoomPunchFrames,
 } from "./catalogT4";
+import { settleAudio } from "./audio";
 import { baseProp, dropKey, evalKeys, evalProp, keyPropsOf, keysOf, propLimits, putKey, settleKf } from "./keys";
 import {
   addTrack,
@@ -173,7 +174,7 @@ export function normParams(fx: string, raw: unknown): Record<string, number> {
  * touched here: ops keep it legal and validate checks it on load. The same object when nothing changes.
  */
 export function settleItem(it: Item): Item {
-  if (it.kind === "audio") return it;
+  if (it.kind === "audio") return settleAudio(it);
   let next: Item = it;
   const set = (key: string, value: unknown) => {
     next = withField(next, key, value);
@@ -461,7 +462,7 @@ export function freezeFrame(p: Project, ctx: Ctx, id: string | null, frame: numb
   }
   const stillId = `i${q.nextId}`;
   const still: StillItem = { id: stillId, kind: "still", trackId: it.trackId, start: at, dur, clipId: it.clipId, srcAt };
-  let s: Item = still;
+  let s: Item = it.origin ? { ...still, origin: it.origin } : still;
   // The picture as it looks at that frame: the transform's values there (keys flattened), crop, colour.
   const tf: Transform = {
     x: evalProp(it, "x", local),

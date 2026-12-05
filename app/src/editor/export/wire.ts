@@ -12,7 +12,9 @@
  * - TransSpan `over` → `layers`.
  * - Fx: shake `sw, sh` → `w, h`; glow `{r, t, amount}` → `{thr, r, o}`; `item` dropped.
  * - ASpan: `src: "mix"` → no src (speed 1); `src: "game"` → `speed`, and on a ramp `src` = the VOD
- *   second at every frame edge (f1 − f0 + 1 of them, the time map's).
+ *   second at every frame edge (f1 − f0 + 1 of them, the time map's). v4 (T5) `origin` ("file" /
+ *   "sfx", `clip` = the asset id) and `env` ({f, db} breakpoints: volume line + duck) pass through as
+ *   they are: timeline.check_plan and mixer.py read the same names.
  */
 import { cropFor, LUMA709, type ASpan, type FxSpan, type Layer, type PlanColor, type RenderPlan, type VSpan } from "../model/plan";
 import { srcTimeAt } from "../model/timeMap";

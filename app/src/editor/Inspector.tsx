@@ -4,7 +4,8 @@
  * - nothing → Project Setting: the frame (16 : 9 / 9 : 16), frame rate, length and clip count;
  * - a clip → Clip Setting: name, place on the timeline, the part of the recording, speed, volume,
  *   mute, Detach sound and why the clip was picked;
- * - a sound → Sound Setting: volume and mute;
+ * - a sound → Sound Setting: volume and mute, and (T5, AudioCard.tsx) fades, Duck under voice and
+ *   the volume line;
  * - a text → the T1 "Text Setting" card, live, plus the words themselves;
  * - several → how many, Duplicate and Delete;
  * - a transition or an edge fade → Transition Setting (TransitionSetting.tsx, T3);
@@ -69,6 +70,8 @@ import { AnimationCard, useAnimTab, type TextTab } from "./AnimationCard";
 import { TransitionSetting, removeTransition, useOnEveryCut } from "./TransitionSetting";
 import { ColourCard, EffectCard, FreezeButton, SpeedCard, StickerCard, StillCard } from "./ClipCards";
 import { MoveCard } from "./MoveCard";
+import { AudioCard } from "./AudioCard";
+import { sourceLabel } from "./AudioPane";
 import { useT4Ui, type ClipTab } from "./t4store";
 import type { EffectItem, StickerItem, StillItem, Fit916 } from "./model/types";
 
@@ -679,7 +682,8 @@ function EffectSetting({ item, locked }: { item: EffectItem; locked: boolean }) 
 }
 
 function SoundSetting({ item, project, locked }: { item: AudioItem; project: Project; locked: boolean }) {
-  const name = useEditor((s) => s.ctx.sources[item.clipId]?.name ?? item.clipId);
+  const { t } = useT();
+  const name = useEditor((s) => sourceLabel(s.ctx, item.clipId, t));
   return (
     <fieldset className="in-fields" disabled={locked}>
       <div className="ed-card">
@@ -691,6 +695,7 @@ function SoundSetting({ item, project, locked }: { item: AudioItem; project: Pro
       <div className="ed-card">
         <Loudness item={item} />
       </div>
+      <AudioCard item={item} project={project} />
     </fieldset>
   );
 }

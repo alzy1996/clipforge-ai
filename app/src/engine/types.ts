@@ -433,6 +433,104 @@ export interface ProjectSaveReply {
   updated_at: string;
 }
 
+// --- T5 audio (docs/05 §9.2): imported files, SFX made in code, the scan's speech and loudness ---
+
+export type AssetKind = "video" | "image" | "audio";
+
+/**
+ * An imported file (asset.import / asset.list). `path` is the user's own file (never moved or deleted by
+ * the engine); `proxy_path` is the engine's copy the app plays / shows: video → 540p H.264 + 44.1 kHz AAC
+ * MP4; image → PNG (with alpha) or JPEG, longest side ≤ 4,096 px; audio → 44.1 kHz stereo AAC M4A.
+ * `wave_path` = peaks every 20 ms ({t0_s: 0, step_s, peaks}, the clip waveform format) when it has sound.
+ * `missing` = the user's file or the engine's copy is gone (the editor keeps its items, marked).
+ */
+export interface AssetRow {
+  asset_id: string;
+  kind: AssetKind;
+  name: string;
+  path: string;
+  size_bytes: number;
+  /** Seconds; 0 for an image. */
+  duration_s: number;
+  width: number | null;
+  height: number | null;
+  fps_num: number | null;
+  fps_den: number | null;
+  has_audio: boolean;
+  /** Integrated loudness of its sound (ebur128 I), LUFS; null when silent or none. */
+  lufs: number | null;
+  proxy_path: string | null;
+  wave_path: string | null;
+  missing: boolean;
+  created_at: string;
+}
+
+/**
+ * `asset.import {path}`: probe + the engine's copies (can take minutes for a long video). The same path
+ * again answers its row with `existing: true` (made again when the file changed). Errors: BAD_ARGS {arg:
+ * path} (not absolute), NOT_FOUND {what: "file"}, ASSET_UNREADABLE {reason: "format" | "codec" | "empty"}
+ * (only H.264 / HEVC / AV1 video, PNG / JPEG images, AAC / MP3 / FLAC / PCM / Vorbis / Opus sound in
+ * MP4 / MOV, MKV, MP3, WAV, FLAC, Ogg or a single image; WebP is refused), FFMPEG_FAILED.
+ */
+export interface AssetImportReply {
+  asset: AssetRow;
+  existing: boolean;
+}
+
+export interface AssetListReply {
+  assets: AssetRow[];
+}
+
+/** `asset.remove {asset_id}`: forgets it and deletes the engine's copies (never the user's file). */
+export interface AssetRemoveReply {
+  asset_id: string;
+  removed: true;
+}
+
+/** One SFX made in code (engine sfx.py): 16-bit stereo 44.1 kHz WAV, peak −3 dBFS. id = "<kind>_<variant>". */
+export interface SfxRow {
+  sfx_id: string;
+  kind: string;
+  variant: number;
+  duration_s: number;
+  peak_dbfs: number | null;
+  /** Integrated loudness; null for a sound shorter than one 400 ms gating block (hit). */
+  lufs: number | null;
+  rate: number;
+  path: string;
+  wave_path: string;
+}
+
+export interface SfxListReply {
+  sfx: SfxRow[];
+}
+
+/**
+ * `job.speech {job_id}`: speech on the voice track (the mic when there is one, else the mix), VOD seconds,
+ * sorted, not overlapping. From HEAR's speech scores ≥ the profile's threshold; `ready: false` (no spans)
+ * before HEAR has run. `mic` = the recording has a separate mic track (duck default).
+ */
+export interface JobSpeechReply {
+  job_id: string;
+  ready: boolean;
+  threshold: number;
+  mic: boolean;
+  track: number | null;
+  spans: { t0_s: number; t1_s: number }[];
+}
+
+/**
+ * `job.loudness {job_id}`: integrated loudness (LUFS) of the recording's programme sound (the mix, else
+ * the game track) = L_game for the default music level. `source` "hear" (from the whole recording's
+ * momentary loudness) or "ingest" (three 60-s samples, before HEAR ran); lufs null when silent / unknown.
+ */
+export interface JobLoudnessReply {
+  job_id: string;
+  lufs: number | null;
+  track: number | null;
+  source: "hear" | "ingest" | null;
+}
+
 /** One caption word (clip.words): VOD seconds; the user's own text when they edited it. */
 export interface WordRow {
   i: number;
@@ -504,6 +602,12 @@ export interface CommandMap {
   "settings.get": [{ key: string }, SettingsGetReply];
   "settings.set": [{ key: string; value: unknown }, SettingsSetReply];
   "logs.export": [Record<string, never>, LogsExportReply];
+  "asset.import": [{ path: string }, AssetImportReply];
+  "asset.list": [Record<string, never>, AssetListReply];
+  "asset.remove": [{ asset_id: string }, AssetRemoveReply];
+  "sfx.list": [Record<string, never>, SfxListReply];
+  "job.speech": [{ job_id: string }, JobSpeechReply];
+  "job.loudness": [{ job_id: string }, JobLoudnessReply];
 }
 
 export type CommandName = keyof CommandMap;

@@ -37,6 +37,7 @@ const ENGINE_ERRORS: Record<string, string> = {
   TIMELINE_TOO_LONG: "err.timeline_too_long",
   QC_FAILED: "err.qc_failed",
   INTERRUPTED: "editor.export.interrupted",
+  ASSET_UNREADABLE: "err.asset_unreadable",
 };
 /** Keys the app itself raises (client timeouts, a stopped engine). */
 const APP_ERRORS = ["err.timeout", "err.engine_stopped", "err.code"];

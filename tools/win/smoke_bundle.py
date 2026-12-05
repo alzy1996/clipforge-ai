@@ -49,12 +49,16 @@ FILTERS = {"aformat", "alimiter", "amix", "anull", "aresample", "ass", "asplit",
            # T4 export (docs/05 §9.1: transforms, looks, effects, freeze, PiP; mirrored pushL / pushU)
            "alphamerge", "blend", "colorchannelmixer", "hflip", "lut3d", "lutrgb", "null", "rgbashift", "rotate", "tpad",
            "vflip"}
-#: The montage's text sprites come in through an ffconcat list of PNGs (docs/05 §8.6).
-DEMUXERS = {"concat", "image2"}
-#: aac for every export + the four H.264 encoders the profile tries (libx264 is GPL: never shipped).
-ENCODERS = {"aac", "h264_nvenc", "h264_amf", "h264_qsv", "h264_mf"}
-#: What OBS / ShadowPlay / Game Bar record.
-DECODERS = {"h264", "hevc", "aac", "png"}
+#: The montage's text sprites come in through an ffconcat list of PNGs (docs/05 §8.6). T5 imports (docs/05
+#: §9.2, engine/clipforge_engine/assets.py CONTAINERS): MP3, WAV, FLAC, Ogg, MP4 / MOV, MKV and single images
+#: (ffmpeg probes a .png / .jpg as png_pipe / jpeg_pipe). WebP stays out until smoke proves libwebp.
+DEMUXERS = {"concat", "image2", "mp3", "wav", "flac", "ogg", "mov", "matroska", "png_pipe", "jpeg_pipe"}
+#: aac for every export + the four H.264 encoders the profile tries (libx264 is GPL: never shipped);
+#: png / mjpeg write the imported pictures' copies (T5).
+ENCODERS = {"aac", "h264_nvenc", "h264_amf", "h264_qsv", "h264_mf", "png", "mjpeg"}
+#: What OBS / ShadowPlay / Game Bar record, + T5 imports (music, SFX WAVs, images; assets.py *_CODECS).
+DECODERS = {"h264", "hevc", "aac", "png", "mjpeg", "mp3float", "flac", "pcm_s16le", "pcm_s24le", "pcm_f32le",
+            "vorbis", "opus"}
 AV1_DECODERS = {"libdav1d", "av1"}
 #: The catalog the app and the engine share: every xfade transition a T3 preset runs must be one this
 #: ffmpeg's xfade knows (`-h filter=xfade`), by name.
@@ -133,7 +137,7 @@ class Smoke:
             if parts and set(parts[0]) == {"-"}:
                 body = True
             elif body and len(parts) >= 2:
-                out.add(parts[1])
+                out.update(parts[1].split(","))  # -demuxers rows name several: "mov,mp4,m4a,3gp,3g2,mj2"
             elif len(parts) >= 3 and len(parts[0]) == 3 and set(parts[0]) <= set("TSC.") and "->" in parts[2]:
                 out.add(parts[1])
         return out

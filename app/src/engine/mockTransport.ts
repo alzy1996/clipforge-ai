@@ -24,11 +24,17 @@ import {
 import { buildScenario, type MockJob, type Scenario } from "./mockScenarios";
 import { Listeners, type Transport } from "./transport";
 import { PROJECT_VERSION } from "../editor/model/types";
+import { SFX_KINDS, SFX_VARIANTS } from "../editor/model/audio";
 import {
   APP_STAGES,
   type CaptionPresetWire,
   type ClipRow,
+  type AssetKind,
+  type AssetRow,
   type ClipWordsReply,
+  type JobLoudnessReply,
+  type JobSpeechReply,
+  type SfxRow,
   type Format,
   type JobListRow,
   type ModelRow,
@@ -115,6 +121,9 @@ const SETTING_DEFAULTS: Record<string, unknown> = {
 /** A new recording the mock "Choose file" picks (1080p60 with its own mic track). */
 export const MOCK_NEW_VOD_PATH = "C:\\Users\\Player\\Videos\\HELLDIVERS 2_05-12-2024_20-15-07-331.mp4";
 export const MOCK_PICKED_FOLDER = "D:\\Clips\\Helldivers 2";
+/** What the mock Import pickers return (T5). */
+export const MOCK_PICKED_SONG = "C:\\Users\\Player\\Music\\Drop Pod Anthem.mp3";
+export const MOCK_PICKED_IMAGE = "C:\\Users\\Player\\Pictures\\Mission map.png";
 
 interface Batch {
   kind: "batch";
@@ -202,6 +211,8 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
   // job id → its saved editor project. Like the engine's DB, it outlives restartEngine.
   const projects = new Map<string, SavedProject>();
   const backups = new Map<string, SavedBackup[]>(); // job id → rows a backup save replaced
+  // T5: imported files (made in code, no real media), kept across restartEngine like the engine's DB.
+  const assets = new Map<string, AssetRow>(MOCK_ASSETS.map((a) => [a.asset_id, clone(a)]));
   const downloads = new Map<string, number>(); // model name → token of its running download
   const modelTimers = new Map<string, ReturnType<typeof setInterval>>();
 
@@ -1054,6 +1065,38 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
       return { key, value: a.value };
     },
     "logs.export": () => ({ zip_path: `${DATA_ROOT}\\exports\\logs-20261204-0912.zip` }),
+    // T5 (docs/05 §9.2): imports, SFX, speech, loudness. The kind comes from the extension (no real probe).
+    "asset.import": (a) => {
+      const path = a.path;
+      if (typeof path !== "string" || !/^([A-Za-z]:\\|\/)/.test(path)) return fail("BAD_ARGS", "err.bad_args", { arg: "path" });
+      const old = [...assets.values()].find((x) => x.path === path);
+      if (old) return { asset: clone(old), existing: true };
+      const kind = mockAssetKind(path);
+      if (!kind) return fail("ASSET_UNREADABLE", "err.asset_unreadable", { reason: "format" });
+      const row = mockAsset(`a_${(0x5a0000 + assets.size * 4099).toString(16)}0b7e1`, basename(path), kind, { path, created_at: nowIso() });
+      assets.set(row.asset_id, row);
+      return { asset: clone(row), existing: false };
+    },
+    "asset.list": () => ({ assets: [...assets.values()].map((x) => clone(x)) }),
+    "asset.remove": (a) => {
+      if (typeof a.asset_id !== "string" || !assets.has(a.asset_id)) return fail("NOT_FOUND", "err.not_found", { what: "asset", id: a.asset_id });
+      assets.delete(a.asset_id);
+      return { asset_id: a.asset_id, removed: true };
+    },
+    "sfx.list": () => ({ sfx: mockSfx() }),
+    "job.speech": (a) => {
+      const j = findJob(a.job_id);
+      const vod = vodById(j.status.vod_id);
+      return mockSpeech(String(a.job_id), vod?.duration_s ?? 0, vod?.mic_track ?? null);
+    },
+    "job.loudness": (a) => {
+      const j = findJob(a.job_id);
+      const vod = vodById(j.status.vod_id);
+      const tracks = vod?.tracks ?? [];
+      const primary = tracks.find((t) => t.role === "mix") ?? tracks.find((t) => t.role === "game") ?? null;
+      const lufs = primary && typeof primary.lufs === "number" && primary.lufs > -70 ? primary.lufs : null;
+      return { job_id: String(a.job_id), lufs, track: primary?.index ?? null, source: primary ? "hear" : null } satisfies JobLoudnessReply;
+    },
   };
 
   const afterHello = () => {
@@ -1127,6 +1170,7 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
     if (cmd === "vod.add") return 900 / speed;
     if (cmd === "logs.export") return 700 / speed;
     if (cmd === "clip.preview") return 350 / speed;
+    if (cmd === "asset.import") return 600 / speed;
     if (cmd === "system.hardware") return 400 / speed;
     return latency;
   };
@@ -1234,6 +1278,10 @@ export function createMockTransport(opts: MockOptions = {}): MockTransport {
       await new Promise((r) => later(200, () => r(null)));
       return MOCK_PICKED_FOLDER;
     },
+    async pickMedia(kind: "music" | "any") {
+      await new Promise((r) => later(200, () => r(null)));
+      return kind === "music" ? [MOCK_PICKED_SONG] : [MOCK_PICKED_SONG, MOCK_PICKED_IMAGE];
+    },
     async showInFolder(absPath: string) {
       console.info("[mock] show in folder", absPath);
     },
@@ -1280,3 +1328,93 @@ const MOCK_WORDS: Record<string, ClipWordsReply["words"]> = {
   c_55ebb8815734: wordsAt(2003.2, "wait wait did you see that, no way that actually worked, okay again", 0.32, 0.08, [5, 10]),
   c_999f64053d06: wordsAt(1505.0, "يا شباب شوفوا هذي اللقطة، ما توقعتها أبداً", 0.4, 0.1, [3]),
 };
+
+// --- T5 mock imports, SFX, speech (made in code: no real media behind these paths) -----------------
+
+const ASSET_DIR = `${DATA_ROOT}\\cache\\assets`;
+
+function mockAssetKind(path: string): AssetKind | null {
+  const ext = (path.split(".").pop() ?? "").toLowerCase();
+  if (["mp3", "wav", "flac", "ogg", "opus", "m4a"].includes(ext)) return "audio";
+  if (["mp4", "mov", "mkv"].includes(ext)) return "video";
+  if (["png", "jpg", "jpeg"].includes(ext)) return "image";
+  return null; // WebP, GIF, anything else: refused like the engine
+}
+
+/** A mock asset row; length and loudness follow from the name so the same file always looks the same. */
+function mockAsset(id: string, name: string, kind: AssetKind, more: Partial<AssetRow> = {}): AssetRow {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const dir = `${ASSET_DIR}\\${id}`;
+  const image = kind === "image";
+  const png = /\.png$/i.test(name);
+  return {
+    asset_id: id,
+    kind,
+    name,
+    path: `C:\\Users\\Player\\Music\\${name}`,
+    size_bytes: image ? 180_000 + (h % 90_000) : 2_400_000 + (h % 4_000_000),
+    duration_s: image ? 0 : kind === "audio" ? 90 + (h % 120) : 12 + (h % 30),
+    width: kind === "audio" ? null : image ? 1024 : 1920,
+    height: kind === "audio" ? null : image ? 1024 : 1080,
+    fps_num: kind === "video" ? 60 : null,
+    fps_den: kind === "video" ? 1 : null,
+    has_audio: kind !== "image",
+    lufs: image ? null : -9 - (h % 70) / 10,
+    proxy_path: `${dir}\\${kind === "video" ? "proxy.mp4" : kind === "audio" ? "audio.m4a" : png ? "image.png" : "image.jpg"}`,
+    wave_path: image ? null : `${dir}\\wave.json`,
+    missing: false,
+    created_at: "2026-12-03T18:02:44.000Z",
+    ...more,
+  };
+}
+
+/** What the library starts with: one song, one picture and one song gone from disk (our own names; nothing real behind them). */
+const MOCK_ASSETS: AssetRow[] = [
+  mockAsset("a_5a00000b7e1", "Drop Zone Theme.mp3", "audio", { duration_s: 96.4, lufs: -10.6 }),
+  mockAsset("a_5a01003b7e1", "Squad Logo.png", "image", { created_at: "2026-12-03T18:03:10.000Z" }),
+  // T5 UI: a song whose file was moved away (the Audio pane shows it red, "File missing").
+  mockAsset("a_5a02006b7e1", "Old Intro.wav", "audio", { duration_s: 41.2, lufs: -12.1, missing: true, created_at: "2026-12-03T18:04:02.000Z" }),
+];
+
+/** Loudness of the engine's SFX (sfx.py, measured on the dev host); hit is shorter than one gating block. */
+const SFX_LUFS: Record<string, number | null> = { whoosh: -13.0, hit: null, riser: -12.3, boom: -13.2 };
+
+function mockSfx(): SfxRow[] {
+  const out: SfxRow[] = [];
+  for (const k of SFX_KINDS) {
+    for (let v = 1; v <= SFX_VARIANTS; v++) {
+      const id = `${k.id}_${v}`;
+      out.push({
+        sfx_id: id,
+        kind: k.id,
+        variant: v,
+        duration_s: k.dur_s,
+        peak_dbfs: -3,
+        lufs: SFX_LUFS[k.id] ?? null,
+        rate: 44100,
+        path: `${DATA_ROOT}\\cache\\sfx\\v1\\${id}.wav`,
+        wave_path: `${DATA_ROOT}\\cache\\sfx\\v1\\${id}.wave.json`,
+      });
+    }
+  }
+  return out;
+}
+
+/** Speech spans made in code: a fixed pseudo-random talk / pause pattern over the recording. */
+function mockSpeech(jobId: string, duration: number, mic: number | null): JobSpeechReply {
+  const spans: JobSpeechReply["spans"] = [];
+  let seed = 0x2f6e2b1;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    return seed / 2 ** 32;
+  };
+  let t = 1.2;
+  while (t < duration - 1) {
+    const len = 0.8 + rnd() * 5.5;
+    const t1 = Math.min(duration, t + len);
+    spans.push({ t0_s: Math.round(t * 1000) / 1000, t1_s: Math.round(t1 * 1000) / 1000 });
+    t = t1 + 1 + rnd() * 9;
+  }
+  return { job_id: jobId, ready: true, threshold: 0.5, mic: mic !== null, track: mic ?? 0, spans };
+}

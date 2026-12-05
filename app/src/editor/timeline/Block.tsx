@@ -8,6 +8,11 @@
  * drawing; an effect is an amber block on the FX lane. A block with keyframes shows an "Animated"
  * badge, and the selected block (only) shows its keys as diamonds in a 10 px strip along its
  * bottom; a press on a diamond moves the playhead to that key.
+ *
+ * T5: an audio block draws its fades as shaded corners (the equal-power curve), a fade handle (10 px
+ * square) at each top corner that slides in with its fade, and its volume line with points
+ * (audioHit.ts holds the geometry and the hit priority Timeline.tsx uses). An imported file or SFX
+ * gone from disk is drawn red with "File missing" (kept on the timeline, silent / black on export).
  */
 import type { LucideIcon } from "lucide-react";
 import { Diamond, Image as ImageIcon, Music, Snowflake, Type, VolumeX, WandSparkles } from "lucide-react";
@@ -15,6 +20,7 @@ import { isAnimated, keyPropsOf } from "../model/keys";
 import { StickerGlyph } from "../ShapesPane";
 import { useEditor } from "../state";
 import { keyMarks } from "../t4ui";
+import "../t5.css";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n/useT";
 import { itemEnd } from "../model/ops";
@@ -22,6 +28,9 @@ import { fmtClock } from "../model/time";
 import type { Item } from "../model/types";
 import { blockBox, speedNumber, trimStartInset } from "./geometry";
 import { BAR_PITCH_PX, MAX_BARS, fakeBars, sampleWave, useWave, waveSpan } from "./wave";
+import { AUDIO_PARTS_MIN_PX, FADE_HANDLE_PX, fadeHandles, volPolyline, xOfLocal, yOfDb, type AudioGeom } from "./audioHit";
+import { LANE_H } from "./geometry";
+import type { AudioItem } from "../model/types";
 
 function I({ as: C, size }: { as: LucideIcon; size: number }) {
   return <C size={size} strokeWidth={1.75} aria-hidden="true" focusable="false" />;
@@ -61,6 +70,59 @@ export interface BlockProps {
    */
   chipEnd?: boolean;
   chipStart?: boolean;
+  /** T5: an imported file or SFX that is gone from disk (drawn red, "File missing"). */
+  missing?: boolean;
+}
+
+/** Points of the equal-power fade shading: the part above sin / cos of the fade, in block px. */
+function fadeShade(g: AudioGeom, x0: number, x1: number, rising: boolean): string {
+  const n = 16;
+  const pts: string[] = [`${x0.toFixed(1)},0`];
+  for (let i = 0; i <= n; i++) {
+    const q = i / n;
+    const gain = rising ? Math.sin((q * Math.PI) / 2) : Math.cos((q * Math.PI) / 2);
+    pts.push(`${(x0 + (x1 - x0) * q).toFixed(1)},${((1 - gain) * g.h).toFixed(1)}`);
+  }
+  pts.push(`${x1.toFixed(1)},0`);
+  return pts.join(" ");
+}
+
+/**
+ * An audio block's fades, fade handles and volume line (T5). The shading and the line sit under the
+ * name; the handles and points are drawn on top (pointer events go to the block: Timeline.tsx hits).
+ */
+function AudioParts({ item, fps, zoom, left, width, locked }: { item: AudioItem; fps: number; zoom: number; left: number; width: number; locked: boolean }) {
+  const startPx = (item.start / fps) * zoom;
+  const g: AudioGeom = { w: width, h: LANE_H, ppf: zoom / fps, inset: left - startPx };
+  const fi = item.fadeIn ?? 0;
+  const fo = item.fadeOut ?? 0;
+  const line = volPolyline(item, g);
+  const parts = width >= AUDIO_PARTS_MIN_PX;
+  const h = fadeHandles(item, g);
+  const xIn = xOfLocal(fi, g);
+  const xOut = xOfLocal(item.dur - fo, g);
+  return (
+    <>
+      {fi > 0 || fo > 0 || line.length ? (
+        <span className="tl-aparts" aria-hidden="true">
+          <svg width={width} height={LANE_H} viewBox={`0 0 ${width} ${LANE_H}`}>
+            {fi > 0 ? <polygon className="tl-fade" points={fadeShade(g, 0, xIn, true)} /> : null}
+            {fo > 0 ? <polygon className="tl-fade" points={fadeShade(g, xOut, width, false)} /> : null}
+            {line.length ? <polyline className="tl-vol" points={line.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")} /> : null}
+            {parts && line.length
+              ? (item.vol ?? []).map((v) => <circle key={v.at} className="tl-vol-pt" cx={xOfLocal(v.at, g)} cy={yOfDb(v.gainDb, LANE_H)} r={4} />)
+              : null}
+          </svg>
+        </span>
+      ) : null}
+      {parts && !locked ? (
+        <>
+          <i className={`tl-fh tl-fh-in${fi > 0 ? " is-set" : ""}`} style={{ left: h.in, width: FADE_HANDLE_PX, height: FADE_HANDLE_PX }} aria-hidden="true" />
+          <i className={`tl-fh tl-fh-out${fo > 0 ? " is-set" : ""}`} style={{ left: h.out, width: FADE_HANDLE_PX, height: FADE_HANDLE_PX }} aria-hidden="true" />
+        </>
+      ) : null}
+    </>
+  );
 }
 
 /**
@@ -141,8 +203,9 @@ function AnimatedBadge({ wide }: { wide: boolean }) {
   );
 }
 
-export const Block = memo(function Block({ item, fps, zoom, name, thumb, selected, locked, room, prevEnd, dx = 0, dy = 0, fake, chipEnd, chipStart }: BlockProps) {
+export const Block = memo(function Block({ item, fps, zoom, name: rawName, thumb, selected, locked, room, prevEnd, dx = 0, dy = 0, fake, chipEnd, chipStart, missing }: BlockProps) {
   const { t } = useT();
+  const name = missing ? t("editor.block.missing", { name: rawName }) : rawName;
   const { left, width } = blockBox((item.start / fps) * zoom, (item.dur / fps) * zoom, room);
   // The start zone begins after the end tab of the block before it, which stays that block's end.
   const startInset = trimStartInset(left, width, prevEnd);
@@ -157,6 +220,7 @@ export const Block = memo(function Block({ item, fps, zoom, name, thumb, selecte
     moving && "is-moving",
     chipEnd && "has-chip-end",
     chipStart && "has-chip-start",
+    missing && "is-missing",
   ]
     .filter(Boolean)
     .join(" ");
@@ -267,7 +331,13 @@ export const Block = memo(function Block({ item, fps, zoom, name, thumb, selecte
     const srcLen = (item.dur / fps) * item.speed;
     return (
       <div {...common}>
-        <Wave clipId={item.clipId} srcIn={item.srcIn} srcLen={srcLen} blockW={width} alone={width < 64} fake={fake} />
+        <AudioParts item={item} fps={fps} zoom={zoom} left={left} width={width} locked={locked} />
+        {missing ? (
+          <span className="ed-wave tl-wave-box">
+            <i className="tl-flat" aria-hidden="true" />
+          </span>
+        ) : ( <Wave clipId={item.clipId} srcIn={item.srcIn} srcLen={srcLen} blockW={width} alone={width < 64} fake={fake} />
+        )}
         {width >= 64 ? (
           <span className="tl-audio-end">
             {width >= 150 ? (

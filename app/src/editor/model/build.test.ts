@@ -29,7 +29,8 @@ describe("buildSources", () => {
       expect(s[c.id]).toEqual({
         clipId: c.id,
         name: sourceName(c.kind, c.rank),
-        kind: c.kind,
+        kind: "clip",
+        clipKind: c.kind,
         rank: c.rank,
         inS: c.in_s,
         outS: c.out_s,
@@ -73,7 +74,7 @@ describe("buildProject", () => {
     const kept = clips.filter((c) => c.status === "kept" || c.status === "exported").sort((x, y) => (x.rank ?? 0) - (y.rank ?? 0));
     expect(kept).toHaveLength(10);
 
-    expect(p).toMatchObject({ v: 3, jobId: "j_4968e5f1a9ef", vodId: vod.id, fps: 30, aspect: "16x9" });
+    expect(p).toMatchObject({ v: 4, jobId: "j_4968e5f1a9ef", vodId: vod.id, fps: 30, aspect: "16x9" });
     expect(p.tracks).toEqual([
       { id: "t1", kind: "media", n: 1, main: true, hidden: false, locked: false },
       { id: "t2", kind: "audio", n: 1, main: false, hidden: false, locked: false },
@@ -173,7 +174,7 @@ describe("validateProject", () => {
 
   it("wrong version, job, fps or aspect → null", () => {
     const g = good();
-    expect(roundTrip({ ...g, v: 4 })).toBeNull();
+    expect(roundTrip({ ...g, v: 5 })).toBeNull();
     expect(roundTrip({ ...g, v: 2.5 })).toBeNull();
     expect(roundTrip({ ...g, v: 0 })).toBeNull();
     expect(roundTrip({ ...g, v: "1" })).toBeNull();

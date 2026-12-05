@@ -18,7 +18,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Listeners, VIDEO_EXTENSIONS, type Transport } from "./transport";
+import { IMPORT_EXTENSIONS, Listeners, MUSIC_EXTENSIONS, VIDEO_EXTENSIONS, type Transport } from "./transport";
 
 /** Subscribe to a Tauri event; the returned function also works before `listen` resolves. */
 function tauriListen<T>(name: string, cb: (payload: T) => void): () => void {
@@ -81,6 +81,14 @@ export function createTauriTransport(): Transport {
     async pickFolder() {
       const r = await open({ directory: true, multiple: false });
       return typeof r === "string" ? r : null;
+    },
+    async pickMedia(kind) {
+      const r = await open({
+        multiple: true,
+        directory: false,
+        filters: [kind === "music" ? { name: "Music", extensions: [...MUSIC_EXTENSIONS] } : { name: "Media", extensions: [...IMPORT_EXTENSIONS] }],
+      });
+      return Array.isArray(r) ? r.filter((x): x is string => typeof x === "string") : typeof r === "string" ? [r] : [];
     },
     showInFolder: (absPath) => revealItemInDir(absPath),
     // The Rust core and the engine both write their logs to <app local data>\\logs (src-tauri/src/main.rs).

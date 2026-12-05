@@ -95,6 +95,13 @@ class Engine:
                                                               _arg(a, "rev", int), _arg(a, "formats", list),
                                                               _arg(a, "out_dir", str)),
             "export.timeline.cancel": lambda a: core.export_timeline_cancel(_arg(a, "batch_id", str)),
+            # T5 audio (docs/05 §9.2): imported files, SFX made in code, the scan's speech and loudness.
+            "asset.import": lambda a: core.asset_import(_arg(a, "path", str)),
+            "asset.list": lambda a: core.asset_list(),
+            "asset.remove": lambda a: core.asset_remove(_arg(a, "asset_id", str)),
+            "sfx.list": lambda a: core.sfx_list(),
+            "job.speech": lambda a: core.job_speech(_arg(a, "job_id", str)),
+            "job.loudness": lambda a: core.job_loudness(_arg(a, "job_id", str)),
             "models.status": lambda a: core.models_status(),
             "models.download": lambda a: core.models_download(_arg(a, "name", str)),
             "models.cancel": lambda a: core.models_cancel(_arg(a, "name", str)),

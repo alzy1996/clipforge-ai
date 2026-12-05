@@ -10,13 +10,18 @@ import { effectKind } from "./catalogT4";
 import { itemEnd, mediaDur, srcLenOf } from "./ops";
 import { srcEndOf } from "./timeMap";
 import { normRamp, settleItem } from "./visual";
+import { assetSources, catalogSfx, settleAudio } from "./audio";
 import { fpsOf, rateOf, srcRate } from "./time";
 import { edgeFades, headRoom, mainOrder, post, pre, tailRoom } from "./transitions";
 import {
   DEFAULT_TEXT_STYLE,
   MIN_ITEM_FRAMES,
   PROJECT_VERSION,
+  VOL_DB_MAX,
+  VOL_DB_MIN,
+  VOL_POINTS_MAX,
   hosts,
+  type AssetInfo,
   type AudioItem,
   type Ctx,
   type Item,
@@ -64,7 +69,8 @@ export function src(clipId: string, inS: number, outS: number, window?: { min?: 
   return {
     clipId,
     name: clipId,
-    kind: "skill",
+    kind: "clip",
+    clipKind: "skill",
     rank: 1,
     inS,
     outS,
@@ -86,6 +92,25 @@ export function testCtx(): Ctx {
       e: src("e", 295, 298, { max: 300 }),
     },
   };
+}
+
+/**
+ * Test assets (v4): "song" (file audio, 120 s, −14 LUFS), "vid" (file video, 20 s), "img" (file image),
+ * "gone" (file audio, 30 s, missing on disk) and the catalog's SFX ("whoosh_1" …).
+ */
+export function testAssets(): AssetInfo[] {
+  return [
+    { id: "song", kind: "file", media: "audio", name: "song.mp3", duration: 120, lufs: -14, missing: false },
+    { id: "vid", kind: "file", media: "video", name: "clip.mp4", duration: 20, lufs: -20, missing: false, hasAudio: true },
+    { id: "img", kind: "file", media: "image", name: "logo.png", duration: 0, lufs: null, missing: false },
+    { id: "gone", kind: "file", media: "audio", name: "old.wav", duration: 30, lufs: -16, missing: true },
+    ...catalogSfx(),
+  ];
+}
+
+/** `ctx` with the test assets merged in (sources and the asset rows). */
+export function withAssets(ctx: Ctx, assets: AssetInfo[] = testAssets()): Ctx {
+  return { ...ctx, sources: { ...assetSources(assets), ...ctx.sources }, assets: Object.fromEntries(assets.map((a) => [a.id, a])) };
 }
 
 export function track(id: string, kind: TrackKind, n: number, flags: Partial<Pick<Track, "main" | "hidden" | "locked">> = {}): Track {
@@ -190,12 +215,14 @@ export function problems(p: Project, ctx: Ctx): string[] {
     else if (!hosts(t.kind, it.kind)) out.push(`${it.id}: ${it.kind} on ${t.kind}`);
     if (!Number.isInteger(it.start) || it.start < 0) out.push(`${it.id}: start ${it.start}`);
     if (!Number.isInteger(it.dur) || it.dur < MIN_ITEM_FRAMES) out.push(`${it.id}: dur ${it.dur}`);
-    if (it.kind === "still") {
+    // v4: an imported file / SFX that is missing is kept as it was (no window to check).
+    const missing = (it.kind === "still" || it.kind === "media" || it.kind === "audio") && it.origin !== undefined && !ctx.sources[it.clipId];
+    if (it.kind === "still" && !missing) {
       const s = ctx.sources[it.clipId];
       if (!s) out.push(`${it.id}: unknown clip`);
       else if (it.srcAt < s.min - 1e-6 || it.srcAt > s.max + 1e-6) out.push(`${it.id}: still at ${it.srcAt} outside ${s.min}…${s.max}`);
     }
-    if (it.kind === "media" || it.kind === "audio") {
+    if ((it.kind === "media" || it.kind === "audio") && !missing) {
       const s = ctx.sources[it.clipId];
       const end = srcEndOf(it, rate);
       if (!s) out.push(`${it.id}: unknown clip`);
@@ -222,6 +249,33 @@ export function problems(p: Project, ctx: Ctx): string[] {
   }
   out.push(...v2Problems(p, ctx));
   out.push(...v3Problems(p));
+  out.push(...v4Problems(p, ctx));
+  return out;
+}
+
+/** Project v4 rules (docs/05 §9.2): audio fields legal and settled, origins that match the source kind. */
+function v4Problems(p: Project, ctx: Ctx): string[] {
+  const out: string[] = [];
+  for (const it of p.items) {
+    if (it.kind === "audio") {
+      if (settleAudio(it) !== it) out.push(`${it.id}: audio fields not settled ${JSON.stringify(it)}`);
+      const fi = it.fadeIn ?? 0;
+      const fo = it.fadeOut ?? 0;
+      if (!Number.isInteger(fi) || !Number.isInteger(fo) || fi < 0 || fo < 0 || fi + fo > it.dur) out.push(`${it.id}: fades ${fi} + ${fo} > ${it.dur}`);
+      if (it.vol) {
+        if (!it.vol.length || it.vol.length > VOL_POINTS_MAX) out.push(`${it.id}: ${it.vol.length} volume points`);
+        it.vol.forEach((v, i) => {
+          if (!Number.isInteger(v.at) || (i > 0 && v.at <= it.vol![i - 1].at)) out.push(`${it.id}: volume point ${i} at ${v.at}`);
+          if (!(v.gainDb >= VOL_DB_MIN && v.gainDb <= VOL_DB_MAX)) out.push(`${it.id}: volume point ${i} ${v.gainDb} dB`);
+        });
+      }
+    }
+    if (it.kind === "media" || it.kind === "still" || it.kind === "audio") {
+      const s = ctx.sources[it.clipId];
+      const want = s ? (s.kind === "clip" ? undefined : s.kind) : it.origin;
+      if (it.origin !== want) out.push(`${it.id}: origin ${it.origin} for a ${s?.kind ?? "missing"} source`);
+    }
+  }
   return out;
 }
 

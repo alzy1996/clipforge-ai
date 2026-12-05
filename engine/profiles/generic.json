@@ -53,6 +53,7 @@
                                         "subtitles by", "please subscribe", "like and subscribe", "amara.org",
                                         "transcribed by", "[music]", "♪"]}},
     "director": {"keep_base": 0.4, "keep_gain": 0.6, "drop_factor": 0.2},
+    "speech":   {"threshold": 0.5, "merge_gap_s": 0.5, "min_s": 0.3},
     "mark_floor": 0.9,
     "captions": {
       "font":   {"en": "Montserrat ExtraBold", "ar": "Cairo Black"},

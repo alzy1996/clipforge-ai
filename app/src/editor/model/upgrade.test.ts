@@ -1,4 +1,4 @@
-/** Project v1 → v3 and v2 → v3 (docs/05 §8.2 "Saving and migration", §9.1) on a frozen T2 save. */
+/** Project v1 / v2 / v3 → v4 (docs/05 §8.2 "Saving and migration", §9.1, §9.2) on a frozen T2 save. */
 import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/project_v1.json";
 import { validateProject } from "./build";
@@ -12,14 +12,14 @@ const copy = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 describe("upgradeProject", () => {
   const { ctx } = vod1Project();
 
-  it("PROJECT_VERSION is 3 (T4)", () => {
-    expect(PROJECT_VERSION).toBe(3);
+  it("PROJECT_VERSION is 4 (T5)", () => {
+    expect(PROJECT_VERSION).toBe(4);
   });
 
-  it("v1 → v3: no transitions, no edge fades, the recording's exact rate", () => {
+  it("v1 → v4: no transitions, no edge fades, the recording's exact rate", () => {
     const raw = copy(fixture.project);
     const up = upgradeProject(raw, ctx) as Record<string, unknown>;
-    expect(up).toEqual({ ...raw, v: 3, transitions: [], fadeIn: null, fadeOut: null, rate: { num: 30, den: 1 } });
+    expect(up).toEqual({ ...raw, v: 4, transitions: [], fadeIn: null, fadeOut: null, rate: { num: 30, den: 1 } });
     expect(raw.v).toBe(1); // the input is not changed
   });
 
@@ -33,25 +33,26 @@ describe("upgradeProject", () => {
   });
 
   it("a newer version is null (PERSIST-3 rebuild + backup); the current one and non-projects pass through", () => {
-    expect(upgradeProject({ ...fixture.project, v: 4 }, ctx)).toBeNull();
-    const v3 = { v: 3, x: 1 };
-    expect(upgradeProject(v3, ctx)).toBe(v3);
-    // v2 → v3 adds nothing: every v3 field is optional.
+    expect(upgradeProject({ ...fixture.project, v: 5 }, ctx)).toBeNull();
+    const v4 = { v: 4, x: 1 };
+    expect(upgradeProject(v4, ctx)).toBe(v4);
+    // v2 → v4 and v3 → v4 add nothing: every v3 and v4 field is optional.
     const v2 = { v: 2, x: 1 };
-    expect(upgradeProject(v2, ctx)).toEqual({ v: 3, x: 1 });
+    expect(upgradeProject(v2, ctx)).toEqual({ v: 4, x: 1 });
     expect(v2.v).toBe(2);
+    expect(upgradeProject({ v: 3, x: 1 }, ctx)).toEqual({ v: 4, x: 1 });
     for (const x of [null, 7, "p", [1], { v: "1" }, { v: 1.5 }]) expect(upgradeProject(x, ctx)).toBe(x);
   });
 });
 
-describe("the frozen T2 save opens in T4", () => {
+describe("the frozen T2 save opens in T5", () => {
   const { ctx } = vod1Project();
 
   it("opens with identical items (texts gain only the four null fields) and breaks no rule", () => {
     const p = validateProject(copy(fixture.project), ctx);
     expect(p).not.toBeNull();
     const q = p as Project;
-    expect(q.v).toBe(3);
+    expect(q.v).toBe(4);
     expect(q.fit9x16).toBeUndefined();
     expect(q.tracks).toEqual(fixture.project.tracks);
     expect(q.nextId).toBe(fixture.project.nextId);
@@ -70,12 +71,12 @@ describe("the frozen T2 save opens in T4", () => {
     }
   });
 
-  it("the same save marked v4 does not open (never silently stripped)", () => {
-    expect(validateProject({ ...copy(fixture.project), v: 4 }, ctx)).toBeNull();
+  it("the same save marked v5 does not open (never silently stripped)", () => {
+    expect(validateProject({ ...copy(fixture.project), v: 5 }, ctx)).toBeNull();
   });
 });
 
-describe("a v2 (T3) project opens in T4", () => {
+describe("a v2 (T3) project opens in T5", () => {
   it("identical apart from v; every v3 field absent; settling changes nothing", () => {
     const { project, ctx } = vod1Project();
     // A T3 save: the T3 shape, v 2, with a transition, fades and an animated text.

@@ -11,6 +11,12 @@
  * rest of the session, after the first CORS failure (media.ts), the preview is T2's DOM path (hard
  * cuts) and a quiet one-time `noWebgl` chip says so when the project has transitions.
  *
+ * T5 (docs/05 §9.2): the sound pool has AUDIO_POOL (6) elements, each played through the WebAudio
+ * graph (audioGraph.ts: a GainNode per element, set on every deck pass from gainAt × the master
+ * level). They carry crossOrigin="anonymous" like the picture elements; after the session's first
+ * CORS failure the pool is mounted again without it and plays on element.volume (clamped to 1).
+ * Imported files and SFX play from the engine's copies (assetMedia.ts), never via clip.preview.
+ *
  * DemoPicture: the browser demo has no video; layers are the clips' posters, so transitions still
  * play on the fake clock.
  */
@@ -23,6 +29,8 @@ import { previewPlan } from "../model/frame";
 import { hasTransitions, needsCompositor, planAt, type FxAt, type LayerAt, type RenderPlan } from "../model/plan";
 import type { Project } from "../model/types";
 import { useEditor } from "../state";
+import { assetMedia, onAssetMedia } from "./assetMedia";
+import { AUDIO_POOL, AudioGraph } from "./audioGraph";
 import { PreviewDeck, type DeckView, type LayerSlot, type SourceState } from "./deck";
 import { backingSize, cropOnTexture } from "./framing";
 import { Compositor, loadLook, type DrawFx, type DrawLayer, type TexId } from "./gl";
@@ -38,7 +46,13 @@ export interface Level {
   muted: boolean;
 }
 /** Size of the sound pool (sounds on audio tracks at one moment; more are not played). */
-const POOL = 4;
+const POOL = AUDIO_POOL;
+/** The page's one WebAudio graph (one AudioContext for the session; elements are captured once). */
+const graph = new AudioGraph({ corsBlocked: corsFailed });
+/** Code shown when an imported file or SFX has no playable copy listed (yet). */
+const NO_ASSET_PROXY = "ASSET_NOT_READY";
+/** Code shown for an imported image on the video path (the picture elements cannot show an image). */
+const IMAGE_ASSET = "ASSET_IMAGE";
 /**
  * Picture elements (docs/05 §9.1 "4 decoder slots"): MEDIA 1, a transition's other side or a layer
  * over it (PiP on MEDIA 2), and one preloading.
@@ -70,6 +84,9 @@ export function LivePicture({ level }: { level: Level }) {
   const levelRef = useRef(level);
   const runRef = useRef<() => void>(() => undefined);
   const [view, setView] = useState<DeckView>(NO_VIEW);
+  // After the session's first CORS failure the sound pool mounts again without crossOrigin (new elements).
+  const [corsOff, setCorsOff] = useState(corsFailed);
+  useEffect(() => onCorsFailed(() => setCorsOff(true)), []);
   const waiting = view.loading && !view.error;
   const badge = useDelayed(waiting, BADGE_MS);
 
@@ -98,6 +115,13 @@ export function LivePicture({ level }: { level: Level }) {
     let pressing = false;
     let repeating = false;
     const source = (clipId: string): SourceState => {
+      // An imported file or SFX: the engine's copy from t0 0 (no clip.preview, no proxy queue).
+      const src = ed().ctx.sources[clipId];
+      if ((src !== undefined && src.kind !== "clip") || assetMedia(clipId)) {
+        if (src?.media === "image") return { state: "error", code: IMAGE_ASSET };
+        const m = assetMedia(clipId);
+        return m?.proxy ? { state: "ready", source: { url: urlOf(m.proxy), t0: 0 } } : { state: "error", code: NO_ASSET_PROXY };
+      }
       asked.add(clipId);
       const e = previewEntry(clipId, !pressing && !repeating);
       if (e.state === "loading" || e.state === "waiting") return { state: "loading" };
@@ -115,7 +139,13 @@ export function LivePicture({ level }: { level: Level }) {
       const game = (e.reply as { proxy_game_path?: string | null }).proxy_game_path;
       return { state: "ready", source: { url, t0: e.reply.proxy_t0_s, ...(game ? { gameUrl: urlOf(game) } : {}) } };
     };
-    const d = new PreviewDeck({ videos: vs, audios, source, setBuffering: (on) => ed().setBuffering(on) });
+    const d = new PreviewDeck({
+      videos: vs,
+      audios,
+      source,
+      setBuffering: (on) => ed().setBuffering(on),
+      soundLevel: (el, gain, muted) => graph.level(el, gain, muted),
+    });
     deck.current = d;
 
     // Store changes, media events and proxy replies all bring the deck in line; a change made while
@@ -134,7 +164,7 @@ export function LivePicture({ level }: { level: Level }) {
           const s = ed();
           if (!s.project) break;
           asked.clear();
-          const v = d.sync({ project: s.project, playhead: s.playhead, playing: s.playing, volume: levelRef.current.v, muted: levelRef.current.muted });
+          const v = d.sync({ project: s.project, playhead: s.playhead, playing: s.playing, volume: levelRef.current.v, muted: levelRef.current.muted, ctx: s.ctx });
           keepPreviews(asked);
           setView((cur) => (sameView(cur, v) ? cur : v));
           gl.dirty();
@@ -156,6 +186,7 @@ export function LivePicture({ level }: { level: Level }) {
     }
     const offStore = useEditor.subscribe(run);
     const offPreview = onPreviewSettled(run);
+    const offAssets = onAssetMedia(run);
     const down = () => {
       pressing = true;
     };
@@ -186,6 +217,7 @@ export function LivePicture({ level }: { level: Level }) {
     return () => {
       offStore();
       offPreview();
+      offAssets();
       for (const off of offFrames) off();
       window.removeEventListener("pointerdown", down, true);
       window.removeEventListener("pointerup", up, true);
@@ -202,9 +234,9 @@ export function LivePicture({ level }: { level: Level }) {
       d.dispose();
       keepPreviews([]);
     };
-    // gl is stable (one stage per mount).
+    // gl is stable (one stage per mount); corsOff: the sound pool was mounted again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlOf]);
+  }, [urlOf, corsOff]);
 
   useEffect(() => {
     levelRef.current = level;
@@ -241,11 +273,13 @@ export function LivePicture({ level }: { level: Level }) {
       <canvas ref={canvas} className={cx("pv-gl", gl.on && "is-on")} aria-hidden="true" />
       <NoWebglChip show={gl.chip} />
       {Array.from({ length: POOL }, (_, i) => (
+        // crossOrigin before src: WebAudio reads these samples (audioGraph.ts); dropped after a CORS failure.
         <audio
-          key={i}
+          key={`${corsOff ? "dom" : "cors"}-${i}`}
           ref={(el) => {
             pool.current[i] = el;
           }}
+          crossOrigin={corsOff ? undefined : "anonymous"}
           preload="auto"
           aria-hidden="true"
         />

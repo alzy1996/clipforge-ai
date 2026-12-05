@@ -13,6 +13,7 @@
  * - keyframes are tied to the content (docs/05 §9.1): a start trim moves them, a split adds a boundary
  *   key to each part, a speed change re-times them; an end trim keeps them.
  */
+import { rescaleAudio, settleAudio, shiftVol, splitAudioFields } from "./audio";
 import { propLimits, baseProp, remapKf, shiftKf, splitKf } from "./keys";
 import { secToFrames, srcRate } from "./time";
 import { framesOver, hasRamp, maxFramesTo, speedMap, srcLenAt, srcTimeAt, type Timed } from "./timeMap";
@@ -437,7 +438,8 @@ export function countAt(counts: readonly StickerCount[] | undefined, local: numb
 
 /** An item with its keys (and kill-badge steps) moved for a start trim of `d` frames. */
 function shiftContent<T extends Item>(it: T, d: number): T {
-  if (it.kind === "audio") return it;
+  // An audio item's volume line is tied to its content like keys (v4).
+  if (it.kind === "audio") return (it.vol ? withField(it, "vol", shiftVol(it.vol, d)) : it) as T;
   let next: Item = it;
   const kf = shiftKf(it.kf, d);
   if (kf !== it.kf) next = withKf(next, kf);
@@ -645,6 +647,8 @@ export function trimItem(p: Project, ctx: Ctx, id: string, edge: "start" | "end"
     } else next = patch(it, { start, dur: it.dur - d });
     next = shiftContent(next, d);
   }
+  // An audio item's fades keep fitting (fadeIn + fadeOut ≤ dur).
+  if (next.kind === "audio") next = settleAudio(next);
   // A trim sets the source length the user chose from what the item now shows.
   if (next.kind === "media") next = patch(next, { srcLen: srcLenAt(next, next.srcIn, next.dur, srcRate(p)) });
   const q = { ...p, items: replace(p.items, next) };
@@ -663,6 +667,8 @@ function shiftWords(wordAt: number[] | null, d: number): number[] | null {
  * A MEDIA 1 item's transition moves to the right part (the part whose end is its cut). A text's left
  * part keeps its In and loses its Out, the right part the other way round; word by word (a reveal,
  * not an entry) stays on both, its frames clamped into the left part and moved for the right one.
+ * An audio item's left part keeps its fade in, the right part its fade out; its volume line splits
+ * with a boundary point (audio.ts splitAudioFields).
  */
 export function splitItems(
   p: Project,
@@ -706,6 +712,8 @@ export function splitItems(
     // Each part's source length is what it shows.
     if (left.kind === "media") left = patch(left, { srcLen: srcLenAt(left, left.srcIn, cut, srcRate(p)) });
     if (right.kind === "media") right = { ...right, srcLen: srcLenAt(right, right.srcIn, right.dur, srcRate(p)) };
+    // Audio (v4): the left part keeps the fade in, the right part the fade out; the volume line splits.
+    if (it.kind === "audio" && left.kind === "audio" && right.kind === "audio") ({ left, right } = splitAudioFields(it, left, right, cut));
     // Keys: each part keeps its own plus a boundary key with the value at the cut (docs/05 §9.1).
     if (it.kind !== "audio" && it.kf) {
       const k = splitKf(it.kf, cut, (prop) => baseProp(it, prop), cut, it.dur - cut, (prop) => propLimits(it.kind, prop));
@@ -838,7 +846,7 @@ export function pasteItems(
     if (!src) continue;
     if (it.kind === "audio") {
       const span = fitSource(src, srcRate(p), 1, it.srcIn, frames(it.dur));
-      if (span) pasted.push({ ...it, id, trackId: track.id, start, speed: 1, srcIn: span.srcIn, dur: span.dur });
+      if (span) pasted.push(settleAudio(rescaleAudio({ ...it, id, trackId: track.id, start, speed: 1, srcIn: span.srcIn, dur: span.dur }, ratio)));
       continue;
     }
     const speed = clampSpeed(it.speed);
@@ -986,6 +994,7 @@ export function detachSound(p: Project, ctx: Ctx, id: string): { project: Projec
     start: it.start,
     dur,
     clipId: it.clipId,
+    ...(it.origin ? { origin: it.origin } : {}),
     srcIn: it.srcIn,
     speed: 1,
     volume: it.volume,

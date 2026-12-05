@@ -70,6 +70,7 @@ export const CODE_KEYS: Record<string, string> = {
   TIMELINE_TOO_LONG: "err.timeline_too_long",
   QC_FAILED: "err.qc_failed",
   INTERRUPTED: "editor.export.interrupted",
+  ASSET_UNREADABLE: "err.asset_unreadable",
 };
 
 export function codeMsg(code: string | null | undefined): Msg {

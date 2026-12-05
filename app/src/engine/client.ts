@@ -30,6 +30,8 @@ export const COMMAND_TIMEOUTS_MS: Partial<Record<CommandName, number>> = {
   "vod.add": 120_000,
   "logs.export": 60_000,
   "clip.preview": 600_000,
+  // T5: a long video's 540p copy is made before the reply (it waits behind clip proxies too).
+  "asset.import": 1_800_000,
 };
 /** Longest request line the engine reads, newline included (protocol.MAX_LINE_BYTES). */
 export const MAX_LINE_BYTES = 1 << 20;

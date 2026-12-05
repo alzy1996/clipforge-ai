@@ -36,14 +36,23 @@
  * the plan's fade (equal-power under a transition); `layerSlots` tells the compositor which element
  * holds which layer.
  *
+ * T5 (docs/05 §9.2): the pool plays up to AUDIO_POOL (6) sounds: the clips' sounds the frame lists and
+ * every audio item from an imported file or SFX (`origin`) under the playhead, from its own proxy
+ * (`source(assetId)`, t0 0). With a `ctx` in the input, an audio item's level is model/audio.ts
+ * `gainAt` (volume × volume line × own fades × duck) × master, set through `deps.soundLevel`
+ * (preview/audioGraph.ts: a WebAudio gain, so it may go above 1); a missing file is never asked for
+ * and stays silent. The one sound rule holds on the pool too: only speed-1 sounds play there besides
+ * the game-only varispeed sound, and an audio item off speed 1 is never played.
+ *
  * No DOM types: an element is anything MediaEl describes, so the unit tests drive the deck with
  * fake elements. Proxy URLs come from `source` (preview/media.ts in the app).
  */
-import { itemSpeedAt, itemTimeAt, nextLayersAt, nextPictureAt, resolveFrame, type NextPicture } from "../model/frame";
+import { itemSpeedAt, itemTimeAt, nextLayersAt, nextPictureAt, resolveFrame, type NextPicture, type Sound } from "../model/frame";
+import { duckEnvelope, gainAt, isMissing, type DbPoint } from "../model/audio";
 import { itemEnd } from "../model/ops";
 import { rateOfProject, seekTimeOf, srcFrameOf } from "../model/plan";
 import { srcRate } from "../model/time";
-import type { PictureItem, Project } from "../model/types";
+import type { AudioItem, Ctx, Item, MediaItem, PictureItem, Project } from "../model/types";
 
 /** The parts of an HTMLMediaElement the deck uses. */
 export interface MediaEl {
@@ -86,6 +95,11 @@ export interface DeckInput {
   /** Master volume 0 … 1. */
   volume: number;
   muted: boolean;
+  /**
+   * T5: sources, speech and assets (the store's ctx). With it, audio items play at `gainAt` and
+   * imported / SFX audio items play from their own proxies; without it, as T4 (volume × plan fade).
+   */
+  ctx?: Ctx;
 }
 
 /** What the preview draws. */
@@ -123,7 +137,64 @@ export interface DeckDeps {
   source(clipId: string): SourceState;
   /** Holds the store's play clock while media loads. */
   setBuffering(on: boolean): void;
+  /**
+   * T5: sets a pool element's level, `gain` linear (may be above 1; preview/audioGraph.ts). Absent:
+   * element.volume clamped to 1.
+   */
+  soundLevel?(el: MediaEl, gain: number, muted: boolean): void;
 }
+
+/** A sound the pool plays at a frame: the item, the second of its proxy's source, and its linear gain. */
+export interface PoolSound {
+  item: MediaItem | AudioItem;
+  srcTime: number;
+  gain: number;
+}
+
+/**
+ * The sounds the audio pool plays at `frame` (docs/05 §9.2), in order: the frame's clip sounds that
+ * are not a drawn layer's own (`skip`), then imported / SFX audio items under the playhead. Gains:
+ * an audio item with `ctx` = gainAt(…) × master; otherwise item volume × the plan's fade × master.
+ * Never a sound off speed 1 (the varispeed game-only sound has its own pass), never a missing file.
+ */
+export function poolSounds(
+  p: Project,
+  frame: number,
+  sounds: readonly Sound[],
+  skip: ReadonlySet<string>,
+  master: number,
+  ctx?: Ctx,
+): PoolSound[] {
+  let env: DbPoint[] | undefined;
+  const envOf = (c: Ctx) => (env ??= duckEnvelope(p, c));
+  const out: PoolSound[] = [];
+  const seen = new Set<string>();
+  for (const s of sounds) {
+    if (skip.has(s.item.id) || s.speed !== 1) continue;
+    if (s.item.kind === "audio" && s.item.speed !== 1) continue;
+    if (ctx && isMissing(ctx, s.item)) continue;
+    seen.add(s.item.id);
+    const g = ctx && s.item.kind === "audio" ? gainAt(p, ctx, s.item, frame, envOf(ctx)) : volumeOfItem(s.item) * s.fade;
+    out.push({ item: s.item, srcTime: s.srcTime, gain: master * g });
+  }
+  if (!ctx) return out;
+  // Imported files and SFX (the preview plan has no sources, so it leaves them out): straight from
+  // the project, heard over [start, end) at speed 1.
+  const rate = srcRate(p);
+  const hidden = new Set(p.tracks.filter((t) => t.hidden).map((t) => t.id));
+  for (const it of p.items) {
+    if (it.kind !== "audio" || !it.origin || seen.has(it.id) || skip.has(it.id)) continue;
+    if (it.speed !== 1 || it.muted || hidden.has(it.trackId) || isMissing(ctx, it)) continue;
+    if (!(frame >= it.start && frame < itemEnd(it))) continue;
+    out.push({ item: it, srcTime: itemSrcAt(it, frame, rate), gain: master * gainAt(p, ctx, it, frame, envOf(ctx)) });
+  }
+  return out;
+}
+
+/** An audio item's source second at a timeline frame (speed 1). */
+const itemSrcAt = (it: AudioItem, frame: number, rate: number) => it.srcIn + (frame - it.start) / rate;
+/** An item's own volume (sounds only). */
+const volumeOfItem = (it: Item) => (it.kind === "media" || it.kind === "audio" ? it.volume : 0);
 
 /** Playing: a shown element further than this from the clock is seeked (seconds). */
 export const SYNC_S = 0.12;
@@ -311,7 +382,8 @@ export class PreviewDeck {
 
     // Sounds that are not a drawn layer's own (those play on its video element), on the audio pool.
     const onVideo = new Set(slotsNow.filter((l) => l.slot !== null).map((l) => l.itemId));
-    const sounds = view.sounds.filter((s) => (!pic || s.item.id !== pic.item.id) && !onVideo.has(s.item.id));
+    if (pic) onVideo.add(pic.item.id);
+    const sounds = poolSounds(p, frame, view.sounds, onVideo, inp.volume, inp.ctx);
     const ids = new Set(sounds.map((s) => s.item.id));
     const free = this.audio.filter((a) => a.owner === null || !ids.has(a.owner));
     for (const s of sounds) {
@@ -328,7 +400,8 @@ export class PreviewDeck {
       this.load(slot, st.source.url, want + half);
       if (slot.failed) continue;
       if (slot.el.playbackRate !== 1) slot.el.playbackRate = 1;
-      this.level(slot.el, inp.volume * s.item.volume * s.fade, inp.muted);
+      if (slot.el.preservesPitch === false) slot.el.preservesPitch = true;
+      this.soundLevel(slot.el, s.gain, inp.muted);
       needs.push({ slot, want, still: want + half });
       used.add(slot);
     }
@@ -339,7 +412,7 @@ export class PreviewDeck {
       const key = `game:${s.item.id}`;
       const st = this.deps.source(s.item.clipId);
       if (st.state !== "ready" || !st.source.gameUrl) continue;
-      const slot = this.audio.find((a) => a.owner === key) ?? this.audio.find((a) => !used.has(a) && (a.owner === null || !view.sounds.some((x) => x.item.id === a.owner)));
+      const slot = this.audio.find((a) => a.owner === key) ?? this.audio.find((a) => !used.has(a) && (a.owner === null || !ids.has(a.owner)));
       if (!slot || used.has(slot)) continue;
       slot.owner = key;
       const want = s.srcTime - st.source.t0;
@@ -347,7 +420,7 @@ export class PreviewDeck {
       if (slot.failed) continue;
       if (slot.el.preservesPitch !== false) slot.el.preservesPitch = false;
       if (slot.el.playbackRate !== rateFor(s.speed)) slot.el.playbackRate = rateFor(s.speed);
-      this.level(slot.el, inp.volume * s.item.volume * s.fade, inp.muted);
+      this.soundLevel(slot.el, inp.volume * volumeOfItem(s.item) * s.fade, inp.muted);
       needs.push({ slot, want, still: want });
       used.add(slot);
     }
@@ -487,6 +560,12 @@ export class PreviewDeck {
   private seek(el: MediaEl, want: number, tolerance: number): void {
     if (el.seeking) return;
     if (Math.abs(el.currentTime - want) > tolerance) el.currentTime = Math.max(0, want);
+  }
+
+  /** A pool element's level: the graph's when there is one, else element.volume clamped to 1. */
+  private soundLevel(el: MediaEl, gain: number, muted: boolean): void {
+    if (this.deps.soundLevel) this.deps.soundLevel(el, gain, muted);
+    else this.level(el, gain, muted);
   }
 
   private level(el: MediaEl, volume: number, muted: boolean): void {

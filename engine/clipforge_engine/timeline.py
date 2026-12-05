@@ -65,10 +65,12 @@ def _num(x: Any) -> bool:
 
 
 def check_plan(plan: Any, *, fmt: str, job_id: str, kinds: set[str], clip_ids: set[str] | None = None,
-               vod_duration: float | None = None, max_inputs: int | None = None) -> dict[str, Any]:
+               vod_duration: float | None = None, max_inputs: int | None = None,
+               assets: dict[str, float] | None = None) -> dict[str, Any]:
     """The checks of docs/05 §8.8 ("PLAN_INVALID {path, why}"): the schema, a gap-free cover of
     [0, frames), kinds in the catalog, the job's own clips, source times inside the recording. Returns
-    the plan. TIMELINE_TOO_LONG {inputs, max} when it needs more decoders than `max_inputs`."""
+    the plan. TIMELINE_TOO_LONG {inputs, max} when it needs more decoders than `max_inputs`.
+    `assets` = {asset or SFX id: duration s} for sounds with an `origin` (T5); None = not checked."""
     if not isinstance(plan, dict):
         raise invalid("", "not an object")
     if plan.get("v") not in PLAN_VERSIONS:
@@ -102,7 +104,19 @@ def check_plan(plan: Any, *, fmt: str, job_id: str, kinds: set[str], clip_ids: s
             raise invalid(path, "layer")
         if not isinstance(layer.get("item"), str) or not isinstance(layer.get("clip"), str):
             raise invalid(path, "item or clip")
-        if clip_ids is not None and layer["clip"] not in clip_ids:
+        origin = layer.get("origin")
+        lay_end = end_s
+        if origin is not None:
+            # T5: an imported video or image (`clip` = the asset id, srcIn seconds into that file).
+            if origin != "file":
+                raise invalid(f"{path}.origin", "unknown")
+            if assets is not None:
+                if layer["clip"] not in assets:
+                    raise invalid(f"{path}.clip", "not an imported file")
+                lay_end = float(assets[layer["clip"]]) + END_SLACK_FRAMES * den / num
+            else:
+                lay_end = None
+        elif clip_ids is not None and layer["clip"] not in clip_ids:
             raise invalid(f"{path}.clip", "not a clip of this job")
         if not _num(layer.get("srcIn")) or not _num(layer.get("speed")) or not 0 < layer["speed"] <= MAX_SPEED:
             raise invalid(path, "srcIn or speed")
@@ -126,8 +140,8 @@ def check_plan(plan: Any, *, fmt: str, job_id: str, kinds: set[str], clip_ids: s
         else:
             t_first = layer["srcIn"] - offset * layer["speed"] * den / num
             t_last = layer["srcIn"] + (count - offset) * layer["speed"] * den / num
-        if t_first < -1e-6 or (end_s is not None and t_last > end_s + 1e-6):
-            raise invalid(f"{path}.srcIn", "outside the recording")
+        if t_first < -1e-6 or (lay_end is not None and t_last > lay_end + 1e-6):
+            raise invalid(f"{path}.srcIn", "outside the recording" if origin is None else "outside the file")
         if "tf" in layer:
             check_tf(f"{path}.tf", layer["tf"], count, out["w"], out["h"])
         if "color" in layer:
@@ -190,7 +204,10 @@ def check_plan(plan: Any, *, fmt: str, job_id: str, kinds: set[str], clip_ids: s
         p = f"audio[{i}]"
         if not isinstance(a, dict) or not isinstance(a.get("clip"), str):
             raise invalid(p, "sound")
-        if clip_ids is not None and a["clip"] not in clip_ids:
+        origin = a.get("origin")
+        if origin is not None:
+            check_asset_sound(p, a, assets, num, den)
+        elif clip_ids is not None and a["clip"] not in clip_ids:
             raise invalid(f"{p}.clip", "not a clip of this job")
         if not (_int(a.get("f0")) and _int(a.get("f1")) and 0 <= a["f0"] < a["f1"] <= frames):
             raise invalid(p, "frames")
@@ -211,13 +228,57 @@ def check_plan(plan: Any, *, fmt: str, job_id: str, kinds: set[str], clip_ids: s
             t_end = srcs[-1]
         else:
             t_end = a["srcIn"] + (a["f1"] - a["f0"]) * den / num * speed
-        if end_s is not None and t_end > end_s + 1e-6:
+        if origin is None and end_s is not None and t_end > end_s + 1e-6:
             raise invalid(f"{p}.srcIn", "outside the recording")
+        if "env" in a:
+            check_env(f"{p}.env", a["env"], a["f0"], a["f1"])
     if max_inputs is not None:
         n_in = count_inputs(plan)
         if n_in > max_inputs:
             raise EngineError("TIMELINE_TOO_LONG", {"inputs": n_in, "max": max_inputs})
     return plan
+
+
+# ------------------------------------------------------------------------------- plan audio v4 (T5)
+#
+# ASpan += origin?: "file" | "sfx"   an imported file or a made SFX: `clip` is the asset id, `srcIn`
+#                                    seconds into that file; speed 1 only (no game track, no ramp)
+#          env?: [{f, db}]           volume line + duck (docs/05 §9.2): breakpoints in timeline frames
+#                                    inside [f0, f1], f non-decreasing, dB linear between them, held
+#                                    past the ends; the gain is gain × 10^(dB/20) × the qsin fades
+
+#: Envelope breakpoints per sound (the duck adds ~4 per speech span; a 30-minute bed stays far below).
+MAX_ENV_POINTS = 20000
+#: The envelope's dB range: the volume line (−60 … +6) plus the duck (≥ −24 in any profile).
+ENV_DB_RANGE = (-90.0, 12.0)
+
+
+def check_asset_sound(p: str, a: dict[str, Any], assets: dict[str, float] | None, num: int, den: int) -> None:
+    """A sound of an imported file or SFX (T5): known id, speed 1, inside the file."""
+    if a["origin"] not in ("file", "sfx"):
+        raise invalid(f"{p}.origin", "unknown")
+    if assets is not None and a["clip"] not in assets:
+        raise invalid(f"{p}.clip", "not an imported file or SFX")
+    if a.get("src") is not None or a.get("speed", 1) != 1:
+        raise invalid(f"{p}.speed", "an imported sound plays at speed 1")
+    if assets is not None and _int(a.get("f0")) and _int(a.get("f1")) and _num(a.get("srcIn")):
+        t_end = a["srcIn"] + (a["f1"] - a["f0"]) * den / num
+        if t_end > float(assets[a["clip"]]) + END_SLACK_FRAMES * den / num + 1e-6:
+            raise invalid(f"{p}.srcIn", "outside the file")
+
+
+def check_env(p: str, env: Any, f0: int, f1: int) -> None:
+    """An ASpan's dB envelope: 1 … MAX_ENV_POINTS {f, db}, f non-decreasing inside [f0, f1]."""
+    if not (isinstance(env, list) and 1 <= len(env) <= MAX_ENV_POINTS):
+        raise invalid(p, "envelope")
+    prev = float(f0)
+    lo, hi = ENV_DB_RANGE
+    for j, q in enumerate(env):
+        if not (isinstance(q, dict) and _num(q.get("f")) and _num(q.get("db")) and lo <= q["db"] <= hi):
+            raise invalid(f"{p}[{j}]", "breakpoint")
+        if q["f"] < prev - 1e-9 or q["f"] > f1 + 1e-9:
+            raise invalid(f"{p}[{j}]", "not in order inside the sound")
+        prev = q["f"]
 
 
 # ------------------------------------------------------------------------------- plan v2 (T4) checks
@@ -362,6 +423,19 @@ def gfx_is_blank(gfx: dict[str, Any] | None) -> bool:
     if not gfx:
         return True
     return all(str(r["file"]).endswith("_blank.png") for r in gfx["runs"])
+
+
+def layer_assets(plan: dict[str, Any]) -> set[str]:
+    """The asset ids of the plan's imported video / image layers (T5 `origin`)."""
+    out: set[str] = set()
+    for s in plan["video"]:
+        lays = list(s.get("layers") or [])
+        if s["t"] == "clip" and "layer" in s:
+            lays.append(s["layer"])
+        if s["t"] == "trans":
+            lays += [s[k] for k in ("a", "b") if s.get(k) != BLACK]
+        out |= {x["clip"] for x in lays if isinstance(x, dict) and x.get("origin")}
+    return out
 
 
 def count_inputs(plan: dict[str, Any]) -> int:
@@ -521,6 +595,9 @@ class Part:
     crop: tuple[int, int, int, int]  # x, y, w, h
     src_frames: tuple[int, ...] | None = None
     still: bool = False
+    #: T5: an imported video or image (its file; None = the recording). Stretched to the recording's
+    #: size before the crop (the preview's crop maps the same way), picked by timestamp.
+    path: str | None = None
 
     @property
     def start_frame(self) -> int:
@@ -542,19 +619,26 @@ def src_frame(s0: float, k: int, speed: float) -> int:
     return math.floor(s0 + k * speed + 1e-6)
 
 
-def layer_part(layer: dict[str, Any], frames: int, back: int, num: int, den: int) -> Part:
+def layer_part(layer: dict[str, Any], frames: int, back: int, num: int, den: int,
+               asset_files: dict[str, str] | None = None) -> Part:
     """The part of `layer` (srcIn = VOD s at its span's f0) that starts `back` frames before f0. A
     ramped layer's `srcFrames` already list every frame it shows (window frames in a transition span),
-    so `back` does not apply; nor to a still."""
+    so `back` does not apply; nor to a still. An imported file's layer (`origin`) reads
+    `asset_files[clip]`."""
     c = layer["crop"]
     crop = (c["x"], c["y"], c["w"], c["h"])
+    path = None
+    if layer.get("origin"):
+        path = (asset_files or {}).get(layer["clip"])
+        if not path:
+            raise invalid(f"layer {layer.get('item')}.clip", "imported file not found")
     if layer.get("srcFrames"):
         sf = tuple(int(v) for v in layer["srcFrames"])
-        return Part(layer["clip"], float(sf[0]), float(layer.get("speed", 1.0)), frames, crop, src_frames=sf)
+        return Part(layer["clip"], float(sf[0]), float(layer.get("speed", 1.0)), frames, crop, src_frames=sf, path=path)
     if layer.get("still"):
-        return Part(layer["clip"], layer["srcIn"] * num / den, 0.0, frames, crop, still=True)
+        return Part(layer["clip"], layer["srcIn"] * num / den, 0.0, frames, crop, still=True, path=path)
     s0 = layer["srcIn"] * num / den - back * layer["speed"]
-    return Part(layer["clip"], s0, float(layer["speed"]), frames, crop)
+    return Part(layer["clip"], s0, float(layer["speed"]), frames, crop, path=path)
 
 
 def input_args(part: Part, vod_path: str, num: int, den: int, threads: int = 2) -> list[str]:
@@ -563,7 +647,14 @@ def input_args(part: Part, vod_path: str, num: int, den: int, threads: int = 2) 
     reads a few frames past the last one needed."""
     ss = max(0.0, (part.start_frame - 0.5) * den / num)
     t = (part.last_frame - part.start_frame + 3) * den / num
-    return ["-threads", str(threads), "-ss", f"{ss:.6f}", "-t", f"{t:.6f}", "-i", vod_path]
+    if part.path:
+        t += 0.5  # an imported file's own (possibly lower) frame rate: the fps filter needs a frame past the end
+    return ["-threads", str(threads), "-ss", f"{ss:.6f}", "-t", f"{t:.6f}", "-i", part.path or vod_path]
+
+
+def fit_src(part: Part, src_w: int, src_h: int) -> str:
+    """An imported file stretched to the recording's size (the crop is in recording px), else nothing."""
+    return f"scale={src_w}:{src_h}:flags=bicubic,setsar=1," if part.path else ""
 
 
 def ramp_pts(src_frames: tuple[int, ...] | list[int]) -> str:
@@ -598,11 +689,13 @@ def time_tail(part: Part, num: int, den: int, cfr: bool = True) -> str:
 
 
 def pick_chain(part: Part, out_w: int, out_h: int, num: int, den: int, sharpen: str | None = None,
-               cfr: bool = True) -> str:
-    """The filters from a decoded part to `part.frames` yuv444p frames at the output size (no labels)."""
+               cfr: bool = True, src_size: tuple[int, int] | None = None) -> str:
+    """The filters from a decoded part to `part.frames` yuv444p frames at the output size (no labels).
+    `src_size` = the recording's size (an imported file is stretched to it first)."""
     x, y, w, h = part.crop
     sharp = f",unsharp={sharpen}" if sharpen and out_h > h else ""
-    head = (f"format=yuv444p,crop={w}:{h}:{x}:{y}:exact=1,scale={out_w}:{out_h}:flags=lanczos{sharp},"
+    fit = fit_src(part, *src_size) if src_size else ""
+    head = (f"{fit}format=yuv444p,crop={w}:{h}:{x}:{y}:exact=1,scale={out_w}:{out_h}:flags=lanczos{sharp},"
             f"setsar=1,settb={den}/{num}")
     return f"{head},{time_tail(part, num, den, cfr)}"
 
@@ -683,10 +776,12 @@ def span_layers(s: dict[str, Any]) -> list[dict[str, Any]]:
 def build_video(plan: dict[str, Any], *, catalog: dict[str, Any], vod_path: str,
                 gfx_list: str | None = None, sharpen: str | None = None,
                 cfr: Callable[[Part], bool] | None = None, out_label: str = "vout",
-                stage_dir: str | Path | None = None, looks_dir: str | Path | None = None) -> VideoGraph:
+                stage_dir: str | Path | None = None, looks_dir: str | Path | None = None,
+                asset_files: dict[str, str] | None = None) -> VideoGraph:
     """The format's whole video graph from its (checked) plan. `gfx_list` is the ffconcat file of its
     sprites (None: no text). `cfr(part)` says whether a part's packets are CFR (default: all are, unless
-    the recording is VFR). `stage_dir` holds the plan's staged masks; `looks_dir` the .cube files
+    the recording is VFR). `asset_files` = {asset id: file} for imported video / image layers (T5:
+    stretched to the recording's size, picked by timestamp; an image is a still). `stage_dir` holds the plan's staged masks; `looks_dir` the .cube files
     (default: the package's data/looks).
 
     A v1 plan, and a v2 span whose one layer is plain (no transform, colour, mask or background, no
@@ -700,6 +795,7 @@ def build_video(plan: dict[str, Any], *, catalog: dict[str, Any], vod_path: str,
     W, H = plan["out"]["w"], plan["out"]["h"]
     kinds = kinds_by_id(catalog)
     vfr = bool(plan["src"]["isVfr"])
+    src_size = (int(plan["src"]["w"]), int(plan["src"]["h"]))
     lut_dir = Path(looks_dir) if looks_dir is not None else L.LOOKS_DIR
     g = VideoGraph(frames=plan["frames"])
     chains: list[str] = []
@@ -710,6 +806,8 @@ def build_video(plan: dict[str, Any], *, catalog: dict[str, Any], vod_path: str,
         g.inputs.append(input_args(part, vod_path, num, den))
         g.parts.append(part)
         timed = part.still or bool(part.src_frames)
+        if part.path and not timed:
+            return idx, False  # an imported file's own frame rate: the timestamp chain
         is_cfr = timed or ((not vfr) and (cfr(part) if cfr else True))
         if not is_cfr:
             g.timestamp_parts += 1
@@ -717,7 +815,7 @@ def build_video(plan: dict[str, Any], *, catalog: dict[str, Any], vod_path: str,
 
     def add_part(part: Part, label: str) -> None:
         idx, is_cfr = add_input(part)
-        chains.append(f"[{idx}:v:0]{pick_chain(part, W, H, num, den, sharpen, is_cfr)}[{label}]")
+        chains.append(f"[{idx}:v:0]{pick_chain(part, W, H, num, den, sharpen, is_cfr, src_size)}[{label}]")
 
     def send(cmds: list[str]) -> str:
         return f"sendcmd=c='{';'.join(cmds)}'," if cmds else ""
@@ -759,13 +857,14 @@ def build_video(plan: dict[str, Any], *, catalog: dict[str, Any], vod_path: str,
 
     def layer_into(lay: dict[str, Any], frames: int, back: int, tag: str, canvas: str | None) -> str:
         """Draw one layer (over `canvas`, or as the bottom); returns the new composite's label."""
-        part = layer_part(lay, frames, back, num, den)
+        part = layer_part(lay, frames, back, num, den, asset_files)
         if canvas is None and is_plain(lay):
             add_part(part, f"{tag}o")
             return f"{tag}o"
         idx, is_cfr = add_input(part)
         x, y, w, h = part.crop
-        chains.append(f"[{idx}:v:0]format=yuv444p,settb={den}/{num},{time_tail(part, num, den, is_cfr)}[{tag}p]")
+        chains.append(f"[{idx}:v:0]{fit_src(part, *src_size)}format=yuv444p,settb={den}/{num},"
+                      f"{time_tail(part, num, den, is_cfr)}[{tag}p]")
         src = f"{tag}p"
         if "bg" in lay:
             bg = lay["bg"]
@@ -900,7 +999,7 @@ def build_video(plan: dict[str, Any], *, catalog: dict[str, Any], vod_path: str,
         elif s["t"] == "clip":
             layers = span_layers(s)
             if len(layers) == 1 and is_plain(layers[0]) and not fx:
-                add_part(layer_part(layers[0], m, 0, num, den), label)
+                add_part(layer_part(layers[0], m, 0, num, den, asset_files), label)
             else:
                 out = effects(fx, composite(layers, m, 0, f"c{i}"), m, f"c{i}")
                 finish(out, label)
@@ -918,7 +1017,7 @@ def build_video(plan: dict[str, Any], *, catalog: dict[str, Any], vod_path: str,
                     lay = s[side]
                     own = uppers if edge else []          # an edge fade fades the whole composite
                     if is_plain(lay) and not own and not (edge and fx):
-                        add_part(layer_part(lay, n, back, num, den), lab)
+                        add_part(layer_part(lay, n, back, num, den, asset_files), lab)
                     else:
                         out = composite([lay, *own], n, back, f"{tag}{side}")
                         if edge:

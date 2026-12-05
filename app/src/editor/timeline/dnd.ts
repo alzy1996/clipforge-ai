@@ -22,6 +22,8 @@ export const CLIP_MIME = "application/x-clipforge-clip";
 export interface ClipDrag {
   clipId: string;
   as: "media" | "audio";
+  /** T5: an imported file or SFX (`clipId` is its asset id): the drop calls addAsset. */
+  asset?: true;
 }
 
 let current: ClipDrag | null = null;
@@ -54,7 +56,7 @@ export function readClipDrag(dt: DataTransfer | null): ClipDrag | null {
   try {
     const x = JSON.parse(dt.getData(CLIP_MIME)) as Partial<ClipDrag>;
     if (typeof x.clipId !== "string" || !x.clipId || (x.as !== "media" && x.as !== "audio")) return null;
-    return { clipId: x.clipId, as: x.as };
+    return x.asset === true ? { clipId: x.clipId, as: x.as, asset: true } : { clipId: x.clipId, as: x.as };
   } catch {
     return null;
   }

@@ -42,6 +42,8 @@ ERROR_KEYS: dict[str, str] = {
     "TIMELINE_TOO_LONG": "err.timeline_too_long",
     "QC_FAILED": "err.qc_failed",
     "INTERRUPTED": "editor.export.interrupted",
+    # T5 imports (docs/05 §9.2): params {reason: format | codec | empty}
+    "ASSET_UNREADABLE": "err.asset_unreadable",
 }
 
 

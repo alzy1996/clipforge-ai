@@ -14,6 +14,7 @@ import { EngineBanner } from "../components/Overlays";
 import { Banner, Button, CodeLine, Empty, cx } from "../components/ui";
 import { useT } from "../i18n/useT";
 import { useApp } from "../state/store";
+import { refreshAudioCtx } from "./audioLibrary";
 import { Inspector } from "./Inspector";
 import { useEditorKeys } from "./keys";
 import { MediaPanel } from "./MediaPanel";
@@ -121,6 +122,10 @@ export function EditorScreen() {
   useEffect(() => {
     if (jobId) void useEditor.getState().load(jobId);
   }, [jobId, epoch]);
+  // T5: imported files, SFX, speech and loudness once the project is ready (again after a restart).
+  useEffect(() => {
+    if (jobId && status === "ready") void refreshAudioCtx(jobId);
+  }, [jobId, epoch, status]);
   // Playback stops when the editor closes.
   useEffect(() => () => useEditor.getState().pause(), []);
   useSaveOnExit(flush);

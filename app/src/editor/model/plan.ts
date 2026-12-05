@@ -42,9 +42,15 @@
  *   track. A varispeed item instead gets a `src: "game"` span: the game-only track played varispeed
  *   (pitch follows speed) when the recording has one; silence otherwise. Under a transition a's sound
  *   runs into its tail and b's starts early, equal power over the window (ffmpeg `qsin`).
+ * - **Audio v4 (T5, §9.2):** an audio item's span carries its own fades (`fadeIn` / `fadeOut`, qsin)
+ *   and `env`: its volume line + duck as dB breakpoints (audio.gainEnvelope, linear in dB between
+ *   them, held past the ends), so gain × env × fades = audio.gainAt. An imported file or SFX carries
+ *   `origin` ("file" / "sfx") and `clip` = the asset id; `srcIn` is seconds into that file. Missing
+ *   files are left out (silent). An imported video's sound off speed 1 is muted (no game track).
  *
  * JSON-serialisable: numbers, strings, plain objects and arrays only.
  */
+import { duckEnvelope, envDbAt, gainEnvelope, isMissing, type DbPoint } from "./audio";
 import { placementFor } from "./captions";
 import { CATALOG, transitionKind } from "./catalog";
 import { evalProp, evalTransform } from "./keys";
@@ -110,6 +116,11 @@ export interface Layer {
   /** Rounded corners, a share of the box's shorter side (0 … 0.5). */
   radius?: number;
   color?: PlanColor;
+  /**
+   * v4 (T5): an imported video or image (`clip` = the asset id, `srcIn` seconds into that file). The
+   * crop stays in recording px: both renderers stretch the file to the recording's size first.
+   */
+  origin?: "file";
 }
 
 /** An effect for a span (numbers in output px; see the file comment). */
@@ -184,6 +195,10 @@ export interface ASpan {
   src: "mix" | "game";
   speed: number;
   ramp?: RampPoint[];
+  /** v4: an imported file or SFX (`clip` is then the asset id, `srcIn` seconds into the file). */
+  origin?: "file" | "sfx";
+  /** v4: volume line + duck, dB breakpoints in timeline frames, linear in dB between (held past the ends). */
+  env?: DbPoint[];
 }
 
 export interface PlanOut {
@@ -538,6 +553,7 @@ function layerOf(it: PictureItem, f0: number, f1: number, g: Geo): Layer {
   }
   const color = colorPlan(it.color);
   if (color) layer.color = color;
+  if (it.origin === "file") layer.origin = "file";
   return layer;
 }
 
@@ -777,7 +793,7 @@ function overlaySpans(p: Project, frames: number, aspect: Aspect): OSpan[] {
 }
 
 /** Sounds, in T2's order (visible media tracks, then audio tracks; items in project order). */
-function audioSpans(p: Project, rate: Rate): ASpan[] {
+function audioSpans(p: Project, ctx: Ctx, rate: Rate): ASpan[] {
   // Extensions and fades of MEDIA 1 items under transitions and edge fades.
   const ext = new Map<string, { f0?: number; f1?: number; fadeIn: number; fadeOut: number }>();
   const extOf = (id: string) => {
@@ -802,19 +818,23 @@ function audioSpans(p: Project, rate: Rate): ASpan[] {
     }
   }
   const out: ASpan[] = [];
+  let duck: DbPoint[] | undefined;
   for (const t of [...visibleTracks(p, "media"), ...visibleTracks(p, "audio")]) {
     for (const it of p.items) {
       if ((it.kind !== "media" && it.kind !== "audio") || it.trackId !== t.id) continue;
-      if (it.muted || !(it.volume > 0)) continue;
+      if (it.muted || !(it.volume > 0) || isMissing(ctx, it)) continue;
       const vari = it.kind === "media" ? isVarispeed(it) : it.speed !== 1;
-      // Audio items are the mixed sound at speed 1 (T2); a sped one stays silent.
-      if (vari && it.kind !== "media") continue;
+      // Audio items are the mixed sound at speed 1 (T2); a sped one stays silent, and so does an
+      // imported file off speed 1 (it has no game-only track).
+      if (vari && (it.kind !== "media" || it.origin)) continue;
       const x = ext.get(it.id);
       const f0 = x?.f0 ?? it.start;
       const f1 = x?.f1 ?? itemEnd(it);
       if (f1 <= f0) continue;
-      const fadeIn = Math.min(x?.fadeIn ?? 0, f1 - f0);
-      const fadeOut = Math.min(x?.fadeOut ?? 0, f1 - f0);
+      // An audio item's own fades (v4, settled to fit); MEDIA 1's come from its windows.
+      const own = it.kind === "audio";
+      const fadeIn = Math.min(own ? (it.fadeIn ?? 0) : (x?.fadeIn ?? 0), f1 - f0);
+      const fadeOut = Math.min(own ? (it.fadeOut ?? 0) : (x?.fadeOut ?? 0), f1 - f0);
       const span: ASpan = {
         item: it.id,
         clip: it.clipId,
@@ -829,6 +849,12 @@ function audioSpans(p: Project, rate: Rate): ASpan[] {
         speed: vari ? it.speed : 1,
       };
       if (vari && it.kind === "media" && hasRamp(it)) span.ramp = it.ramp.map((q) => ({ src: q.src, speed: q.speed }));
+      if (it.origin) span.origin = it.origin;
+      if (own && (it.vol?.length || it.duck)) {
+        if (it.duck && !duck) duck = duckEnvelope(p, ctx);
+        const env = gainEnvelope(p, ctx, it, duck);
+        if (env.length) span.env = env;
+      }
       out.push(span);
     }
   }
@@ -858,7 +884,7 @@ export function renderPlan(p: Project, ctx: Ctx, out: PlanOut, opts: PlanOptions
     fit,
     video: videoSpans(p, frames, { rate, fit, fmtCrop, src, out: o }),
     overlay: overlaySpans(p, frames, out.aspect),
-    audio: audioSpans(p, rate),
+    audio: audioSpans(p, ctx, rate),
   };
 }
 
@@ -913,6 +939,8 @@ export interface SoundAt {
   gain: number;
   src: "mix" | "game";
   speed: number;
+  /** v4: an imported file or SFX (`clip` = asset id). */
+  origin?: "file" | "sfx";
 }
 
 /** What the preview draws and plays at one frame. */
@@ -994,9 +1022,12 @@ export function transAt(span: VSpan, f: number): TransAt | null {
   return { kind: span.kind, k, n: span.n, p: xfadeP(k, span.n), params: span.params };
 }
 
-/** A sound span's gain at frame f: gain × sin(q·π/2) over its fade in × cos(q·π/2) over its fade out. */
+/**
+ * A sound span's gain at frame f: gain × sin(q·π/2) over its fade in × cos(q·π/2) over its fade out
+ * × 10^(env dB / 20) (v4 volume line + duck). For an audio item this equals audio.gainAt.
+ */
 export function soundGain(a: ASpan, f: number): number {
-  let g = a.gain;
+  let g = a.env?.length ? a.gain * Math.pow(10, envDbAt(a.env, f) / 20) : a.gain;
   if (a.fadeIn > 0 && f < a.f0 + a.fadeIn) g *= Math.sin((Math.min(1, Math.max(0, (f - a.f0) / a.fadeIn)) * Math.PI) / 2);
   if (a.fadeOut > 0 && f >= a.f1 - a.fadeOut) g *= Math.cos((Math.min(1, Math.max(0, (f - (a.f1 - a.fadeOut)) / a.fadeOut)) * Math.PI) / 2);
   return g;
@@ -1005,7 +1036,7 @@ export function soundGain(a: ASpan, f: number): number {
 /** A sound span at frame f. */
 export function soundAt(a: ASpan, f: number, rate: Rate): SoundAt {
   const timed = { srcIn: a.srcIn, speed: a.speed, ramp: a.ramp };
-  return {
+  const out: SoundAt = {
     item: a.item,
     clip: a.clip,
     srcTime: a.ramp ? srcTimeAt(timed, f - a.f0, rateNum(rate)) : layerTime(timed, a.f0, f, rate),
@@ -1013,6 +1044,8 @@ export function soundAt(a: ASpan, f: number, rate: Rate): SoundAt {
     src: a.src,
     speed: a.ramp ? speedAt(timed, f - a.f0, rateNum(rate)) : a.speed,
   };
+  if (a.origin) out.origin = a.origin;
+  return out;
 }
 
 /** Everything the preview needs at frame f (fractional while playing). */

@@ -60,8 +60,11 @@ import { edgeDefaultFrames, transDefaultFrames } from "./model/catalog";
 import { mainTrack } from "./model/ops";
 import { srcRate } from "./model/time";
 import { EDGE_IN, EDGE_OUT, cuts, edgeWindows, mainOrder, transitionLimits, transitionWindow } from "./model/transitions";
-import type { Item, Project, Track, TrackKind } from "./model/types";
-import { canSplitAtPlayhead, useEditor } from "./state";
+import type { AudioItem, Item, Project, Track, TrackKind } from "./model/types";
+import { isMissing } from "./model/audio";
+import { sourceLabel } from "./AudioPane";
+import { audioGeom, dbOfY, hitAudio } from "./timeline/audioHit";
+import { COALESCE, canSplitAtPlayhead, useEditor } from "./state";
 import { Block } from "./timeline/Block";
 import { ContextMenu, type MenuAnchor, type MenuEntry } from "./timeline/ContextMenu";
 import { SpeedControl, ZoomPill } from "./timeline/Controls";
@@ -70,6 +73,7 @@ import {
   DRAG_PX,
   GUTTER_W,
   HEAD_W,
+  LANE_H,
   ROW_H,
   blockBox,
   chipBox,
@@ -136,6 +140,10 @@ type Gesture = {
       delta: number;
     }
   | { kind: "box"; y0: number; additive: boolean; base: string[] }
+  /** T5: a fade handle of an audio block (the fade follows the pointer, live, one undo step). */
+  | { kind: "fade"; item: AudioItem; side: "in" | "out"; key: string }
+  /** T5: a volume point (pressed, or just added by a press on the line), dragged in time and dB. */
+  | { kind: "vol"; item: AudioItem; at: number; top: number; key: string }
   | {
       kind: "stretch";
       /** Transition id, or EDGE_IN / EDGE_OUT. */
@@ -500,7 +508,36 @@ export function Timeline() {
     if (!it || !track) return;
     const mod = e.ctrlKey || e.metaKey;
     const edgeAttr = el.closest<HTMLElement>("[data-edge]")?.dataset.edge;
-    const edge = !mod && !e.shiftKey && (edgeAttr === "start" || edgeAttr === "end") ? edgeAttr : null;
+    let edge: "start" | "end" | null = !mod && !e.shiftKey && (edgeAttr === "start" || edgeAttr === "end") ? edgeAttr : null;
+    // T5: an audio block's own parts, by the hit priority of audioHit.ts (point > fade handle >
+    // trim zone > line > move). The end tab past the block's end stays the DOM's.
+    if (it.kind === "audio" && !mod && !e.shiftKey && !track.locked) {
+      const list = p.items.filter((x) => x.trackId === it.trackId).sort((a, b) => a.start - b.start);
+      const i = list.findIndex((x) => x.id === it.id);
+      const g = audioGeom(it, p.fps, s.zoom, roomOf(list, i, p.fps, s.zoom), prevEndOf(list, i, p.fps, s.zoom));
+      const r = blockEl.getBoundingClientRect();
+      const sc = scale();
+      const hx = (e.clientX - r.left) / sc;
+      const hy = (e.clientY - r.top) / sc;
+      if (hx >= 0 && hx <= g.w) {
+        const hit = hitAudio(it, g, hx, hy);
+        edge = hit.kind === "trim" ? hit.edge : null;
+        if (hit.kind === "fade" || hit.kind === "point" || hit.kind === "line") {
+          if (!s.selection.includes(it.id) || s.selection.length > 1) s.select([it.id], "set");
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const top = contentY(r.top);
+          if (hit.kind === "fade") {
+            gesture.current = { ...base, kind: "fade", item: it, side: hit.side, key: COALESCE.audio(it.id, hit.side === "in" ? "fadeIn" : "fadeOut") };
+          } else {
+            const at = hit.at;
+            const key = COALESCE.vol(it.id, at);
+            if (hit.kind === "line") s.setVolPoint(it.id, at, Math.round(hit.gainDb * 10) / 10, key);
+            gesture.current = { ...base, kind: "vol", item: it, at, top, key };
+          }
+          return;
+        }
+      }
+    }
     if (mod || e.shiftKey) {
       s.select([it.id], mod ? "toggle" : "add");
       if (!ed().selection.includes(it.id)) return;
@@ -584,6 +621,21 @@ export function Timeline() {
       s.select(g.additive ? [...g.base, ...hit] : hit, "set");
       const px = (f: number) => Math.max(0, framesToPx(f, p.fps, s.zoom) - s.scrollX);
       setDrag({ kind: "box", x0: px(f0), x1: px(f1), y0: Math.min(g.y0, y1), y1: Math.max(g.y0, y1) });
+      return;
+    }
+    if (g.kind === "fade" || g.kind === "vol") {
+      const local = frameAtX(laneX(g.lastX), s.scrollX, p.fps, s.zoom) - g.item.start;
+      const it = itemById(p, g.item.id);
+      if (!it || it.kind !== "audio") return;
+      if (g.kind === "fade") {
+        const f = Math.round(clamp(g.side === "in" ? local : it.dur - local, 0, it.dur));
+        s.setAudio(it.id, g.side === "in" ? { fadeIn: f } : { fadeOut: f }, g.key);
+        return;
+      }
+      const to = Math.round(clamp(local, 0, it.dur));
+      const db = Math.round(dbOfY(contentY(g.lastY) - g.top, LANE_H) * 10) / 10;
+      if (to !== g.at && s.moveVolPoint(it.id, g.at, to, db, g.key)) g.at = to;
+      else s.moveVolPoint(it.id, g.at, g.at, db, g.key);
       return;
     }
     const raw = frameAtX(laneX(g.lastX), s.scrollX, p.fps, s.zoom) - g.startFrame;
@@ -701,6 +753,22 @@ export function Timeline() {
       if (g.id === EDGE_IN || g.id === EDGE_OUT) s.setEdgeFade(g.id === EDGE_IN ? "in" : "out", g.dur);
       else s.setTransitionDur(g.id, g.dur);
     }
+  };
+
+  /** T5: a double-click on a volume point removes it. */
+  const onDoubleClick = (e: MouseEvent<HTMLDivElement>) => {
+    const blockEl = (e.target as HTMLElement).closest<HTMLElement>("[data-item]");
+    const s = ed();
+    const p = s.project;
+    const it = p && blockEl ? itemById(p, blockEl.dataset.item ?? "") : undefined;
+    if (!p || !blockEl || it?.kind !== "audio" || !it.vol?.length || trackById(p, it.trackId)?.locked) return;
+    const list = p.items.filter((x) => x.trackId === it.trackId).sort((a, b) => a.start - b.start);
+    const i = list.findIndex((x) => x.id === it.id);
+    const g = audioGeom(it, p.fps, s.zoom, roomOf(list, i, p.fps, s.zoom), prevEndOf(list, i, p.fps, s.zoom));
+    const r = blockEl.getBoundingClientRect();
+    const sc = scale();
+    const hit = hitAudio(it, g, (e.clientX - r.left) / sc, (e.clientY - r.top) / sc);
+    if (hit.kind === "point") s.removeVolPoint(it.id, hit.at);
   };
 
   // Enter / Space on a focused block selects it (Ctrl toggles, Shift adds).
@@ -970,7 +1038,8 @@ export function Timeline() {
     const d = dropAt(e.clientX, e.clientY, clip.as);
     if (!d?.ok) return;
     e.preventDefault();
-    ed().insertClip(clip.clipId, d.track.id, d.frame);
+    if (clip.asset) ed().addAsset(clip.clipId, d.frame, d.track.id);
+    else ed().insertClip(clip.clipId, d.track.id, d.frame);
   };
 
   // --- transition chips ---------------------------------------------------------------------
@@ -1087,7 +1156,7 @@ export function Timeline() {
     it.kind === "text"
       ? it.text.trim() || t("editor.text.empty")
       : "clipId" in it
-        ? (ctx.sources[it.clipId]?.name ?? it.clipId)
+        ? sourceLabel(ctx, it.clipId, t)
         : it.kind === "effect"
           ? t(`editor.fx.${it.fx}`)
           : t(`editor.sticker.${it.shape}`);
@@ -1133,6 +1202,7 @@ export function Timeline() {
           role="group"
           aria-label={t("editor.tracks")}
           onPointerDown={onPointerDown}
+          onDoubleClick={onDoubleClick}
           onMouseDown={(e) => {
             // A pressed block does not take the focus (Space keeps playing); a field loses it.
             if (!(e.target as HTMLElement).closest("[data-item], [data-trans]")) return;
@@ -1223,6 +1293,7 @@ export function Timeline() {
                         dx={moving?.ids.has(it.id) ? moving.dx : 0}
                         dy={moving?.ids.has(it.id) ? moving.dy : 0}
                         fake={fake}
+                        missing={"origin" in it && it.origin !== undefined && isMissing(ctx, it)}
                       />
                       {tr.main ? (chips.after.get(it.id) ?? null) : null}
                       </Fragment>

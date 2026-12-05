@@ -6,6 +6,7 @@ The heavy lane runs one job at a time on a worker thread (docs/02 §3 'Work queu
 from __future__ import annotations
 
 import json
+import math
 import os
 from importlib import resources
 import re
@@ -37,7 +38,7 @@ APP_JOB_OPTIONS = {"stop_before": "render", "proxies": True}
 #: The newest editor project model version the engine stores (docs/05 §7.4, §8.2;
 #: app/src/editor/model/types.ts). Saves of any version 1 … PROJECT_VERSION are kept as given (the app
 #: upgrades older ones when it opens them); a newer one is refused, so an older app never strips it.
-PROJECT_VERSION = 3
+PROJECT_VERSION = 4
 #: Most bytes of project + history JSON one save may hold, so the project.get reply line stays under the
 #: protocol's 1 MiB (docs/05 §7.4).
 PROJECT_MAX_BYTES = 900_000
@@ -614,7 +615,8 @@ class Core:
             plan = self.stages.read_json(stage, name)
             try:
                 timeline.check_plan(plan, fmt=fmt, job_id=job["id"], kinds=kinds, clip_ids=clip_ids,
-                                    vod_duration=float(vod["duration_s"]), max_inputs=max_in)
+                                    vod_duration=float(vod["duration_s"]), max_inputs=max_in,
+                                    assets=self.asset_durations())
             except EngineError as e:
                 if e.code == "PLAN_INVALID":
                     e.params["path"] = f"{name}:{e.params.get('path', '')}"
@@ -863,3 +865,152 @@ class Core:
                       (job_id, project_json, history_json, now))
             rev = c.execute("SELECT rev FROM projects WHERE job_id=?", (job_id,)).fetchone()["rev"]
         return {"rev": rev, "updated_at": now}
+
+    # --- T5: imported files, SFX, speech, loudness (docs/05 §9.2) ---------------
+    def _asset_row(self, asset_id: Any) -> dict[str, Any]:
+        r = self.store.one("SELECT * FROM assets WHERE id=?", (asset_id,)) if isinstance(asset_id, str) else None
+        if not r:
+            raise EngineError("NOT_FOUND", {"what": "asset", "id": asset_id})
+        return r
+
+    def asset_import(self, path: str) -> dict[str, Any]:
+        """Import a music / video / image file for the editor: probe, then the engine's own copies under
+        cache/assets/<id>/ (assets.py). The same path again answers its row (`existing: true`), rebuilt
+        when the file changed or its copies are gone. NOT_FOUND {what: file}; ASSET_UNREADABLE {reason}."""
+        from . import assets
+        if not path or not os.path.isabs(path):
+            raise EngineError("BAD_ARGS", {"arg": "path"})
+        p = Path(path)
+        if not p.is_file():
+            raise EngineError("NOT_FOUND", {"what": "file", "id": path})
+        st = p.stat()
+        key = str(p)
+        old = self.store.one("SELECT * FROM assets WHERE path=?", (key,))
+        if old and old["size_bytes"] == st.st_size and old["mtime_ns"] == st.st_mtime_ns:
+            row = assets.row_out(old, self.paths.cache)
+            if not row["missing"]:
+                return {"asset": row, "existing": True}
+        asset_id = old["id"] if old else new_id("a_")
+        token = CancelToken()
+        rcfg = self.profiles.get("generic").tuning["render"]
+        with self._proxy_gate.slot(asset_id, token):
+            cols = assets.build(key, self.paths.cache, asset_id, self.paths, rcfg, token)
+        now = utc_now()
+        vals = {"id": asset_id, "path": key, "name": p.name, "size_bytes": st.st_size, "mtime_ns": st.st_mtime_ns,
+                **cols, "created_at": old["created_at"] if old else now, "updated_at": now}
+        names = list(vals)
+        self.store.run(f"INSERT OR REPLACE INTO assets ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})",
+                       tuple(vals[n] for n in names))
+        return {"asset": assets.row_out(self._asset_row(asset_id), self.paths.cache), "existing": bool(old)}
+
+    def asset_list(self) -> dict[str, Any]:
+        """Every imported file, oldest first, with `missing` when the user's file or the engine's copy is gone
+        (the editor keeps such items and marks them)."""
+        from . import assets
+        rows = self.store.all("SELECT * FROM assets ORDER BY created_at, id")
+        return {"assets": [assets.row_out(r, self.paths.cache) for r in rows]}
+
+    def asset_remove(self, asset_id: str) -> dict[str, Any]:
+        """Forget an imported file and delete the engine's copies. The user's own file is never touched."""
+        from . import assets
+        self._asset_row(asset_id)
+        self.store.run("DELETE FROM assets WHERE id=?", (asset_id,))
+        shutil.rmtree(assets.folder(self.paths.cache, asset_id), ignore_errors=True)
+        return {"asset_id": asset_id, "removed": True}
+
+    def asset_durations(self) -> dict[str, float]:
+        """{asset or SFX id: length s} of every sound a montage plan may name (timeline.check_plan)."""
+        out = {f"{k['id']}_{v}": float(k["dur_s"]) for cfg in (load_catalog()["sfx"],) for k in cfg["kinds"]
+               for v in range(1, int(cfg["variants"]) + 1)}
+        for r in self.store.all("SELECT id, duration_s FROM assets"):
+            out[r["id"]] = float(r["duration_s"])
+        return out
+
+    def asset_paths(self, ids: list[str]) -> dict[str, str]:
+        """{id: the file the montage mixer decodes} for the asked asset / SFX ids: an import's engine copy
+        (audio.m4a, or the video's proxy.mp4 sound), an SFX's .wav. Unknown, soundless or missing ids are
+        left out (the mixer plays them as silence)."""
+        from . import assets, sfx
+        out: dict[str, str] = {}
+        want = set(ids)
+        if any("_" in i and not i.startswith("a_") for i in want):
+            for r in sfx.ensure(self.paths.cache, load_catalog()["sfx"]):
+                if r["sfx_id"] in want:
+                    out[r["sfx_id"]] = r["path"]
+        for i in want - set(out):
+            r = self.store.one("SELECT * FROM assets WHERE id=?", (i,))
+            if not r or not r["has_audio"]:
+                continue
+            row = assets.row_out(r, self.paths.cache)
+            if row["proxy_path"]:
+                out[i] = row["proxy_path"]
+        return out
+
+    def asset_video_files(self, ids: list[str]) -> dict[str, str]:
+        """{asset id: the file the montage video graph decodes} for imported videos and images (T5): a
+        video's own file (its 540p proxy when the file is gone), an image's engine copy. Unknown or
+        unreadable ids are left out (timeline.build_video then refuses the plan)."""
+        from . import assets
+        out: dict[str, str] = {}
+        for i in sorted(set(ids)):
+            r = self.store.one("SELECT * FROM assets WHERE id=?", (i,))
+            if not r or r["kind"] not in ("video", "image"):
+                continue
+            row = assets.row_out(r, self.paths.cache)
+            own = r["path"] if Path(r["path"]).is_file() else None
+            pick = (own or row["proxy_path"]) if r["kind"] == "video" else (row["proxy_path"] or own)
+            if pick:
+                out[i] = pick
+        return out
+
+    def sfx_list(self) -> dict[str, Any]:
+        """The catalog's SFX, made in code on the first call (sfx.py) and cached."""
+        from . import sfx
+        return {"sfx": sfx.ensure(self.paths.cache, load_catalog()["sfx"])}
+
+    def _job_audio(self, job_id: Any) -> tuple[dict[str, Any], Path]:
+        job = self.store.one("SELECT j.id, j.profile_id, v.fingerprint, v.duration_s, v.mic_track, v.tracks_json "
+                             "FROM jobs j JOIN vods v ON v.id=j.vod_id WHERE j.id=?", (job_id,))
+        if not job:
+            raise EngineError("NOT_FOUND", {"what": "job", "id": job_id})
+        return job, self.paths.cache_for(job["fingerprint"])
+
+    def job_speech(self, job_id: str) -> dict[str, Any]:
+        """Speech spans on the voice track (VOD seconds) from HEAR's speech scores, threshold from the
+        profile (`tuning.speech`). `ready: false` (no spans) until HEAR has run."""
+        from . import assets, yamnet
+        from .stages import hear
+        job, cache = self._job_audio(job_id)
+        cfg = {**assets.SPEECH_DEFAULTS, **(self.profiles.get(job["profile_id"]).tuning.get("speech") or {})}
+        tracks = json.loads(job["tracks_json"] or "[]")
+        voice = hear.pick_tracks(tracks, job["mic_track"])[1] if tracks else None
+        base = {"job_id": job_id, "threshold": cfg["threshold"], "mic": job["mic_track"] is not None,
+                "track": voice["index"] if voice else None}
+        if not (cache / "hear.npz").exists():
+            return {**base, "ready": False, "spans": []}
+        arrays, _meta = hear.load(cache)
+        t, sc = arrays.get("t"), arrays.get("speech")
+        if t is None or sc is None or t.size == 0:
+            return {**base, "ready": True, "spans": []}
+        spans = assets.speech_spans(t, sc, float(cfg["threshold"]), yamnet.PATCH_HOP_S,
+                                    float(cfg["merge_gap_s"]), float(cfg["min_s"]), float(job["duration_s"]))
+        return {**base, "ready": True, "spans": [{"t0_s": a, "t1_s": b} for a, b in spans]}
+
+    def job_loudness(self, job_id: str) -> dict[str, Any]:
+        """Integrated loudness (LUFS) of the recording's programme sound (the mix, else the game track): from
+        HEAR's momentary loudness when it has run (`source: hear`), else INGEST's sampled loudness
+        (`source: ingest`); null when silent or unknown."""
+        from . import assets
+        from .stages import hear
+        job, cache = self._job_audio(job_id)
+        tracks = json.loads(job["tracks_json"] or "[]")
+        primary = hear.pick_tracks(tracks, job["mic_track"])[0] if tracks else None
+        out = {"job_id": job_id, "track": primary["index"] if primary else None}
+        if (cache / "hear.npz").exists():
+            arrays, _meta = hear.load(cache)
+            m = arrays.get("M")
+            if m is not None and m.size:
+                return {**out, "lufs": assets.integrated_lufs(m), "source": "hear"}
+        lufs = primary.get("lufs") if primary else None
+        ok = isinstance(lufs, (int, float)) and math.isfinite(lufs) and lufs > -70
+        return {**out, "lufs": round(float(lufs), 2) if ok else None, "source": "ingest" if primary else None}

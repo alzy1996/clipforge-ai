@@ -27,6 +27,7 @@ import { normCounts, withField } from "./ops";
 import { fpsOf, secToFrames } from "./time";
 import { settle } from "./transitions";
 import { upgradeProject } from "./upgrade";
+import { settleAudio } from "./audio";
 import {
   DEFAULT_TEXT_STYLE,
   MIN_ITEM_FRAMES,
@@ -36,9 +37,12 @@ import {
   PROJECT_VERSION,
   SOURCE_PAD_S,
   VOLUME_MAX,
+  type ClipKind,
   type Ctx,
   type Item,
   type MediaItem,
+  type AudioItem,
+  type VolPoint,
   type Placement,
   type Project,
   type Rate,
@@ -61,7 +65,7 @@ const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFin
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 
 /** A clip's file-like name, as in the reference: "Funny_01", "Skill_02", "Mark_03" ("Funny" without a rank). */
-export function sourceName(kind: SourceInfo["kind"], rank: number | null): string {
+export function sourceName(kind: ClipKind, rank: number | null): string {
   const word = kind.charAt(0).toUpperCase() + kind.slice(1);
   return rank === null ? word : `${word}_${String(rank).padStart(2, "0")}`;
 }
@@ -79,6 +83,7 @@ export function vodInfoOf(vod: VodRow | null | undefined): VodInfo | undefined {
     rateDen: vod.fps_den ?? 1,
     duration: vod.duration_s,
     isVfr: vod.is_vfr === 1,
+    hasMic: vod.mic_track !== null && vod.mic_track !== undefined,
   };
 }
 
@@ -95,7 +100,8 @@ export function buildSources(clips: readonly ClipRow[], vodDurationS: number): R
     out[c.id] = {
       clipId: c.id,
       name: sourceName(c.kind, c.rank),
-      kind: c.kind,
+      kind: "clip",
+      clipKind: c.kind,
       rank: c.rank,
       inS,
       outS,
@@ -225,11 +231,14 @@ function readItem(raw: unknown, tracks: Map<string, Track>, ctx: Ctx, fps: numbe
     const amount = isNum(raw.amount) ? clamp(raw.amount, 0, 1) : def.default_amount;
     return v3({ ...base, kind: "effect", fx: def.id, amount, params: { ...normParams(def.id, raw.params) } });
   }
+  const origin = readOrigin(raw.origin, raw.kind);
   if (raw.kind === "still") {
     if (typeof raw.clipId !== "string" || !isNum(raw.srcAt)) return null;
     const src = sourceOf(ctx, raw.clipId);
+    // A missing imported file is kept as it was (docs/05 §9.2: a red block, never dropped).
+    if (!src && origin) return v3({ ...base, kind: "still", clipId: raw.clipId, srcAt: roundSec(Math.max(0, raw.srcAt)), origin: "file" });
     if (!src) return null;
-    return v3({ ...base, kind: "still", clipId: raw.clipId, srcAt: roundSec(clamp(raw.srcAt, src.min, src.max)) });
+    return v3({ ...base, kind: "still", clipId: raw.clipId, srcAt: roundSec(clamp(raw.srcAt, src.min, src.max)), ...(origin ? { origin: "file" as const } : {}) });
   }
   if (raw.kind === "text") {
     if (typeof raw.text !== "string") return null;
@@ -251,7 +260,8 @@ function readItem(raw: unknown, tracks: Map<string, Track>, ctx: Ctx, fps: numbe
   const speed = raw.kind === "media" && isNum(raw.speed) ? clampSpeed(raw.speed) : 1;
   // A broken ramp is dropped (the item plays at its constant speed).
   const ramp = raw.kind === "media" ? normRamp(raw.ramp) : undefined;
-  const span = src && fitSource(src, fps, speed, raw.srcIn, base.dur, ramp);
+  // A missing imported file or SFX keeps the span it had (its window is unknown); a clip must fit its window.
+  const span = src ? fitSource(src, fps, speed, raw.srcIn, base.dur, ramp) : origin ? { srcIn: roundSec(Math.max(0, raw.srcIn)), dur: base.dur } : null;
   if (!span) return null;
   const clip = {
     ...base,
@@ -262,7 +272,25 @@ function readItem(raw: unknown, tracks: Map<string, Track>, ctx: Ctx, fps: numbe
     volume: isNum(raw.volume) ? clamp(raw.volume, 0, VOLUME_MAX) : 1,
     muted: raw.muted === true,
   };
-  if (raw.kind !== "media") return { ...clip, kind: "audio" };
+  if (raw.kind !== "media") {
+    const audio: AudioItem = {
+      ...clip,
+      kind: "audio",
+      ...(origin ? { origin } : {}),
+      ...(isNum(raw.fadeIn) ? { fadeIn: raw.fadeIn } : {}),
+      ...(isNum(raw.fadeOut) ? { fadeOut: raw.fadeOut } : {}),
+      ...(Array.isArray(raw.vol) ? { vol: raw.vol as VolPoint[] } : {}),
+      ...(raw.duck === true ? { duck: true } : {}),
+    };
+    // Fades fitted, the volume line normalised (a broken one dropped), duck only when true.
+    const settled = settleAudio(audio);
+    return settled.vol ? { ...settled, vol: settled.vol.map((v) => ({ at: v.at, gainDb: v.gainDb })) } : settled;
+  }
+  if (!src) {
+    // A missing imported video: its source length is what it shows.
+    const saved = isNum(raw.srcLen) && raw.srcLen > 0 ? roundSec(raw.srcLen) : srcLenAt({ speed, ramp }, span.srcIn, span.dur, fps);
+    return v3({ ...clip, kind: "media", origin: "file", srcLen: saved, ...(ramp ? { ramp } : {}) });
+  }
   // The saved source length stays when it still gives this dur; else (missing in a project saved
   // before it existed, or out of step) it is what the item shows.
   const saved = isNum(raw.srcLen) && raw.srcLen > 0 ? roundSec(raw.srcLen) : null;
@@ -270,7 +298,7 @@ function readItem(raw: unknown, tracks: Map<string, Track>, ctx: Ctx, fps: numbe
   const srcLen = saved !== null && mediaDur(src, fps, span.srcIn, saved, speed, ramp) === span.dur ? saved : srcLenAt(timed, span.srcIn, span.dur, fps);
   // dur follows the source length exactly (a ramp's integral may round one frame off what was saved).
   const dur = ramp ? mediaDur(src, fps, span.srcIn, srcLen, speed, ramp) : span.dur;
-  const media: MediaItem = { ...clip, dur, kind: "media", srcLen, ...(ramp ? { ramp } : {}) };
+  const media: MediaItem = { ...clip, dur, kind: "media", srcLen, ...(ramp ? { ramp } : {}), ...(origin ? { origin: "file" as const } : {}) };
   return v3(media);
 }
 
@@ -304,6 +332,13 @@ function readV3(it: Item, raw: Record<string, unknown>): Item {
     set("kf", kf && JSON.parse(JSON.stringify(kf)));
   }
   return out;
+}
+
+/** A saved item's origin (v4): "file" (media, still, audio) or "sfx" (audio only); anything else = a scanned clip. */
+function readOrigin(raw: unknown, kind: unknown): "file" | "sfx" | undefined {
+  if (raw === "file" && (kind === "media" || kind === "still" || kind === "audio")) return "file";
+  if (raw === "sfx" && kind === "audio") return "sfx";
+  return undefined;
 }
 
 /** A saved text animation, or null (missing, an unknown kind or one not allowed on that side: only that field resets). */

@@ -59,7 +59,21 @@ import {
   useOnEveryCut as useOnEveryCutOp,
   type AddWhy,
 } from "./model/transitions";
+import {
+  addAsset as addAssetOp,
+  assetSources,
+  catalogSfx,
+  moveVolPoint as moveVolPointOp,
+  removeVolPoint as removeVolPointOp,
+  setAudio as setAudioOp,
+  setVolLine as setVolLineOp,
+  setVolPoint as setVolPointOp,
+  type AudioPatch,
+} from "./model/audio";
 import type {
+  AssetInfo,
+  SourceInfo,
+  SpeechSpan,
   Aspect,
   ColorAdjust,
   CropRect,
@@ -108,6 +122,33 @@ export { framesOver, isVarispeed, speedAt, speedMap, srcFrames, srcTimeAt, srcEn
 export { countAt } from "./model/ops";
 export { isRamped, rampPreset, STICKER_SHAPES } from "./model/visual";
 export { EFFECT_KINDS, EFFECT_TILES, LOOKS, PIP, RAMP_PRESETS, STICKERS, STICKER_SIZE, ZOOM_PUNCH, effectKind, isLook, stickerDef } from "./model/catalogT4";
+
+// T5 selectors (docs/05 §9.2 store contract): pure functions of the project, ctx and an item.
+export {
+  DUCK,
+  IMAGE_DEFAULT_S,
+  MUSIC,
+  SFX_KINDS,
+  SFX_VARIANTS,
+  audibleRange,
+  assetSource,
+  catalogSfx,
+  dbToGain,
+  defaultMusicDb,
+  defaultMusicVolume,
+  duckDefault,
+  duckEnvelope,
+  envDbAt,
+  gainAt,
+  gainEnvelope,
+  gainToDb,
+  isMissing,
+  missingIds,
+  sfxId,
+  speechFrames,
+  volDbAt,
+} from "./model/audio";
+export type { AudioPatch, DbPoint } from "./model/audio";
 
 // Selectors packages D and E read with the store's project (docs/05 §8.2 store contract).
 export { cuts, cutNear, cutAtPointer, entityById, transitionAt, transitionWindow, edgeWindows, EDGE_IN, EDGE_OUT } from "./model/transitions";
@@ -180,6 +221,10 @@ export const COALESCE = {
   color: (id: string, field: string) => `color:${id}:${field}`,
   effect: (id: string, field: string) => `effect:${id}:${field}`,
   sticker: (id: string) => `sticker:${id}`,
+  /** T5: a slider / drag of an audio field ("fadeIn", "fadeOut", "volume") of one item. */
+  audio: (id: string, field: string) => `audio:${id}:${field}`,
+  /** T5: a drag of one volume-line point (by the frame it started at). */
+  vol: (id: string, at: number) => `vol:${id}:${at}`,
 } as const;
 
 /** Consecutive edits with the same coalesce key closer than this make one undo step. */
@@ -362,13 +407,67 @@ export interface EditorActions {
   /** The facecam PiP preset: a muted copy of media item `id` on MEDIA 2, cropped, top-right; selected. */
   facecamPip(id: string, crop?: Partial<CropRect>): string | null;
 
+  // --- T5 (docs/05 §9.2) ------------------------------------------------------------------------
+  /**
+   * What the engine knows about sound besides the clips: imported files and SFX (asset.list +
+   * sfx.list rows, mapped to AssetInfo; replaces the whole list when given; the catalog's SFX are
+   * always there), speech on the voice track (job.speech, VOD seconds) and the timeline's game
+   * loudness (job.loudness, LUFS). Merged into ctx (assets become sources); the project is settled
+   * against it with no undo step. Assets stay across scans; speech and loudness belong to the open scan.
+   */
+  setAudioCtx(patch: { assets?: readonly AssetInfo[]; speech?: readonly SpeechSpan[] | null; loudness?: number | null }): void;
+  /**
+   * Puts an imported file or SFX on the timeline (audio.ts addAsset): at `at` (default: the playhead),
+   * on `trackId` or the default track; selected. Null when it cannot (unknown or missing asset, wrong
+   * or locked track, no room on the given audio track).
+   */
+  addAsset(assetId: string, at?: number | "end", trackId?: string): string | null;
+  /** An audio item's fades (frames), duck, volume, mute. */
+  setAudio(id: string, patch: AudioPatch, coalesceKey?: string): boolean;
+  /** Volume line: set / add a point (local frame, dB), remove one, move one (optionally to a new dB), on / off. */
+  setVolPoint(id: string, at: number, gainDb: number, coalesceKey?: string): boolean;
+  removeVolPoint(id: string, at: number): boolean;
+  moveVolPoint(id: string, from: number, to: number, gainDb?: number, coalesceKey?: string): boolean;
+  setVolLine(id: string, on: boolean): boolean;
+
   /** Stops the clock and the autosave timer (tests). */
   dispose(): void;
 }
 
 export type EditorStore = EditorState & EditorActions;
 
-const NO_CTX: Ctx = { sources: {} };
+/** Before any scan: only the catalog's SFX (made in code, always there). */
+const NO_CTX: Ctx = { sources: assetSources(catalogSfx()), assets: assetMap(catalogSfx()) };
+
+/** Asset rows by id, the catalog's SFX first (an sfx.list row of the same id replaces its entry). */
+function assetMap(rows: readonly AssetInfo[]): Record<string, AssetInfo> {
+  const out: Record<string, AssetInfo> = {};
+  for (const a of catalogSfx()) out[a.id] = a;
+  for (const a of rows) if (a && typeof a.id === "string" && a.id) out[a.id] = { ...a };
+  return out;
+}
+
+/** The scanned clips' sources of a ctx (every source that is not an asset). */
+function clipSources(ctx: Ctx): Record<string, SourceInfo> {
+  const out: Record<string, SourceInfo> = {};
+  for (const [id, src] of Object.entries(ctx.sources)) if (src.kind === "clip") out[id] = src;
+  return out;
+}
+
+const isFiniteNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+
+/** Speech spans made legal: finite, t1 > t0, sorted, overlaps merged. */
+function normSpeech(raw: readonly SpeechSpan[]): SpeechSpan[] {
+  const spans = raw.filter((x) => x && isFiniteNum(x.t0) && isFiniteNum(x.t1) && x.t1 > x.t0).map((x) => ({ t0: x.t0, t1: x.t1 }));
+  spans.sort((a, b) => a.t0 - b.t0);
+  const out: SpeechSpan[] = [];
+  for (const sp of spans) {
+    const last = out[out.length - 1];
+    if (last && sp.t0 <= last.t1) last.t1 = Math.max(last.t1, sp.t1);
+    else out.push(sp);
+  }
+  return out;
+}
 
 function initialState(): EditorState {
   return {
@@ -626,8 +725,11 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
           stop();
           saver.reset();
           lastEdit = null;
+          // Imported files and SFX are not the scan's: they stay.
+          const assets = s0.ctx.assets ?? NO_CTX.assets;
           set({
             ...initialState(),
+            ctx: { sources: assetSources(Object.values(assets ?? {})), assets },
             status: "loading",
             jobId,
             snapOn: s0.snapOn,
@@ -648,9 +750,16 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
           const clips = clipsReply.clips;
           const vod = vods.vods.find((v) => v.id === job.vod_id) ?? null;
           const info = vodInfoOf(vod);
-          // A refresh keeps the words already loaded; a newly opened scan starts without any.
+          // A refresh keeps the words, speech and loudness already loaded; a newly opened scan starts
+          // without any. Imported files and SFX (v4) are not the scan's: they stay either way.
           const kept0 = refresh ? get().ctx : NO_CTX;
-          const ctx: Ctx = { ...kept0, sources: buildSources(clips, vod?.duration_s ?? 0), ...(info ? { vod: info } : {}) };
+          const assets = get().ctx.assets;
+          const ctx: Ctx = {
+            ...kept0,
+            assets,
+            sources: { ...assetSources(Object.values(assets ?? {})), ...buildSources(clips, vod?.duration_s ?? 0) },
+            ...(info ? { vod: info } : {}),
+          };
           if (refresh || !saved) {
             // New proxy windows can take a transition's room: settle, no undo step (docs/05 §8.2).
             const cur = get().project;
@@ -1191,6 +1300,55 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
         if (r.id === null) return null;
         commit(r.project, { select: [r.id] });
         return r.id;
+      },
+
+      setAudioCtx(patch) {
+        const s = get();
+        const assets = patch.assets === undefined ? s.ctx.assets : assetMap(patch.assets);
+        const ctx: Ctx = {
+          ...s.ctx,
+          assets,
+          sources: { ...assetSources(Object.values(assets ?? {})), ...clipSources(s.ctx) },
+          ...(patch.speech !== undefined ? { speech: patch.speech ? normSpeech(patch.speech) : undefined } : {}),
+          ...(patch.loudness !== undefined ? { loudness: isFiniteNum(patch.loudness) ? patch.loudness : null } : {}),
+        };
+        if (patch.speech === null) delete ctx.speech;
+        const cur = s.project;
+        const r = cur ? settle(cur, ctx) : null;
+        if (r && cur && r.project !== cur) {
+          set({ ctx, project: r.project, selection: s.selection.filter(live(r.project)) });
+          signalDropped(r.dropped.length, false);
+          saver.changed();
+        } else set({ ctx });
+      },
+
+      addAsset(assetId, at, trackId) {
+        const s = get();
+        if (s.status !== "ready" || !s.project) return null;
+        const r = addAssetOp(s.project, s.ctx, assetId, at ?? Math.round(s.playhead), trackId);
+        if (r.id === null) return null;
+        commit(r.project, { select: [r.id] });
+        return r.id;
+      },
+
+      setAudio(id, patch, coalesceKey) {
+        return get().apply((p) => setAudioOp(p, id, patch), { coalesceKey });
+      },
+
+      setVolPoint(id, at, gainDb, coalesceKey) {
+        return get().apply((p) => setVolPointOp(p, id, at, gainDb), { coalesceKey });
+      },
+
+      removeVolPoint(id, at) {
+        return get().apply((p) => removeVolPointOp(p, id, at));
+      },
+
+      moveVolPoint(id, from, to, gainDb, coalesceKey) {
+        return get().apply((p) => moveVolPointOp(p, id, from, to, gainDb), { coalesceKey });
+      },
+
+      setVolLine(id, on) {
+        return get().apply((p) => setVolLineOp(p, id, on));
       },
 
       dispose() {

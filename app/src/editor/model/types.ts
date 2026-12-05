@@ -5,11 +5,13 @@
  * convert to seconds at the recording's exact rate `srcRate(p) = rate.num / rate.den` (time.ts).
  * `Project.fps` is that rate rounded, for labels and the ruler only. Source time (`srcIn`) is VOD SECONDS.
  * Project v3 (T4, docs/05 §9.1): transforms, keyframes, speed ramps, stills, stickers, effects, crop, colour.
+ * Project v4 (T5, docs/05 §9.2): imported files and SFX as sources (`origin`), audio fades, volume
+ * lines and ducking (model/audio.ts).
  * Every operation in ops.ts is a pure function (project, ctx, …) → project that returns the same
  * object when it cannot apply, so the caller adds no undo step for it.
  */
 
-export const PROJECT_VERSION = 3 as const;
+export const PROJECT_VERSION = 4 as const;
 
 /** Shortest item, in frames (0.2 s at 30 fps). Split needs this much on both sides. */
 export const MIN_ITEM_FRAMES = 6;
@@ -56,11 +58,21 @@ interface ItemBase {
   dur: number;
 }
 
-/** A piece of a scanned clip's video (its sound plays too unless muted or speed ≠ 1). */
+/**
+ * Where a media / still / audio item's source comes from (v4): absent = a scanned clip (clips.list),
+ * "file" = an imported file (asset.list id), "sfx" = a sound made in code (sfx.list id). `clipId` is
+ * then that asset's or SFX's id, a key of Ctx.sources like a clip's. An item whose file or SFX is not
+ * in Ctx.sources (removed, or the list not loaded yet) is KEPT as it was and drawn as missing.
+ */
+export type Origin = "file" | "sfx";
+
+/** A piece of a scanned clip's video (its sound plays too unless muted or speed ≠ 1), or of an imported video. */
 export interface MediaItem extends ItemBase {
   kind: "media";
-  /** clips.list id; the picture and sound come from that clip's 540p proxy. */
+  /** clips.list id (or an asset id when `origin` is "file"); the picture and sound come from its 540p proxy. */
   clipId: string;
+  /** v4: absent = a scanned clip. */
+  origin?: "file";
   /** VOD seconds shown at `start`. Source span = dur / fps × speed. */
   srcIn: number;
   /**
@@ -94,6 +106,8 @@ export interface MediaItem extends ItemBase {
 export interface StillItem extends ItemBase {
   kind: "still";
   clipId: string;
+  /** v4: "file" = an imported image (srcAt 0); absent = a frame of a scanned clip. */
+  origin?: "file";
   /** VOD second of the picture it holds. */
   srcAt: number;
   tf?: Transform;
@@ -136,15 +150,39 @@ export interface EffectItem extends ItemBase {
   kf?: Keyframes;
 }
 
-/** A clip's game sound on an audio track (from the Sound tab or "Detach sound"). Music files come in T5. */
+/** A volume-line point (v4): `at` frames from the item's start (tied to the content), gain in dB. */
+export interface VolPoint {
+  at: number;
+  gainDb: number;
+}
+/** Volume-line limits (docs/05 §9.2). */
+export const VOL_POINTS_MAX = 64;
+export const VOL_DB_MIN = -60;
+export const VOL_DB_MAX = 6;
+
+/**
+ * A sound on an audio track: a clip's game sound (Sound tab, "Detach sound"), an imported music /
+ * audio file (`origin` "file") or a made-in-code SFX (`origin` "sfx"). Always speed 1.
+ */
 export interface AudioItem extends ItemBase {
   kind: "audio";
+  /** clips.list id, or the asset / SFX id when `origin` is set. */
   clipId: string;
+  /** v4: absent = a scanned clip's sound. */
+  origin?: Origin;
   srcIn: number;
-  /** Always 1 in T2 (Sam's voice is never sped up). */
+  /** Always 1 (Sam's voice is never sped up; music and SFX play as made). */
   speed: number;
+  /** Linear gain 0 … VOLUME_MAX (2 ≈ +6 dB). */
   volume: number;
   muted: boolean;
+  /** v4: fade in / out, frames (absent = 0); fadeIn + fadeOut ≤ dur. Split: left keeps In, right keeps Out. */
+  fadeIn?: number;
+  fadeOut?: number;
+  /** v4: the volume line, ≤ VOL_POINTS_MAX points sorted by unique whole `at`, VOL_DB_MIN … VOL_DB_MAX; absent = off (0 dB). */
+  vol?: VolPoint[];
+  /** v4: ducked under the voice (model/audio.ts duckEnvelope); absent = false. */
+  duck?: boolean;
 }
 
 export type TextAlign = "left" | "center" | "right" | "justify";
@@ -371,19 +409,37 @@ export interface Project {
   fit9x16?: Fit916;
 }
 
-/** What the model knows about each scanned clip (built from clips.list + the VOD row). */
+/** A scanned clip's kind (clips.list). */
+export type ClipKind = "skill" | "funny" | "mark";
+/** What an imported file or SFX holds. */
+export type AssetMedia = "video" | "image" | "audio";
+
+/**
+ * What the model knows about each source an item can show or play (v4: docs/05 §9.2): a scanned clip
+ * (built from clips.list + the VOD row), an imported file (asset.list) or an SFX (sfx.list).
+ */
 export interface SourceInfo {
+  /** The key in Ctx.sources (the items' `clipId`). */
   clipId: string;
-  /** "Funny_01" = kind + rank, like the reference's file names. */
+  /** "Funny_01" = kind + rank for a clip, like the reference's file names; the file name for an asset. */
   name: string;
-  kind: "skill" | "funny" | "mark";
+  /** v4: "clip" | "file" | "sfx". */
+  kind: "clip" | "file" | "sfx";
+  /** A clip's own kind (clips only). */
+  clipKind?: ClipKind;
   rank: number | null;
-  /** The clip's final span (user trims first), VOD seconds. */
+  /** The clip's final span (user trims first), VOD seconds; a file / SFX: 0 … its length (an image: 0 … 0). */
   inS: number;
   outS: number;
-  /** What the proxy holds: [max(0, inS − PAD), min(vodDuration, outS + PAD)]. */
+  /** What the proxy holds: [max(0, inS − PAD), min(vodDuration, outS + PAD)]; a file / SFX: 0 … its length. */
   min: number;
   max: number;
+  /** File / SFX: what it holds (absent for clips: video with the recording's sound). */
+  media?: AssetMedia;
+  /** File / SFX with sound: integrated loudness (LUFS, ebur128 I at import); null = not measured / silent. */
+  lufs?: number | null;
+  /** File: the file is no longer on disk (asset.list `missing`); items using it are drawn missing. */
+  missing?: boolean;
 }
 
 /** The recording behind the scan (vod.list): picture size, exact rate, length. */
@@ -394,6 +450,8 @@ export interface VodInfo {
   rateDen: number;
   duration: number;
   isVfr: boolean;
+  /** v4: INGEST found a separate mic track (vod mic_track set): ducking is on by default only then. */
+  hasMic?: boolean;
 }
 
 /** One caption word of a clip (clip.words): VOD seconds, the user's text when they edited it. */
@@ -433,6 +491,45 @@ export interface Ctx {
   words?: Record<string, Word[]>;
   /** The job profile's caption preset (from the first clip.words reply). */
   captionPreset?: CaptionPreset;
+  /**
+   * v4: imported files and SFX by id, as the engine lists them (asset.list / sfx.list). Their
+   * SourceInfo entries are in `sources` too (state.ts merges them); this keeps the rows for panes.
+   */
+  assets?: Record<string, AssetInfo>;
+  /** v4: speech on the voice track (job.speech), VOD seconds, sorted, not overlapping. */
+  speech?: SpeechSpan[];
+  /** v4: integrated loudness of the timeline's game / media sound, LUFS (job.loudness); null = unknown. */
+  loudness?: number | null;
+}
+
+/** A span of speech on the recording's voice track, VOD seconds. */
+export interface SpeechSpan {
+  t0: number;
+  t1: number;
+}
+
+/**
+ * An imported file or an SFX as the app knows it (built from asset.list / sfx.list rows by package B's
+ * mapping): id, what it holds, length, loudness, whether the file is still there.
+ */
+export interface AssetInfo {
+  id: string;
+  /** "file" = imported by the user; "sfx" = made in code (sfx.py). */
+  kind: "file" | "sfx";
+  media: AssetMedia;
+  /** Shown name (file name; SFX: catalog sfx kind + variant). */
+  name: string;
+  /** Seconds (0 for an image). */
+  duration: number;
+  /** Integrated loudness, LUFS; null = not measured or silent. */
+  lufs: number | null;
+  /** The file is gone from disk. */
+  missing: boolean;
+  /** Imported video: whether it has a sound track. */
+  hasAudio?: boolean;
+  /** SFX: its catalog kind ("whoosh", "hit", "riser", "boom") and variant (1 … 3). */
+  sfxKind?: string;
+  variant?: number;
 }
 
 export const DEFAULT_TEXT_STYLE: TextStyle = {
