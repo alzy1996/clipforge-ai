@@ -12,7 +12,15 @@ def test_committed_cube_files_are_byte_exact():
     for lid in looks.LOOKS:
         want = looks.cube_bytes(lid)
         got = looks.cube_path(lid).read_bytes()
-        assert got == want, f"{lid}.cube differs from looks.py (run python -m clipforge_engine.looks)"
+        if got != want:
+            # Report hashes and the first differing line, never the 1 MB strings: pytest's diff of them
+            # ran for over an hour on Windows (CRLF checkout before .gitattributes).
+            gl, wl = got.splitlines(), want.splitlines()
+            i = next((k for k, (a, b) in enumerate(zip(gl, wl)) if a != b), min(len(gl), len(wl)))
+            raise AssertionError(
+                f"{lid}.cube differs from looks.py (run python -m clipforge_engine.looks): "
+                f"sha256 {hashlib.sha256(got).hexdigest()[:12]} != {hashlib.sha256(want).hexdigest()[:12]}, "
+                f"CR in file: {b'\r' in got}, first differing line {i}: {gl[i:i+1]!r} vs {wl[i:i+1]!r}")
 
 
 def test_cube_shape_and_catalog():
