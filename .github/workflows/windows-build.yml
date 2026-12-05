@@ -224,7 +224,10 @@ jobs:
         if: ${{ !cancelled() && env.UPDATER == 'on' }}
         run: |
           out="$(cygpath -u "$RUNNER_TEMP")/out"
-          exe=$(ls app/src-tauri/target/release/bundle/nsis/*-setup.exe)
+          # Exactly this run's installer: the cached target folder still holds older ones (run 20 found
+          # ClipForge_0.1.0_x64-setup.exe next to the new one).
+          exe="app/src-tauri/target/release/bundle/nsis/ClipForge_${CLIPFORGE_VERSION}_x64-setup.exe"
+          [ -f "$exe" ] || { echo "::error title=Installer missing::$exe not built"; ls -l app/src-tauri/target/release/bundle/nsis/; exit 1; }
           name=$(basename "$exe")
           # Pure-Python minisign check, like the app's: the derived key, and the version signed into it.
           python tools/updater/updater_key.py verify "$exe" "$exe.sig" "$CLIPFORGE_UPDATER_PUBKEY" --version "$CLIPFORGE_VERSION"
@@ -239,7 +242,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           out="$(cygpath -u "$RUNNER_TEMP")/out"
-          exe=$(ls app/src-tauri/target/release/bundle/nsis/*-setup.exe)
+          # Exactly this run's installer: the cached target folder still holds older ones (run 20 found
+          # ClipForge_0.1.0_x64-setup.exe next to the new one).
+          exe="app/src-tauri/target/release/bundle/nsis/ClipForge_${CLIPFORGE_VERSION}_x64-setup.exe"
+          [ -f "$exe" ] || { echo "::error title=Installer missing::$exe not built"; ls -l app/src-tauri/target/release/bundle/nsis/; exit 1; }
           cp "$exe" "$out/"
           # The same installer under a name that never changes: the permanent download link
           # https://github.com/<repo>/releases/latest/download/ClipForge-Setup.exe (after GO LIVE).
