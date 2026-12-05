@@ -272,7 +272,8 @@ async function buildPage() {
 
 // --- serving --------------------------------------------------------------------------------------
 
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".mp4": "video/mp4", ".json": "application/json" };
+let PATCH = "patch.mp4"; // set by checkVideo (patch.webm where this Chromium has no H.264)
+const TYPES = { ".webm": "video/webm", ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".mp4": "video/mp4", ".json": "application/json" };
 
 /** Static files from `roots`, /frame and /put on WORK; `acao`: send Access-Control-Allow-Origin: *. */
 function serve(roots, { acao = false } = {}) {
@@ -491,10 +492,17 @@ async function checkVideo(page, base, report) {
   });
   const rawPath = path.join(WORK, "patch.rgb");
   fs.writeFileSync(rawPath, Buffer.concat(Array.from({ length: 30 }, () => rgb)));
-  const mp4 = path.join(WORK, "patch.mp4");
+  // The app's proxies are H.264 (WebView2 decodes it). Playwright's open-source Chromium (CI) has no
+  // H.264 decoder ("media error 4"), so there the same patch goes through VP9 lossless instead: the
+  // check is about the browser's YUV -> RGB path, which is the same for both codecs.
+  const h264 = await page.evaluate(() => document.createElement("video").canPlayType('video/mp4; codecs="avc1.640028"'));
+  const name = (PATCH = h264 ? "patch.mp4" : "patch.webm");
+  const mp4 = path.join(WORK, name);
+  const codec = h264 ? ["-c:v", "libx264", "-profile:v", "high", "-crf", "1"] : ["-c:v", "libvpx-vp9", "-lossless", "1"];
   const enc = spawnSync(FIXTURE_FFMPEG, ["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${W}x${H}`, "-r", "30", "-i", rawPath,
-    "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=bilinear,format=yuv420p", "-c:v", "libx264", "-profile:v", "high", "-crf", "1",
-    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-movflags", "+faststart", mp4], { encoding: "utf8" });
+    "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=bilinear,format=yuv420p", ...codec,
+    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", ...(h264 ? ["-movflags", "+faststart"] : []), mp4], { encoding: "utf8" });
+  console.log(`video path codec: ${h264 ? "H.264" : "VP9 (this Chromium has no H.264)"}`);
   if (enc.status !== 0) throw new Error(`patch encode: ${enc.stderr}`);
   // ffmpeg's decode of the same frame (yuv444p), shown through the reference matrix.
   const dec = spawnSync(FIXTURE_FFMPEG, ["-v", "error", "-ss", "0.5", "-i", mp4, "-frames:v", "1", "-vf", "format=yuv444p", "-f", "rawvideo", path.join(WORK, "patch.yuv"), "-y"], { encoding: "utf8" });
@@ -505,7 +513,7 @@ async function checkVideo(page, base, report) {
     const r = y + 2 * (1 - 0.2126) * v, b = y + 2 * (1 - 0.0722) * u, g = (y - 0.2126 * r - 0.0722 * b) / 0.7152;
     return [r, g, b].map((x) => Math.min(255, Math.max(0, Math.floor(x * 255 + 0.5))));
   };
-  await page.evaluate((o) => window.cf.video(o), { url: `${base}patch.mp4`, t: 0.5 + 0.5 / 30, cross: true });
+  await page.evaluate((o) => window.cf.video(o), { url: `${base}${name}`, t: 0.5 + 0.5 / 30, cross: true });
   const got = fs.readFileSync(path.join(WORK, "video.rgba"));
   let greyWorst = 0, cellWorst = 0;
   const per = [];
@@ -569,8 +577,8 @@ async function checkFallback(chromium, base, report) {
     await page.goto(base, { waitUntil: "load" });
     await page.waitForFunction(() => window.cfReady === true);
     const r = await page.evaluate((o) => window.cf.cors(o), {
-      bad: `http://127.0.0.1:${bad.address().port}/patch.mp4`,
-      good: `http://127.0.0.1:${good.address().port}/patch.mp4`,
+      bad: `http://127.0.0.1:${bad.address().port}/${PATCH}`,
+      good: `http://127.0.0.1:${good.address().port}/${PATCH}`,
     });
     await browser.close();
     const pass = !r.badLoads && r.badProbe === "cors" && r.goodLoads && r.goodProbe === "ok" && r.goodUpload === "ok" && r.plainLoads && r.plainUpload === "SecurityError";
@@ -618,7 +626,7 @@ async function main() {
     if (ONLY.has("video")) results.video = await checkVideo(page, base, report);
     if (ONLY.has("cost")) results.cost = await checkCost(page, report);
     if (ONLY.has("fallback")) {
-      if (!fs.existsSync(path.join(WORK, "patch.mp4"))) await checkVideo(page, base, {});
+      if (!fs.existsSync(path.join(WORK, "patch.mp4")) && !fs.existsSync(path.join(WORK, "patch.webm"))) await checkVideo(page, base, {});
       results.fallback = await checkFallback(chromium, base, report);
     }
     if (notes.length) console.log(notes.join("\n"));
