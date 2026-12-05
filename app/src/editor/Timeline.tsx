@@ -553,7 +553,7 @@ export function Timeline() {
         item: it,
         edge,
         lim: trimLimits(p, s.ctx, it.id, edge),
-        targets: snapTargets(p, [it.id], s.playhead),
+        targets: snapTargets(p, [it.id], s.playhead, s.ctx),
         delta: 0,
       };
       return;
@@ -572,6 +572,7 @@ export function Timeline() {
         p,
         items.map((x) => x.id),
         s.playhead,
+        s.ctx,
       ),
       minStart: Math.min(...items.map((x) => x.start)),
       click: multi ? () => ed().select([it.id], "set") : null,

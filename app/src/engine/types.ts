@@ -463,6 +463,13 @@ export interface AssetRow {
   wave_path: string | null;
   missing: boolean;
   created_at: string;
+  /**
+   * T6: a song's beats, seconds into the file (engine beats.py, detected once at import and cached);
+   * null for images and videos, and for a song whose beats are not known.
+   */
+  beats?: number[] | null;
+  /** T6: the song's tempo from those beats; null when not known. */
+  bpm?: number | null;
 }
 
 /**
@@ -718,6 +725,9 @@ export interface TimelineProgressEvent {
   files_total: number;
   file_pct: number;
   overall_pct: number;
+  /** T6: while a long montage renders in chunks (docs/05 §9.3), the chunk under way (1-based) of how many. */
+  chunk?: number;
+  chunks?: number;
 }
 
 export interface TimelineFileEvent {
@@ -733,6 +743,8 @@ export interface TimelineFileEvent {
   size_bytes: number | null;
   /** The file failed (path null) or its check failed (QC_FAILED {what}). */
   error: WireError | null;
+  /** T6: the first render failed QC, so this format was rendered once more (the report says so). */
+  rerendered?: boolean;
 }
 
 export interface TimelineDoneEvent {

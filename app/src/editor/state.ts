@@ -17,6 +17,8 @@ import type { ArgsOf, ClipRow, CommandName, ReplyOf, VodRow } from "../engine/ty
 import { isKept } from "../review/why";
 import { call } from "../state/actions";
 import { buildProject, buildSources, validateProject, vodInfoOf } from "./model/build";
+import { autoMontage, isUntouchedMontage, montageTitle, type MontageInput, type MontageOpts } from "./model/autoMontage";
+import type { Lang } from "../i18n/i18n";
 import { captionsToText as captionsToTextOp, setTextAnim as setTextAnimOp, setTextPlacement as setTextPlacementOp } from "./model/captions";
 import { DEFAULT_TRANSITION_KIND, edgeMaxFrames, transMinFrames } from "./model/catalog";
 import { emptyHistory, historyForSave, record, redo, undo, type History } from "./model/history";
@@ -153,6 +155,9 @@ export type { AudioPatch, DbPoint } from "./model/audio";
 // Selectors packages D and E read with the store's project (docs/05 §8.2 store contract).
 export { cuts, cutNear, cutAtPointer, entityById, transitionAt, transitionWindow, edgeWindows, EDGE_IN, EDGE_OUT } from "./model/transitions";
 export type { Cut, Entity, AddWhy } from "./model/transitions";
+// T6 (docs/05 §9.3): Auto Montage's contract for the options sheet.
+export { DEFAULT_MONTAGE_OPTS, MONTAGE, montageTitle } from "./model/autoMontage";
+export type { MontageOpts, MontageOrder } from "./model/autoMontage";
 import { createAutosaver, saveFailedToast, type SaveSnapshot, type SaveState } from "./persist";
 
 export type EditorStatus = "idle" | "loading" | "ready" | "empty" | "error";
@@ -207,6 +212,16 @@ export type AddTransitionOutcome =
 
 /** What `captionsToText` did: the new text items, or why there are none. */
 export type CaptionsOutcome = { ids: string[]; why?: "noWords" | "notReady" | "error"; error?: EngineErr };
+
+/**
+ * What `applyAutoMontage` did: "done" (one undo step; `songEnd` = the frame the song ends at when it is
+ * shorter than the montage, for the note), "needsConfirm" (the project has edits: ask "Replace your
+ * timeline? Undo brings it back." and call again with confirm), "unchanged" (the same timeline again:
+ * no undo step), "noClips" (no kept clip to build from) or "notReady".
+ */
+export type AutoMontageOutcome =
+  | { state: "done"; songEnd: number | null }
+  | { state: "needsConfirm" | "unchanged" | "noClips" | "notReady" };
 
 /** Undo coalesce keys of the T3 edits (docs/05 §8.2): pass them for sliders, stretches and repeated keys. */
 export const COALESCE = {
@@ -429,6 +444,16 @@ export interface EditorActions {
   removeVolPoint(id: string, at: number): boolean;
   moveVolPoint(id: string, from: number, to: number, gainDb?: number, coalesceKey?: string): boolean;
   setVolLine(id: string, on: boolean): boolean;
+
+  // --- T6 (docs/05 §9.3) ------------------------------------------------------------------------
+  /**
+   * Auto Montage (model/autoMontage.ts): loads the kept clips' caption words (a failure: no captions),
+   * then replaces the timeline as ONE undo step. When the project has edits (it is neither the
+   * first-open build nor an untouched montage) and `confirm` is not set, nothing changes and the
+   * outcome is "needsConfirm". The title is typed from strings.json in `lang` (montageTitle, {game}
+   * from the recording's game); the song's beats come from its asset row (`beats`).
+   */
+  applyAutoMontage(opts: MontageOpts & { lang: Lang; confirm?: boolean }): Promise<AutoMontageOutcome>;
 
   /** Stops the clock and the autosave timer (tests). */
   dispose(): void;
@@ -1349,6 +1374,46 @@ function editorCreator(deps: EditorDeps): StateCreator<EditorStore> {
 
       setVolLine(id, on) {
         return get().apply((p) => setVolLineOp(p, id, on));
+      },
+
+      async applyAutoMontage(opts) {
+        const s0 = get();
+        if (s0.status !== "ready" || !s0.project || !s0.jobId) return { state: "notReady" };
+        const kept = s0.clips.filter(isKept).map((c) => c.id);
+        if (!kept.length) return { state: "noClips" };
+        try {
+          await get().loadWords(kept);
+        } catch {
+          // No words: the montage is built without captions.
+        }
+        const s = get();
+        if (s.status !== "ready" || !s.project || s.jobId !== s0.jobId) return { state: "notReady" };
+        const p = s.project;
+        const inputFor = (music: string | null, lang: Lang = opts.lang): MontageInput => ({
+          jobId: p.jobId,
+          vodId: p.vodId,
+          fps: p.fps,
+          rate: p.rate,
+          aspect: p.aspect,
+          ...(p.fit9x16 ? { fit9x16: p.fit9x16 } : {}),
+          clips: s.clips,
+          ctx: s.ctx,
+          title: montageTitle(lang, s.vod?.game_id),
+          beats: (music && s.ctx.assets?.[music]?.beats) || [],
+        });
+        if (!opts.confirm) {
+          const fresh = settle(buildProject({ jobId: p.jobId, vodId: p.vodId, fps: p.fps, rate: p.rate, clips: s.clips, sources: s.ctx.sources }), s.ctx).project;
+          // A montage built in either UI language and not edited since counts as untouched.
+          const m = p.montage;
+          const untouched = JSON.stringify(fresh) === JSON.stringify(p) || (m !== undefined && (["en", "ar"] as const).some((l) => isUntouchedMontage(p, inputFor(m.music, l))));
+          if (!untouched) return { state: "needsConfirm" };
+        }
+        const next = autoMontage(inputFor(opts.music), { music: opts.music, pace: opts.pace, length: opts.length, ...(opts.order ? { order: opts.order } : {}) });
+        if (JSON.stringify(next) === JSON.stringify(p)) return { state: "unchanged" };
+        lastEdit = null;
+        commit(next, { select: [] });
+        set({ playhead: 0 });
+        return { state: "done", songEnd: next.montage?.songEnd ?? null };
       },
 
       dispose() {

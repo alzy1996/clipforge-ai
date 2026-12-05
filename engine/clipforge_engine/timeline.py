@@ -5,7 +5,9 @@ preview draws it with WebGL, this module turns the same JSON into ONE ffmpeg fil
 
 - **Parts.** Every `clip` span is one input on the recording; every `trans` span is one input per side
   (a's tail, b's head) plus its §8.5 chunk; `black` spans are `color=black`. One ffmpeg run opens every
-  decoder, so T3 refuses more than `limits.timeline_max_inputs` (48) inputs (TIMELINE_TOO_LONG).
+  decoder of what it renders, so a long montage is rendered in chunks (T6, `plan_chunks`: ≤ 8 media
+  items and ≤ 60 s each, cut only inside a clip body ≥ 1 s from any transition), and a chunk that needs
+  more than `limits.timeline_max_inputs` (48) inputs is refused (TIMELINE_TOO_LONG).
 - **Frame pick by frame index** (FEAS-01): an accurate seek half a frame before the first wanted source
   frame, then ``settb=den/num, setpts='max(0, ceil((N + startFrame − s0) / speed − 1e−6))',
   fps=num/den:round=down``: output slot k keeps the largest source frame n whose first slot
@@ -233,7 +235,8 @@ def check_plan(plan: Any, *, fmt: str, job_id: str, kinds: set[str], clip_ids: s
         if "env" in a:
             check_env(f"{p}.env", a["env"], a["f0"], a["f1"])
     if max_inputs is not None:
-        n_in = count_inputs(plan)
+        # T6: the cap holds per chunk (one ffmpeg run each), not for the whole montage.
+        n_in = max(c.inputs for c in plan_chunks(plan, max_inputs=max_inputs))
         if n_in > max_inputs:
             raise EngineError("TIMELINE_TOO_LONG", {"inputs": n_in, "max": max_inputs})
     return plan
@@ -452,6 +455,213 @@ def count_inputs(plan: dict[str, Any]) -> int:
                 # with a black side the uppers join the picture side; two-sided, they are decoded once
                 n += len(ups)
     return n
+
+
+# ------------------------------------------------------------------ whole-montage chunks (T6, §9.3)
+#
+# A long montage is encoded in chunks: ≤ CHUNK_MAX_ITEMS media items and ≤ CHUNK_MAX_S each, so one
+# ffmpeg run opens a bounded number of decoders (the T3 cap of `limits.timeline_max_inputs` now holds
+# per chunk, not per montage), progress moves per chunk and a cancel loses at most one chunk's work.
+# A chunk boundary b (the first frame of the next chunk) sits only inside a run of `clip` spans (a
+# clip body, or a clean cut between two clips), at least CHUNK_GUARD_S from every transition window:
+# a transition is never split. Each chunk is its own plan (`sub_plan`): spans rebased to frame 0, a
+# split clip's source start moved by the frames before the cut, per-frame series sliced. Where no
+# boundary is allowed inside the limits (back-to-back transitions), the chunk runs on to the first
+# allowed one; check_plan still refuses a chunk that needs more than `max_inputs` decoders.
+
+#: Most media items (distinct plan `item`s on video layers) in one chunk.
+CHUNK_MAX_ITEMS = 8
+#: Longest chunk (s).
+CHUNK_MAX_S = 60.0
+#: A chunk boundary keeps at least this far (s) from every transition window.
+CHUNK_GUARD_S = 1.0
+
+
+@dataclass(frozen=True)
+class Chunk:
+    """Output frames [f0, f1) of the montage; `items` media items and `inputs` decoders."""
+    f0: int
+    f1: int
+    items: int
+    inputs: int
+
+    @property
+    def frames(self) -> int:
+        return self.f1 - self.f0
+
+
+def span_items(s: dict[str, Any]) -> set[str]:
+    """The media items (plan `item` ids) a video span shows."""
+    if s["t"] == "black":
+        return set()
+    lays = list(s.get("layers") or [])
+    if s["t"] == "clip" and "layer" in s:
+        lays.append(s["layer"])
+    if s["t"] == "trans":
+        lays += [s[k] for k in ("a", "b") if s.get(k) != BLACK]
+    return {str(x.get("item")) for x in lays if isinstance(x, dict)}
+
+
+def split_ranges(plan: dict[str, Any], guard: int) -> list[tuple[int, int]]:
+    """The allowed chunk boundaries as inclusive ranges [lo, hi] of b (frames 1 … frames − 1): inside
+    a run of `clip` spans, at least `guard` frames from every transition window (and its span)."""
+    runs: list[list[int]] = []
+    for s in plan["video"]:
+        if s["t"] == "clip":
+            if runs and runs[-1][1] == s["f0"]:
+                runs[-1][1] = s["f1"]
+            else:
+                runs.append([s["f0"], s["f1"]])
+    ranges = [(a + 1, b - 1) for a, b in runs if b - 1 >= a + 1]
+    for s in plan["video"]:
+        if s["t"] != "trans":
+            continue
+        lo_t = min(s["f0"], s["w0"]) - guard          # b ≤ lo_t keeps `guard` frames before the window
+        hi_t = max(s["f1"], s["w0"] + s["n"]) + guard  # b ≥ hi_t keeps `guard` frames after it
+        nxt: list[tuple[int, int]] = []
+        for lo, hi in ranges:
+            if hi <= lo_t or lo >= hi_t:
+                nxt.append((lo, hi))
+                continue
+            if lo <= lo_t:
+                nxt.append((lo, lo_t))
+            if hi >= hi_t:
+                nxt.append((hi_t, hi))
+        ranges = nxt
+    return sorted(r for r in ranges if r[0] <= r[1])
+
+
+def plan_chunks(plan: dict[str, Any], *, max_items: int | None = None, max_s: float | None = None,
+                guard_s: float | None = None, max_inputs: int | None = None) -> list[Chunk]:
+    """The montage's chunks, in order, covering [0, frames) (greedy: each chunk as long as its limits
+    allow). Limits: `max_items` media items, `max_s` seconds and, when given, `max_inputs` decoders
+    (None = the module's CHUNK_* values, read at call time)."""
+    max_items = CHUNK_MAX_ITEMS if max_items is None else max_items
+    max_s = CHUNK_MAX_S if max_s is None else max_s
+    guard_s = CHUNK_GUARD_S if guard_s is None else guard_s
+    num, den = plan["rate"]["num"], plan["rate"]["den"]
+    frames = int(plan["frames"])
+    max_f = max(1, int(math.floor(max_s * num / den + 1e-9)))
+    guard = int(math.ceil(guard_s * num / den - 1e-9))
+    ranges = split_ranges(plan, guard)
+    spans = plan["video"]
+
+    def largest_in(lo_excl: int, hi: int) -> int | None:
+        best = None
+        for lo, h in ranges:
+            if lo > hi:
+                break
+            b = min(h, hi)
+            if b > lo_excl and b >= lo:
+                best = b
+        return best
+
+    def smallest_after(lo_excl: int) -> int | None:
+        for lo, h in ranges:
+            if h > lo_excl:
+                return max(lo, lo_excl + 1)
+        return None
+
+    def measure(f0: int, f1: int) -> tuple[int, int]:
+        inside = [s for s in spans if s["f1"] > f0 and s["f0"] < f1]
+        items: set[str] = set()
+        for s in inside:
+            items |= span_items(s)
+        return len(items), count_inputs({"video": inside})
+
+    out: list[Chunk] = []
+    start = 0
+    while start < frames:
+        hi = min(frames, start + max_f)
+        items: set[str] = set()
+        n_in = 0
+        for s in spans:
+            if s["f1"] <= start:
+                continue
+            if s["f0"] >= hi:
+                break
+            items_n = items | span_items(s)
+            in_n = n_in + count_inputs({"video": [s]})
+            if (len(items_n) > max_items or (max_inputs is not None and in_n > max_inputs)) and s["f0"] > start:
+                hi = min(hi, s["f0"])
+                break
+            items, n_in = items_n, in_n
+        if hi >= frames:
+            b = frames
+        else:
+            b = largest_in(start, hi) or smallest_after(start) or frames
+        n_items, n_inputs = measure(start, b)
+        out.append(Chunk(start, b, n_items, n_inputs))
+        start = b
+    return out
+
+
+def _slice_series(v: Any, a: int, b: int, count: int) -> Any:
+    """A per-frame series (a list of `count` values) cut to [a, b); a constant stays."""
+    return v[a:b] if isinstance(v, list) and len(v) == count else v
+
+
+def _slice_layer(lay: dict[str, Any], a: int, b: int, count: int, num: int, den: int) -> dict[str, Any]:
+    """A clip span's layer for its frames [a, b) (of `count`): the source start moves by a frames."""
+    out = dict(lay)
+    if lay.get("srcFrames"):
+        out["srcFrames"] = list(lay["srcFrames"])[a:b]
+    elif not lay.get("still") and a:
+        out["srcIn"] = lay["srcIn"] + a * lay["speed"] * den / num
+    if isinstance(lay.get("tf"), dict):
+        out["tf"] = {k: _slice_series(v, a, b, count) for k, v in lay["tf"].items()}
+    return out
+
+
+def _slice_fx(fx: list[dict[str, Any]], a: int, b: int, count: int) -> list[dict[str, Any]]:
+    return [{k: (_slice_series(v, a, b, count) if k in FX_KEYS.get(e.get("fx"), ()) else v) for k, v in e.items()}
+            for e in fx]
+
+
+def sub_plan(plan: dict[str, Any], f0: int, f1: int) -> dict[str, Any]:
+    """The plan of output frames [f0, f1) (a chunk), as a plan of its own: frames from 0, no sound
+    (the montage's audio.m4a is muxed once, after the stitch). Only `clip` spans may be cut."""
+    num, den = plan["rate"]["num"], plan["rate"]["den"]
+    video: list[dict[str, Any]] = []
+    for s in plan["video"]:
+        if s["f1"] <= f0 or s["f0"] >= f1:
+            continue
+        a, b = max(s["f0"], f0), min(s["f1"], f1)
+        if s["t"] == "trans":
+            if (a, b) != (s["f0"], s["f1"]):
+                raise invalid(f"chunk {f0}-{f1}", "a transition is never split")
+            video.append({**s, "f0": a - f0, "f1": b - f0, "w0": s["w0"] - f0})
+        elif s["t"] == "black":
+            video.append({**s, "f0": a - f0, "f1": b - f0})
+        else:
+            m = s["f1"] - s["f0"]
+            ra, rb = a - s["f0"], b - s["f0"]
+            ns = {**s, "f0": a - f0, "f1": b - f0}
+            if "layers" in s:
+                ns["layers"] = [_slice_layer(x, ra, rb, m, num, den) for x in s["layers"]]
+            else:
+                ns["layer"] = _slice_layer(s["layer"], ra, rb, m, num, den)
+            if s.get("fx"):
+                ns["fx"] = _slice_fx(s["fx"], ra, rb, m)
+            video.append(ns)
+    return {**plan, "frames": f1 - f0, "video": video, "overlay": [], "audio": []}
+
+
+def sub_gfx(gfx: dict[str, Any], f0: int, f1: int) -> dict[str, Any]:
+    """A sprite manifest cut to output frames [f0, f1), from frame 0."""
+    runs = [{**r, "f0": max(r["f0"], f0) - f0, "f1": min(r["f1"], f1) - f0}
+            for r in gfx["runs"] if r["f1"] > f0 and r["f0"] < f1]
+    used = {r["file"] for r in runs}
+    return {**gfx, "frames": f1 - f0, "runs": runs, "files": [f for f in gfx["files"] if f in used]}
+
+
+def chunk_list(names: list[str], frames: list[int], num: int, den: int) -> str:
+    """The concat demuxer's list of the encoded chunks (bare names next to the list), each with its
+    exact duration, so the joined timestamps never depend on a probed file length."""
+    lines = ["ffconcat version 1.0"]
+    for n, f in zip(names, frames):
+        lines += [f"file {n}", f"duration {f * den / num:.9f}"]
+    return "\n".join(lines) + "\n"
 
 
 # --------------------------------------------------------------------------------- the chunks (§8.5)

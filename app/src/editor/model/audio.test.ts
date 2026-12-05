@@ -356,11 +356,11 @@ describe("missing imports are kept", () => {
     expect(validateProject(JSON.parse(JSON.stringify(p)), ctx)?.items).toEqual(p.items);
   });
 
-  it("a v3 save with plain audio items opens unchanged as v4", () => {
+  it("a v3 save with plain audio items opens unchanged as v5", () => {
     const ctx: Ctx = { sources: { a: src("a", 100, 110) } };
     const v3 = { ...proj([media("i1", "t1", 0, 300), audio("i2", "t3", 0, 300)]), v: 3 };
     const p = validateProject(JSON.parse(JSON.stringify(v3)), ctx) as Project;
-    expect(p.v).toBe(4);
+    expect(p.v).toBe(5);
     expect(p.items).toEqual(v3.items);
   });
 });

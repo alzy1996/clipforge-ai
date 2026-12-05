@@ -3,10 +3,11 @@
  * the "Exporting 42 %" chip on the Export button.
  *
  * - Setup: a checkbox per format, each with a still of the current frame in that aspect (the clip's
- *   picture in the plan's crop, the texts at that format's size and place), the folder, the T3 limit
- *   note, the 9:16 blur note and one primary button, Start.
- * - Under way: "Preparing the text… 42 %", "Mixing the sound…", "Making 9:16… 42 %", "Checking the
- *   files…", a bar, Cancel. Closing the card keeps the export going (the chip stays).
+ *   picture in the plan's crop, the texts at that format's size and place), the folder, the 9:16 fill
+ *   note and one primary button, Start. T6: no length cap (a long montage renders in chunks).
+ * - Under way: "Preparing the text… 42 %", "Mixing the sound…", "Making 9:16… 42 %" (T6: "· part 3 of
+ *   8" while a long montage renders in chunks), "Checking the files…", the whole bar, then a row per
+ *   format with its own bar (waiting / its % / done), Cancel. Closing the card keeps the export going.
  * - Done: "Montage saved." with each file (loudness, peak) and Show in folder; in the browser demo the
  *   demo line instead. Failed / cancelled: the message with its next step, Export again.
  *
@@ -162,7 +163,6 @@ function Setup() {
         </Button>
       </div>
       <ul className="mx-notes">
-        <li>{t("editor.export.sheet.limit")}</li>
         <li>{t("editor.export.sheet.blurSoon")}</li>
       </ul>
       <div className="mx-actions">
@@ -187,6 +187,7 @@ function Progress() {
     if (s.stage === "audio") line = t("editor.export.audio");
     else if (s.stage === "qc") line = t("editor.export.qc");
     else line = t("editor.export.video", { fmt: fmtName(s.format), pct: fmtPct(s.filePct) });
+    if (s.stage === "video" && s.chunk && s.chunks) line = `${line} · ${t("editor.export.part", { n: s.chunk, total: s.chunks })}`;
   }
   const pct = s.phase === "preparing" || s.phase === "staging" ? s.prepPct : s.overallPct;
   const firstPath = s.files.find((f) => f.path)?.path ?? null;
@@ -197,6 +198,7 @@ function Progress() {
         <>
           <p className="mx-line">{line}</p>
           <Bar pct={pct} label={line} />
+          {s.phase === "running" && s.formats.length > 1 ? <FormatRows /> : null}
           <div className="mx-actions">
             <Button onClick={() => void cancelMontage()}>{t("action.cancel")}</Button>
           </div>
@@ -225,6 +227,7 @@ function Progress() {
               {f.lufs != null && f.true_peak_db != null ? (
                 <small>{t("export.file.loudness", { lufs: `${f.lufs.toFixed(1)} LUFS`, tp: `${f.true_peak_db.toFixed(1)} dBTP` })}</small>
               ) : null}
+              {f.rerendered ? <small className="mx-redo">{t("editor.export.rerendered")}</small> : null}
             </li>
           ))}
         </ul>
@@ -243,6 +246,32 @@ function Progress() {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** T6: one row per format while the export runs: its name, its own bar, and waiting / % / done. */
+function FormatRows() {
+  const { t } = useT();
+  const s = useMontage();
+  return (
+    <ul className="mx-fmt-rows">
+      {s.formats.map((f) => {
+        const done = s.files.some((x) => x.format === f);
+        const pct = done ? 100 : (s.formatPct[f] ?? 0);
+        const name = t(f === "16x9" ? "format.16x9" : "format.9x16");
+        const state = done ? t("editor.export.fmt.done") : s.format === f ? fmtPct(pct) : pct > 0 ? fmtPct(pct) : t("editor.export.fmt.waiting");
+        return (
+          <li key={f} className={cx(s.format === f && !done && "is-now", done && "is-done")}>
+            <span className="mx-fmt-name">{name}</span>
+            <Bar pct={pct} small label={`${name}: ${state}`} />
+            <small className="mx-fmt-state">
+              {done ? <CircleCheck size={14} aria-hidden="true" /> : null}
+              {state}
+            </small>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

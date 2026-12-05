@@ -1,0 +1,149 @@
+/* The Auto Montage options sheet (docs/05 §9.3). It reuses the montage export card's frame
+   (export/export.css .mx-*); logical properties only, so it mirrors in Arabic. */
+.am-card {
+  width: min(460px, calc(100vw - 32px));
+}
+.am-card .mx-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.am-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.am-group .mx-label {
+  margin: 0;
+}
+.am-songs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 212px;
+  overflow-y: auto;
+}
+.am-song,
+.am-choice {
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: var(--ed-field, #212224);
+  color: inherit;
+  cursor: pointer;
+  text-align: start;
+  font: inherit;
+}
+.am-song {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  flex: none;
+}
+.am-song.is-on,
+.am-choice.is-on {
+  border-color: var(--ed-focus, #b48cff);
+}
+.am-song:focus-visible,
+.am-choice:focus-visible {
+  outline: 2px solid var(--ed-focus, #b48cff);
+  outline-offset: 2px;
+}
+.am-song-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.am-dur {
+  flex: none;
+  font-size: 12px;
+  color: var(--ed-ink-3, #8f9294);
+  font-variant-numeric: tabular-nums;
+}
+.am-radio {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--ed-ink-3, #8f9294);
+  box-sizing: border-box;
+}
+.is-on > .am-radio,
+.is-on > .am-choice-top > .am-radio {
+  border: 5px solid var(--ed-focus, #b48cff);
+}
+.am-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.am-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 10px 12px;
+}
+.am-choice-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.am-choice small {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ed-ink-3, #8f9294);
+}
+.am-choice.is-off {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.am-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 13px;
+  color: var(--ed-ink-2, #c3c4c6);
+}
+.am-empty > span {
+  flex: 1 1 180px;
+}
+
+/* Beat ticks on a song's block (timeline/Block.tsx): thin marks along its bottom edge. The timeline
+   is laid out in px from the left in both languages, like the block's other parts (t5.css). */
+.tl-beats {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 8px;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.tl-beats svg {
+  display: block;
+}
+.tl-beats line {
+  stroke: rgba(255, 255, 255, 0.7);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+/* The top bar's Auto Montage button before the project is ready. */
+.ed-circle:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The card takes focus when it opens (so Tab starts inside it); that is not a keyboard ring. */
+.ed .mx-card:focus,
+.ed .mx-card:focus-visible {
+  outline: none;
+}

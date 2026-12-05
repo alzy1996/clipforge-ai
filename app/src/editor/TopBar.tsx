@@ -2,6 +2,8 @@
  * The editor's top bar (docs/05 §7.5) in the T1 look: brand · Home, Undo, Redo, Open, Duplicate ·
  * "Projects / <recording> ▾" and the save chip · Auto Montage, Settings, Export.
  *
+ * Auto Montage (T6, docs/05 §9.3) opens its options sheet (MontageSheet.tsx).
+ *
  * Open and the crumb open the same menu: the other finished scans to switch to (the project is
  * saved first) and "Start over" (asks first). Export lists "Export each kept clip" (the Export
  * screen) and "Export the montage" (the montage card, docs/05 §8.8). While a montage export runs the
@@ -22,7 +24,7 @@ import {
   Undo2,
   Upload,
 } from "lucide-react";
-import { useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Logo } from "../components/Logo";
 import { Spinner, noMouseFocus } from "../components/ui";
 import type { JobListRow } from "../engine/types";
@@ -33,7 +35,8 @@ import { toastError } from "../state/engineSync";
 import { useApp } from "../state/store";
 import { ExportSheet } from "./export/ExportSheet";
 import { chipPct, isBusy, useMontage } from "./export/exportStore";
-import { I, Tool, askStartOver, soonToast, useMenu } from "./parts";
+import { MontageSheet } from "./MontageSheet";
+import { I, Tool, askStartOver, useMenu } from "./parts";
 import { useEditor } from "./state";
 import type { MenuEntry } from "./timeline/ContextMenu";
 
@@ -76,6 +79,8 @@ export function TopBar() {
   const name = vodPath ? baseName(vodPath) : "";
   const montageBusy = useMontage((s) => isBusy(s.phase));
   const montagePct = useMontage(chipPct);
+  const [montageOpen, setMontageOpen] = useState(false);
+  const closeMontage = useCallback(() => setMontageOpen(false), []);
   const openMontage = () => {
     const m = useMontage.getState();
     if (!isBusy(m.phase) && m.phase !== "idle") m.reset();
@@ -142,9 +147,11 @@ export function TopBar() {
           type="button"
           className="ed-circle"
           aria-label={t("editor.autoMontage")}
-          aria-disabled="true"
-          title={t("editor.autoMontage.soon")}
-          onClick={() => soonToast("editor.autoMontage.soon")}
+          aria-haspopup="dialog"
+          aria-expanded={montageOpen}
+          title={t("editor.autoMontage")}
+          disabled={!ready}
+          onClick={() => setMontageOpen(true)}
           {...noMouseFocus}
         >
           <I as={Sparkles} size={19} />
@@ -174,6 +181,7 @@ export function TopBar() {
       {projects.node}
       {exportMenu.node}
       <ExportSheet />
+      <MontageSheet open={montageOpen && ready} onClose={closeMontage} />
     </header>
   );
 }

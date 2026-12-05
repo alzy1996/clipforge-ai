@@ -130,6 +130,7 @@ def test_checks_before_anything_is_queued(ev_core, tmp_path):
 
 
 def test_timeline_too_long(core, tmp_path):
+    """T6 lifts the T3 cap of 48 inputs for the montage: it holds per chunk (one ffmpeg run each)."""
     vid = _fake_vod(core, tmp_path)
     job = core.create_job(vid, formats=["16x9"])
     _clip(core, job, "c_1", 1, 1.0, 50.0)
@@ -138,9 +139,22 @@ def test_timeline_too_long(core, tmp_path):
     p["frames"] = 49
     p["audio"] = []
     sid = stage(core, job, {"16x9": p}, PNG)
+    r = core.export_timeline(sid, job, 1, ["16x9"], str(tmp_path / "o"))     # 49 inputs: two chunks
+    assert core.export_timeline_cancel(r["batch_id"])["status"] in ("cancelled", "cancelling")
+    # back-to-back transitions leave no place to cut: that one chunk needs 25 × 2 + 24 = 74 decoders
+    video, f = [], 0
+    for i in range(25):
+        if i:
+            video.append({"t": "clip", "f0": f, "f1": f + 1, "layer": layer("c_1", 1.0 + f / 30)})
+            f += 1
+        video.append({"t": "trans", "f0": f, "f1": f + 2, "w0": f, "n": 2, "kind": "fade", "params": {},
+                      "a": layer("c_1", 1.0 + f / 30), "b": layer("c_1", 2.0 + f / 30)})
+        f += 2
+    p = {**p, "video": video, "frames": f}
+    sid = stage(core, job, {"16x9": p}, PNG)
     with pytest.raises(EngineError) as e:
         core.export_timeline(sid, job, 1, ["16x9"], str(tmp_path / "o"))
-    assert (e.value.code, e.value.params) == ("TIMELINE_TOO_LONG", {"inputs": 49, "max": 48})
+    assert (e.value.code, e.value.params) == ("TIMELINE_TOO_LONG", {"inputs": 74, "max": 48})
 
 
 def test_queued_montage_blocks_remove_vod_then_cancel_and_cascade(ev_core, tmp_path):

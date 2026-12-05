@@ -1365,8 +1365,18 @@ function mockAsset(id: string, name: string, kind: AssetKind, more: Partial<Asse
     wave_path: image ? null : `${dir}\\wave.json`,
     missing: false,
     created_at: "2026-12-03T18:02:44.000Z",
+    ...(kind === "audio" ? mockBeats(h, more.duration_s ?? 90 + (h % 120)) : { beats: null, bpm: null }),
     ...more,
   };
+}
+
+/** Beats of a mock song, made in code: a steady 96–151 BPM grid from the name's hash (no real music). */
+function mockBeats(h: number, duration: number): { beats: number[]; bpm: number } {
+  const bpm = 96 + (h % 56);
+  const step = 60 / bpm;
+  const beats: number[] = [];
+  for (let t = 0.05 + (h % 9) / 20; t < duration - 0.05; t += step) beats.push(Math.round(t * 1000) / 1000);
+  return { beats, bpm };
 }
 
 /** What the library starts with: one song, one picture and one song gone from disk (our own names; nothing real behind them). */

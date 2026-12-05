@@ -28,6 +28,11 @@ export interface MontageState {
   stage: TimelineExportStage | null;
   format: Format | null;
   filePct: number;
+  /** T6: each format's own progress, 0 … 100 (the card's per-format rows); a finished format is 100. */
+  formatPct: Partial<Record<Format, number>>;
+  /** T6: the chunk under way and how many (a long montage renders in parts); null when in one part. */
+  chunk: number | null;
+  chunks: number | null;
   /** The whole batch, 0 … 100 (the chip's number). */
   overallPct: number;
   files: TimelineFileEvent[];
@@ -58,6 +63,9 @@ const IDLE: MontageState = {
   stage: null,
   format: null,
   filePct: 0,
+  formatPct: {},
+  chunk: null,
+  chunks: null,
   overallPct: 0,
   files: [],
   error: null,
@@ -104,18 +112,22 @@ export function watchMontage(client: EngineClient): void {
   const mine = (id: string) => st().batchId === id;
   client.on("export.timeline.progress", (e) => {
     if (!mine(e.batch_id)) return;
+    const many = e.format && e.stage === "video" && (e.chunks ?? 0) > 1;
     st().patch({
       phase: "running",
       stage: e.stage,
       format: e.format,
       filePct: e.file_pct,
+      formatPct: e.format ? { ...st().formatPct, [e.format]: Math.max(st().formatPct[e.format] ?? 0, e.stage === "video" ? e.file_pct : 0) } : st().formatPct,
+      chunk: many ? (e.chunk ?? null) : null,
+      chunks: many ? (e.chunks ?? null) : null,
       overallPct: Math.max(st().overallPct, e.overall_pct),
       missedBeats: 0,
     });
   });
   client.on("export.timeline.file", (e) => {
     if (!mine(e.batch_id)) return;
-    st().patch({ files: [...st().files.filter((f) => f.format !== e.format), e] });
+    st().patch({ files: [...st().files.filter((f) => f.format !== e.format), e], formatPct: { ...st().formatPct, [e.format]: 100 } });
   });
   client.on("export.timeline.done", (e) => {
     if (!mine(e.batch_id)) return;

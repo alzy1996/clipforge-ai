@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { SNAP_PX, pxToFrames, snapDelta, snapTargets } from "./snap";
-import { media, proj, text } from "./testkit";
+import { SNAP_PX, beatFrames, pxToFrames, snapDelta, snapTargets, wordFrames } from "./snap";
+import { audio, media, proj, testAssets, testCtx, text, withAssets } from "./testkit";
+import type { Ctx } from "./types";
 
 const p = () => proj([media("i1", "t1", 0, 300), media("i2", "t1", 300, 150, "b", 200), media("i3", "t1", 450, 90, "c", 5), text("i4", "t5", 100, 90)]);
 
@@ -55,5 +56,28 @@ describe("pxToFrames", () => {
     expect(pxToFrames(8, 400, 30)).toBeCloseTo(0.6, 12);
     expect(pxToFrames(-20, 10, 30)).toBe(-60);
     expect(pxToFrames(8, 0, 30)).toBe(0);
+  });
+});
+
+describe("T6: beat and word frames", () => {
+  // The song's beats (seconds into the file); words of clip "a" (VOD seconds).
+  const ctx = (): Ctx => {
+    const c = withAssets(testCtx(), testAssets().map((a) => (a.id === "song" ? { ...a, beats: [0.5, 1, 1.5, 30, Number.NaN] } : a)));
+    return { ...c, words: { a: [{ i: 0, t0_s: 101, t1_s: 101.5, text: "go" }, { i: 1, t0_s: 99, t1_s: 99.5, text: "before" }] } };
+  };
+  // Song at frame 100 from 1 s into the file, 2 s long; clip "a" at 0 from 100 s, 10 s.
+  const p = () => proj([media("i1", "t1", 0, 300, "a", 100), audio("m", "t3", 100, 60, "song", 1, { origin: "file" })]);
+
+  it("beats map through the item's start and srcIn, inside it only; words through srcIn and speed", () => {
+    expect(beatFrames(p(), ctx())).toEqual([100, 115]);
+    expect(wordFrames(p(), ctx())).toEqual([30]);
+    const fast = proj([media("i1", "t1", 0, 150, "a", 100, { speed: 2 })]);
+    expect(wordFrames(fast, ctx())).toEqual([15]);
+  });
+
+  it("snapTargets adds them with a ctx, leaves out dragged items, and is unchanged without one", () => {
+    expect(snapTargets(p(), [], 0, ctx())).toEqual([0, 30, 100, 115, 160, 300]);
+    expect(snapTargets(p(), ["m"], 0, ctx())).toEqual([0, 30, 300]);
+    expect(snapTargets(p(), [], 0)).toEqual([0, 100, 160, 300]);
   });
 });

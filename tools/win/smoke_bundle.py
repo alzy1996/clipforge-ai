@@ -52,7 +52,11 @@ FILTERS = {"aformat", "alimiter", "amix", "anull", "aresample", "ass", "asplit",
 #: The montage's text sprites come in through an ffconcat list of PNGs (docs/05 §8.6). T5 imports (docs/05
 #: §9.2, engine/clipforge_engine/assets.py CONTAINERS): MP3, WAV, FLAC, Ogg, MP4 / MOV, MKV and single images
 #: (ffmpeg probes a .png / .jpg as png_pipe / jpeg_pipe). WebP stays out until smoke proves libwebp.
-DEMUXERS = {"concat", "image2", "mp3", "wav", "flac", "ogg", "mov", "matroska", "png_pipe", "jpeg_pipe"}
+DEMUXERS = {"concat", "image2", "mp3", "wav", "flac", "ogg", "mov", "matroska", "png_pipe", "jpeg_pipe",
+            # T6 whole-montage export (docs/05 §9.3): chunks are MPEG-TS, read back by the concat demuxer
+            "mpegts"}
+#: Muxers of the montage export: MP4 for the file, MPEG-TS for its chunks (T6, joined with -c copy).
+MUXERS = {"mp4", "mpegts"}
 #: aac for every export + the four H.264 encoders the profile tries (libx264 is GPL: never shipped);
 #: png / mjpeg write the imported pictures' copies (T5).
 ENCODERS = {"aac", "h264_nvenc", "h264_amf", "h264_qsv", "h264_mf", "png", "mjpeg"}
@@ -163,20 +167,23 @@ class Smoke:
     def check_ffmpeg(self) -> None:
         conf = self.ffmpeg("-buildconf")
         flags = {w for w in conf.split() if w.startswith("--")}
-        filters, encoders, decoders, demuxers = (self.names(self.ffmpeg(f"-{k}"))
-                                                 for k in ("filters", "encoders", "decoders", "demuxers"))
+        filters, encoders, decoders, demuxers, muxers = (self.names(self.ffmpeg(f"-{k}"))
+                                                         for k in ("filters", "encoders", "decoders", "demuxers",
+                                                                   "muxers"))
         want_xfade = set(json.loads(CATALOG.read_text(encoding="utf-8"))["filters"]["xfade_names"])
         self.report["ffmpeg"] = {"version": self.ffmpeg("-version").splitlines()[0],
                                  "missing_filters": sorted(FILTERS - filters),
                                  "missing_encoders": sorted(ENCODERS - encoders),
                                  "missing_decoders": sorted(DECODERS - decoders),
                                  "missing_demuxers": sorted(DEMUXERS - demuxers),
+                                 "missing_muxers": sorted(MUXERS - muxers),
                                  "missing_xfade": sorted(want_xfade - self.xfade_names(self.ffmpeg("-h", "filter=xfade"))),
                                  "av1_decoders": sorted(AV1_DECODERS & decoders),
                                  "gpl_flags": sorted(CONF_DENY & flags), "missing_flags": sorted(CONF_NEED - flags)}
         f = self.report["ffmpeg"]
         print(f"ffmpeg   {f['version']}", flush=True)
-        for key in ("missing_filters", "missing_encoders", "missing_decoders", "missing_demuxers", "missing_xfade",
+        for key in ("missing_filters", "missing_encoders", "missing_decoders", "missing_demuxers", "missing_muxers",
+                    "missing_xfade",
                     "gpl_flags", "missing_flags"):
             if f[key]:
                 self.problem(f"ffmpeg {key}: {f[key]}")

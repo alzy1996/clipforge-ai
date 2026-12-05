@@ -38,7 +38,7 @@ APP_JOB_OPTIONS = {"stop_before": "render", "proxies": True}
 #: The newest editor project model version the engine stores (docs/05 §7.4, §8.2;
 #: app/src/editor/model/types.ts). Saves of any version 1 … PROJECT_VERSION are kept as given (the app
 #: upgrades older ones when it opens them); a newer one is refused, so an older app never strips it.
-PROJECT_VERSION = 4
+PROJECT_VERSION = 5
 #: Most bytes of project + history JSON one save may hold, so the project.get reply line stays under the
 #: protocol's 1 MiB (docs/05 §7.4).
 PROJECT_MAX_BYTES = 900_000
@@ -178,10 +178,9 @@ class Core:
             self.store.run("UPDATE stage_runs SET status='cancelled' WHERE job_id=? AND status='running'", (r["id"],))
         if rows:
             _log.info("marked %d job(s) interrupted", len(rows))
-        n = self.store.one("SELECT COUNT(*) AS n FROM timeline_exports WHERE status IN ('running','queued')")["n"]
+        from . import exporter
+        n = exporter.recover_interrupted(self.store)  # T6: also removes the .part each row names
         if n:
-            self.store.run("UPDATE timeline_exports SET status='failed', error_code='INTERRUPTED', updated_at=? "
-                           "WHERE status IN ('running','queued')", (utc_now(),))
             _log.info("marked %d montage export row(s) interrupted", n)
 
     def shutdown(self, timeout: float = 2.0) -> None:
@@ -889,6 +888,9 @@ class Core:
         if old and old["size_bytes"] == st.st_size and old["mtime_ns"] == st.st_mtime_ns:
             row = assets.row_out(old, self.paths.cache)
             if not row["missing"]:
+                if row["kind"] == "audio" and row["beats"] is None:  # imported before T6: beats once now
+                    assets.backfill_beats(old, self.paths.cache, CancelToken())
+                    row = assets.row_out(old, self.paths.cache)
                 return {"asset": row, "existing": True}
         asset_id = old["id"] if old else new_id("a_")
         token = CancelToken()

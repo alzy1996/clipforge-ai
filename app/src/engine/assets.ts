@@ -25,6 +25,9 @@ export function assetInfoOf(r: AssetRow): AssetInfo {
     missing: r.missing === true,
   };
   if (r.kind === "video") out.hasAudio = r.has_audio === true;
+  // T6: a song's beats (beats.py at import, package B), seconds into the file; kept when given.
+  const beats = (r as { beats?: unknown }).beats;
+  if (r.kind === "audio" && Array.isArray(beats)) out.beats = beats.filter(finite);
   return out;
 }
 

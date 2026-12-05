@@ -71,7 +71,7 @@ const MEDIA_EVENTS = ["loadeddata", "canplay", "canplaythrough", "seeked", "wait
 
 const NO_VIEW: DeckView = { shown: null, loading: false, error: null };
 const sameView = (a: DeckView, b: DeckView) =>
-  a.shown === b.shown && a.loading === b.loading && a.error?.clipId === b.error?.clipId && a.error?.code === b.error?.code;
+  a.shown === b.shown && a.image === b.image && a.loading === b.loading && a.error?.clipId === b.error?.clipId && a.error?.code === b.error?.code;
 
 /** The real engine's video: two picture elements, the sound pool, the spinner and the error card. */
 export function LivePicture({ level }: { level: Level }) {
@@ -99,7 +99,7 @@ export function LivePicture({ level }: { level: Level }) {
     const els = videos.current;
     return stage.drawPlan(s.project, s.playhead, (l) => {
       const slot = d.layerSlots().find((x) => x.itemId === l.item);
-      return { video: slot ? videoOf(slot, els) : null, poster: posterOf(l.clip) };
+      return { video: slot ? videoOf(slot, els) : null, poster: slot?.image ?? posterOf(l.clip) };
     });
   });
 
@@ -118,8 +118,9 @@ export function LivePicture({ level }: { level: Level }) {
       // An imported file or SFX: the engine's copy from t0 0 (no clip.preview, no proxy queue).
       const src = ed().ctx.sources[clipId];
       if ((src !== undefined && src.kind !== "clip") || assetMedia(clipId)) {
-        if (src?.media === "image") return { state: "error", code: IMAGE_ASSET };
         const m = assetMedia(clipId);
+        // An imported image: drawn by the compositor from its PNG / JPEG copy (never on a video element).
+        if (src?.media === "image") return m?.proxy ? { state: "image", url: urlOf(m.proxy) } : { state: "error", code: IMAGE_ASSET };
         return m?.proxy ? { state: "ready", source: { url: urlOf(m.proxy), t0: 0 } } : { state: "error", code: NO_ASSET_PROXY };
       }
       asked.add(clipId);
@@ -270,6 +271,10 @@ export function LivePicture({ level }: { level: Level }) {
           aria-hidden="true"
         />
       ))}
+      {view.image && !gl.on ? (
+        // An imported image with the compositor off (no WebGL, CORS): shown as it is.
+        <img className="pv-video is-on" src={view.image} alt="" aria-hidden="true" />
+      ) : null}
       <canvas ref={canvas} className={cx("pv-gl", gl.on && "is-on")} aria-hidden="true" />
       <NoWebglChip show={gl.chip} />
       {Array.from({ length: POOL }, (_, i) => (

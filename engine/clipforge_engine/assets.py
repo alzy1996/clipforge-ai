@@ -5,6 +5,8 @@ asset.import {path}: ffprobe → one of three kinds, then the engine's own copie
   chain), plus wave.json and the sound's ebur128 integrated loudness when it has sound;
 - image → image.png (when the picture has alpha) or image.jpg, longest side ≤ 4,096 px;
 - audio → audio.m4a: 44.1 kHz stereo AAC 192 kb/s, plus wave.json (peak every 20 ms) and ebur128 I.
+  T6: an audio file also gets beats.json (beats.py: beat times in seconds into the file + BPM), detected
+  once here and sent on its asset.list row as `beats` / `bpm` (null for other kinds or when unknown).
 Only codecs and containers the shipped LGPL ffmpeg is smoke-checked for are accepted (tools/win/
 smoke_bundle.py): H.264 / HEVC / AV1 video; PNG / JPEG images; AAC, MP3, FLAC, PCM s16 / s24 / f32,
 Vorbis, Opus sound; in MP4 / MOV, MKV, MP3, WAV, FLAC, Ogg, or a single image. WebP stays out until the
@@ -31,6 +33,7 @@ from typing import Any
 
 import numpy as np
 
+from . import beats as beats_mod
 from . import encoders, log, media
 from .errors import EngineError
 from .procs import CancelToken
@@ -208,7 +211,36 @@ def row_out(r: dict[str, Any], cache: Path) -> dict[str, Any]:
             "fps_num": r["fps_num"], "fps_den": r["fps_den"], "has_audio": bool(r["has_audio"]), "lufs": r["lufs"],
             "proxy_path": str(proxy) if proxy.is_file() else None,
             "wave_path": str(wave) if wave.is_file() else None,
-            "missing": gone or not proxy.is_file(), "created_at": r["created_at"]}
+            "missing": gone or not proxy.is_file(), "created_at": r["created_at"], **beats_of(r, d)}
+
+
+def beats_of(r: dict[str, Any], d: Path) -> dict[str, Any]:
+    """{"beats": [s, …] | None, "bpm": float | None}: the cached beats of a song (None when not known)."""
+    got = beats_mod.read(d) if r["kind"] == "audio" else None
+    return {"beats": got["beats"], "bpm": got["bpm"]} if got else {"beats": None, "bpm": None}
+
+
+def detect_beats(src: str, a_index: int, out_dir: Path, token: CancelToken) -> bool:
+    """Decode the song (mono 22,050 Hz), detect its beats and cache them as beats.json in out_dir. A decode
+    failure only leaves the song without beats (False); a cancel still stops the import."""
+    try:
+        y = beats_mod.decode(src, a_index, token)
+    except EngineError as e:
+        _log.warning("beats: decode failed for %s: %s", src, e.detail or e.code)
+        return False
+    token.check()
+    beats_mod.write(out_dir, beats_mod.detect(y))
+    return True
+
+
+def backfill_beats(r: dict[str, Any], cache: Path, token: CancelToken) -> bool:
+    """A song imported before T6 (no beats.json): probe the user's file again and detect its beats."""
+    if r["kind"] != "audio" or not Path(r["path"]).is_file():
+        return False
+    info = classify(media.ffprobe_json(r["path"], token))
+    if info["kind"] != "audio" or info["a_index"] is None:
+        return False
+    return detect_beats(r["path"], info["a_index"], folder(cache, r["id"]), token)
 
 
 def build(src: str, cache: Path, asset_id: str, paths, rcfg: dict[str, Any], token: CancelToken) -> dict[str, Any]:
@@ -237,6 +269,8 @@ def build(src: str, cache: Path, asset_id: str, paths, rcfg: dict[str, Any], tok
                                                       "peaks": peaks(pcm, int(WAVE_RATE * WAVE_STEP_S))})
                 if kind == "audio" and pcm.size:
                     duration = pcm.size / WAVE_RATE  # what decodes, not the header's guess (VBR MP3s)
+            if kind == "audio":
+                detect_beats(src, info["a_index"], tmp, token)
         token.check()
         if d.exists():
             shutil.rmtree(d, ignore_errors=True)

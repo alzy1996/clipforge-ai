@@ -83,8 +83,15 @@ export interface DeckSource {
   gameUrl?: string;
 }
 
-/** Where a clip's proxy stands. */
-export type SourceState = { state: "ready"; source: DeckSource } | { state: "loading" } | { state: "error"; code: string };
+/**
+ * Where a clip's proxy stands. T6: "image" = an imported image (its PNG / JPEG copy at `url`): no
+ * video element can show it, so it is never loaded on one; the compositor draws it as a texture.
+ */
+export type SourceState =
+  | { state: "ready"; source: DeckSource }
+  | { state: "loading" }
+  | { state: "error"; code: string }
+  | { state: "image"; url: string };
 
 /** What the deck plays: the store's project, clock and the preview's master volume. */
 export interface DeckInput {
@@ -113,6 +120,8 @@ export interface DeckView {
   loading: boolean;
   /** The picture's clip cannot be played. */
   error: { clipId: string; code: string } | null;
+  /** T6: the picture is an imported image: its URL (drawn by the compositor, or as an <img>). */
+  image?: string;
 }
 
 /** A layer drawn at the last sync and the video element holding it (for the compositor). */
@@ -125,6 +134,8 @@ export interface LayerSlot {
   ready: boolean;
   /** VOD second the layer shows (the element's time is this minus the proxy's t0). */
   srcTime: number;
+  /** T6: an imported image's URL (no element: the compositor uploads it as a texture). */
+  image?: string;
 }
 
 /** What the deck drives and asks: the media elements, proxy sources and the store's clock hold. */
@@ -311,8 +322,10 @@ export class PreviewDeck {
 
     // The picture.
     let target: number | null = null;
+    let picImage: string | undefined;
     if (pic && picSt) {
-      if (picSt.state === "loading") loading = true;
+      if (picSt.state === "image") picImage = picSt.url;
+      else if (picSt.state === "loading") loading = true;
       else if (picSt.state === "error") error = { clipId: pic.item.clipId, code: picSt.code };
       else {
         const still = pic.item.kind === "still";
@@ -335,7 +348,7 @@ export class PreviewDeck {
         }
       }
     }
-    if (pic) slotsNow.push({ itemId: pic.item.id, clipId: pic.item.clipId, slot: target, ready: false, srcTime: pic.srcTime });
+    if (pic) slotsNow.push({ itemId: pic.item.id, clipId: pic.item.clipId, slot: target, ready: false, srcTime: pic.srcTime, ...(picImage ? { image: picImage } : {}) });
 
     // A transition's other layer, on another element, in step with the picture.
     let layerWait = false;
@@ -349,6 +362,10 @@ export class PreviewDeck {
         continue;
       }
       if (st.state === "error") continue;
+      if (st.state === "image") {
+        entry.image = st.url;
+        continue;
+      }
       const lstill = l.item.kind === "still";
       const at = pausedFor(l.item.id, l.srcTime, st.source.t0);
       const want = lstill ? at : l.srcTime - st.source.t0;
@@ -395,7 +412,7 @@ export class PreviewDeck {
         soundWait = true;
         continue;
       }
-      if (st.state === "error") continue;
+      if (st.state === "error" || st.state === "image") continue;
       const want = s.srcTime - st.source.t0;
       this.load(slot, st.source.url, want + half);
       if (slot.failed) continue;
@@ -455,9 +472,9 @@ export class PreviewDeck {
     else if (this.shown !== null && this.video[this.shown].url === null) this.shown = null;
     else if (this.shown !== null && !runOn && this.video[this.shown].url !== this.video[target].url) this.shown = null;
     const settled = target !== null && this.shown === target && this.canShow(this.video[target], false);
-    for (const l of slotsNow) l.ready = l.slot !== null && this.canShow(this.video[l.slot], false);
+    for (const l of slotsNow) l.ready = l.image !== undefined || (l.slot !== null && this.canShow(this.video[l.slot], false));
     this.slotsNow = slotsNow;
-    return { shown: this.shown, loading: (!!pic && !error && !settled) || held, error };
+    return { shown: this.shown, loading: (!!pic && !error && !settled && !picImage) || held, error, ...(picImage ? { image: picImage } : {}) };
   }
 
   /**

@@ -1,7 +1,7 @@
 /**
  * Saved projects from older versions (docs/05 §8.2 "Saving and migration"): `upgradeProject` runs
  * before `validate` (build.ts validateProject), so every saved project and every saved undo step is
- * read as the current version. One version per phase: v2 is T3, v3 is T4, v4 is T5.
+ * read as the current version. One version per phase: v2 is T3, v3 is T4, v4 is T5, v5 is T6.
  */
 import { rateOf } from "./time";
 import { PROJECT_VERSION, type Ctx } from "./types";
@@ -16,13 +16,14 @@ const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "obj
  * field (tf, kf, ramp, crop, colour, stills, stickers, the fx track, fit9x16) is optional and absent
  * means what T3 did, so a v2 project opens identical apart from `v`. v3 → v4 (docs/05 §9.2): likewise
  * nothing to add: origin, fades, volume lines and duck are optional (absent = a clip's sound, no fades,
- * 0 dB, not ducked: what T4 did). Anything that is not a versioned object is passed on unchanged for
+ * 0 dB, not ducked: what T4 did). v4 → v5 (docs/05 §9.3): nothing to add: `montage` is optional (absent
+ * = not built by Auto Montage). Anything that is not a versioned object is passed on unchanged for
  * `validate` to refuse.
  */
 export function upgradeProject(raw: unknown, ctx: Ctx): unknown | null {
   if (!isRecord(raw) || typeof raw.v !== "number" || !Number.isInteger(raw.v)) return raw;
   if (raw.v > PROJECT_VERSION) return null;
-  if (raw.v === 2 || raw.v === 3) return { ...raw, v: PROJECT_VERSION };
+  if (raw.v === 2 || raw.v === 3 || raw.v === 4) return { ...raw, v: PROJECT_VERSION };
   if (raw.v !== 1) return raw;
   const fps = typeof raw.fps === "number" && Number.isFinite(raw.fps) ? raw.fps : 0;
   const vod = ctx.vod;

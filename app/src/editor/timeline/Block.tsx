@@ -13,6 +13,8 @@
  * square) at each top corner that slides in with its fade, and its volume line with points
  * (audioHit.ts holds the geometry and the hit priority Timeline.tsx uses). An imported file or SFX
  * gone from disk is drawn red with "File missing" (kept on the timeline, silent / black on export).
+ *
+ * T6: a song with known beats shows them as ticks along its bottom (beatTicks.ts).
  */
 import type { LucideIcon } from "lucide-react";
 import { Diamond, Image as ImageIcon, Music, Snowflake, Type, VolumeX, WandSparkles } from "lucide-react";
@@ -31,6 +33,8 @@ import { BAR_PITCH_PX, MAX_BARS, fakeBars, sampleWave, useWave, waveSpan } from 
 import { AUDIO_PARTS_MIN_PX, FADE_HANDLE_PX, fadeHandles, volPolyline, xOfLocal, yOfDb, type AudioGeom } from "./audioHit";
 import { LANE_H } from "./geometry";
 import type { AudioItem } from "../model/types";
+import { beatTicks } from "./beatTicks";
+import "../montage.css";
 
 function I({ as: C, size }: { as: LucideIcon; size: number }) {
   return <C size={size} strokeWidth={1.75} aria-hidden="true" focusable="false" />;
@@ -122,6 +126,29 @@ function AudioParts({ item, fps, zoom, left, width, locked }: { item: AudioItem;
         </>
       ) : null}
     </>
+  );
+}
+
+/**
+ * T6: an imported song's beats as ticks along the block's bottom (AssetInfo.beats; none known: none
+ * drawn). Reads only its own asset's beats from the store, so the memoized block stays put.
+ */
+function BeatTicks({ item, fps, zoom, left, width }: { item: AudioItem; fps: number; zoom: number; left: number; width: number }) {
+  const beats = useEditor((s) => (item.origin === "file" ? s.ctx.assets?.[item.clipId]?.beats : undefined));
+  const startPx = (item.start / fps) * zoom;
+  const xs = useMemo(
+    () => beatTicks(beats, { srcInS: item.srcIn, durS: item.dur / fps, zoom, inset: left - startPx, width }),
+    [beats, item.srcIn, item.dur, fps, zoom, left, startPx, width],
+  );
+  if (!xs.length) return null;
+  return (
+    <span className="tl-beats" aria-hidden="true">
+      <svg width={width} height={8} viewBox={`0 0 ${width} 8`}>
+        {xs.map((x) => (
+          <line key={x} x1={x + 0.5} x2={x + 0.5} y1={2} y2={8} />
+        ))}
+      </svg>
+    </span>
   );
 }
 
@@ -332,6 +359,7 @@ export const Block = memo(function Block({ item, fps, zoom, name: rawName, thumb
     return (
       <div {...common}>
         <AudioParts item={item} fps={fps} zoom={zoom} left={left} width={width} locked={locked} />
+        {item.origin === "file" && !missing ? <BeatTicks item={item} fps={fps} zoom={zoom} left={left} width={width} /> : null}
         {missing ? (
           <span className="ed-wave tl-wave-box">
             <i className="tl-flat" aria-hidden="true" />

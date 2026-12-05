@@ -282,7 +282,7 @@ describe("MockTransport project.get / project.save (docs/05 §7.4)", () => {
     const ok = project(job);
     const bad = (arg: string) => ({ code: "BAD_ARGS", key: "err.bad_args", params: { arg } });
     const cases: [unknown, unknown, string][] = [
-      [{ ...ok, v: 5 }, undefined, "project"],
+      [{ ...ok, v: 6 }, undefined, "project"],
       [{ ...ok, v: "1" }, undefined, "project"],
       [{ ...ok, v: 1.5 }, undefined, "project"],
       [{ ...ok, v: 0 }, undefined, "project"],

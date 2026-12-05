@@ -7,11 +7,12 @@
  * Project v3 (T4, docs/05 §9.1): transforms, keyframes, speed ramps, stills, stickers, effects, crop, colour.
  * Project v4 (T5, docs/05 §9.2): imported files and SFX as sources (`origin`), audio fades, volume
  * lines and ducking (model/audio.ts).
+ * Project v5 (T6, docs/05 §9.3): `montage`, what Auto Montage built the timeline with (model/autoMontage.ts).
  * Every operation in ops.ts is a pure function (project, ctx, …) → project that returns the same
  * object when it cannot apply, so the caller adds no undo step for it.
  */
 
-export const PROJECT_VERSION = 4 as const;
+export const PROJECT_VERSION = 5 as const;
 
 /** Shortest item, in frames (0.2 s at 30 fps). Split needs this much on both sides. */
 export const MIN_ITEM_FRAMES = 6;
@@ -407,6 +408,26 @@ export interface Project {
   nextId: number;
   /** v3: how 9:16 is filled; absent = "crop". */
   fit9x16?: Fit916;
+  /** v5: set by Auto Montage (model/autoMontage.ts); absent = built by hand / first open. */
+  montage?: MontageInfo;
+}
+
+/** Auto Montage's pace (docs/05 §9.3): Calm keeps each kept span, Fast cuts to the moment's window. */
+export type MontagePace = "calm" | "fast";
+/** Auto Montage's length: every kept clip, or clips in score order until the song is filled. */
+export type MontageLength = "all" | "fit";
+
+/** What Auto Montage built the timeline with (v5), for the options sheet and the song note. */
+export interface MontageInfo {
+  pace: MontagePace;
+  length: MontageLength;
+  /** The song (asset id) on AUDIO 2, or null (None). */
+  music: string | null;
+  /**
+   * The timeline frame the song ends at when it is shorter than the montage ("The song ends at m:ss;
+   * the rest plays with game sound"); null when the song covers it or there is none.
+   */
+  songEnd: number | null;
 }
 
 /** A scanned clip's kind (clips.list). */
@@ -530,6 +551,8 @@ export interface AssetInfo {
   /** SFX: its catalog kind ("whoosh", "hit", "riser", "boom") and variant (1 … 3). */
   sfxKind?: string;
   variant?: number;
+  /** T6: an imported song's beats, seconds into the file (beats.py at import); absent = none known. */
+  beats?: number[];
 }
 
 export const DEFAULT_TEXT_STYLE: TextStyle = {

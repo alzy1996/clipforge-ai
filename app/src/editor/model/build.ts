@@ -39,6 +39,7 @@ import {
   VOLUME_MAX,
   type ClipKind,
   type Ctx,
+  type MontageInfo,
   type Item,
   type MediaItem,
   type AudioItem,
@@ -383,6 +384,16 @@ function separate(items: Item[], tracks: Track[]): Item[] {
   });
 }
 
+/** A saved v5 `montage` record, or undefined when absent or broken (only that field is dropped). */
+function readMontage(raw: unknown): MontageInfo | undefined {
+  if (!isRecord(raw)) return undefined;
+  const { pace, length, music, songEnd } = raw;
+  if ((pace !== "calm" && pace !== "fast") || (length !== "all" && length !== "fit")) return undefined;
+  if (music !== null && (typeof music !== "string" || !music)) return undefined;
+  if (songEnd !== null && !(isNum(songEnd) && Number.isInteger(songEnd) && songEnd >= 0)) return undefined;
+  return { pace, length, music, songEnd };
+}
+
 function validate(x: unknown, ctx: Ctx): Project | null {
   if (!isRecord(x) || x.v !== PROJECT_VERSION) return null;
   const { jobId, vodId, fps: rawFps, aspect } = x;
@@ -445,7 +456,8 @@ function validate(x: unknown, ctx: Ctx): Project | null {
     nextId,
     ...(x.fit9x16 === "crop" || x.fit9x16 === "blurFit" ? { fit9x16: x.fit9x16 } : {}),
   });
-  return settle(project, ctx).project;
+  const montage = readMontage(x.montage);
+  return settle(montage ? { ...project, montage } : project, ctx).project;
 }
 
 /**

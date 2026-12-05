@@ -107,13 +107,17 @@ def run_batch(core: "Core", batch: dict[str, Any], token: CancelToken) -> None:
         emit("export.failed", {"batch_id": bid, **EngineError("INTERNAL", detail=repr(e)).to_dict()})
 
 
-# --- the montage (docs/05 §8.8 `export.timeline`) ------------------------------------------------------
-#: Share of the batch's progress bar the sound takes (mixed once for every format).
-AUDIO_SHARE = 0.08
-#: Share of each format's slice the QC decode takes.
-QC_SHARE = 0.1
+# --- the montage (docs/05 §8.8 `export.timeline`, T6 §9.3 "Whole-montage export") -------------------
 #: Progress events at most this often (s), besides stage changes.
 PROGRESS_EVERY_S = 0.5
+#: A format whose file fails QC is rendered once more in the same run (docs/05 §9.3).
+QC_ATTEMPTS = 2
+
+
+def progress_units(frames: int, formats: int, chunked: list[bool]) -> int:
+    """Frames of work in a batch (docs/05 §9.3 "Progress"): the sound once, then per format its
+    video, its stitch (only when it is chunked) and its QC decode, each counted in montage frames."""
+    return frames * (1 + sum(3 if c else 2 for c in chunked[:formats]))
 
 
 def montage_estimate_mb(plan: dict[str, Any], rcfg: dict[str, Any]) -> int:
@@ -177,8 +181,11 @@ def part_is_cfr(vod_path: str, part: timeline.Part, num: int, den: int, token: C
 
 
 def run_timeline_batch(core: "Core", batch: dict[str, Any], token: CancelToken) -> None:
-    """One montage batch (docs/05 §8.8 "Work per batch"): the sound once, then one ffmpeg run per
-    format, then the QC. Never raises: the outcome goes out as `export.timeline.*` events."""
+    """One montage batch (docs/05 §8.8 "Work per batch", §9.3 "Whole-montage export"): the sound
+    once, then per format its video (one ffmpeg run when the montage is one chunk; else each chunk to
+    MPEG-TS, joined by the concat demuxer with ``-c copy`` and muxed with audio.m4a to MP4
+    +faststart), then the QC; a format that fails QC is rendered once more. Never raises: the outcome
+    goes out as `export.timeline.*` events. Progress = frames done / frames of work over all of it."""
     import json
     import os
     import time
@@ -193,17 +200,28 @@ def run_timeline_batch(core: "Core", batch: dict[str, Any], token: CancelToken) 
     gfxs: dict[str, dict[str, Any]] = batch["gfx"]
     stage = core.stages.get(batch["stage_id"])
     batch["status"] = "running"
-    per_fmt = (1.0 - AUDIO_SHARE) / len(formats)
-    state: dict[str, Any] = {"done": 0, "ok": 0, "failed": 0, "last": 0.0, "ts_parts": 0}
+    cat = core_catalog()
+    # the same chunks check_plan measured the decoder cap on (limits.timeline_max_inputs, per chunk)
+    max_in = int(cat.get("limits", {}).get("timeline_max_inputs", 48))
+    chunks = {f: timeline.plan_chunks(plans[f], max_inputs=max_in) for f in formats}
+    frames_all = plans[formats[0]]["frames"]
+    total = progress_units(frames_all, len(formats), [len(chunks[f]) > 1 for f in formats])
+    state: dict[str, Any] = {"done": 0, "ok": 0, "failed": 0, "last": 0.0, "ts_parts": 0, "units": 0,
+                             "overall": 0.0}
 
-    def progress(fmt: str | None, stage_name: str, file_pct: float, overall: float, force: bool = False) -> None:
+    def progress(fmt: str | None, stage_name: str, file_pct: float, units: int, force: bool = False,
+                 **extra: Any) -> None:
+        """`units` = frames of work done so far in the batch; the bar never moves back (a re-render)."""
+        overall = max(state["overall"], min(1.0, units / total))
+        state["overall"] = overall
         now = time.monotonic()
         if not force and now - state["last"] < PROGRESS_EVERY_S:
             return
         state["last"] = now
         emit("export.timeline.progress", {"batch_id": bid, "format": fmt, "stage": stage_name,
                                           "files_done": state["done"], "files_total": len(formats),
-                                          "file_pct": round(file_pct, 1), "overall_pct": round(100.0 * overall, 1)})
+                                          "file_pct": round(file_pct, 1), "overall_pct": round(100.0 * overall, 1),
+                                          **extra})
 
     def set_row(fmt: str, **cols: Any) -> None:
         keys = ", ".join(f"{k}=?" for k in cols)
@@ -219,13 +237,16 @@ def run_timeline_batch(core: "Core", batch: dict[str, Any], token: CancelToken) 
         a = rcfg["audio"]
         vod_path = ctx.vod["path"]
         out_dir.mkdir(parents=True, exist_ok=True)
-        hardware.check_disk(out_dir, sum(montage_estimate_mb(plans[f], rcfg) for f in formats))
+        need = sum(montage_estimate_mb(plans[f], rcfg) for f in formats)
+        hardware.check_disk(out_dir, need)
         work = stage.dir / "work"
         work.mkdir(parents=True, exist_ok=True)
-        cat = core_catalog()
+        if any(len(chunks[f]) > 1 for f in formats):
+            # the chunks of one format sit in the stage until they are joined
+            hardware.check_disk(work, max(montage_estimate_mb(plans[f], rcfg) for f in formats))
 
         # 1. The sound, once.
-        progress(None, "audio", 0.0, 0.0, force=True)
+        progress(None, "audio", 0.0, 0, force=True)
         aplan = render.audio_plan(ctx)
         # T5: imported files and SFX ({id: audio file}); Core.asset_paths comes with package B's assets.
         asset_ids = sorted({x["clip"] for x in plans[formats[0]]["audio"] if x.get("origin")})
@@ -233,32 +254,39 @@ def run_timeline_batch(core: "Core", batch: dict[str, Any], token: CancelToken) 
         assets = resolve(asset_ids) if (asset_ids and callable(resolve)) else None
         audio = mixer.make_audio(plans[formats[0]], vod_path, aplan["inputs"] if aplan else None, a, work, token,
                                  assets=assets)
-        progress(None, "audio", 100.0, AUDIO_SHARE, force=True)
+        state["units"] = frames_all
+        progress(None, "audio", 100.0, state["units"], force=True)
         enc = encoders.choose(core.paths, rcfg, token)
         game = render.game_slug(ctx.profile)
         major = media.ffmpeg_major()
         cfr_cache: dict[tuple[int, int], bool] = {}
-
         gop_s = float(dict(ctx.vod).get("keyframe_gap_s") or 0.0)
 
-        def cfr(part: timeline.Part) -> bool:
-            key = (part.start_frame, part.last_frame)
-            if key not in cfr_cache:
-                cfr_cache[key] = part_is_cfr(vod_path, part, num, den, token, gop_s)
-            return cfr_cache[key]
+        def ffmpeg_head() -> list[str]:
+            return [media.find_tool("ffmpeg"), "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:1",
+                    "-stats_period", "0.5", "-y"]
 
-        # 2. + 3. Video per format, then its QC.
-        for idx, fmt in enumerate(formats):
-            token.check()
-            plan, gfx = plans[fmt], gfxs[fmt]
-            num, den = plan["rate"]["num"], plan["rate"]["den"]
-            frames = plan["frames"]
-            base = AUDIO_SHARE + idx * per_fmt
-            set_row(fmt, status="running", encoder=enc)
-            progress(fmt, "video", 0.0, base, force=True)
+        def run(args: list[str], step: str, fmt: str, on_frame: Any, dst: Path) -> None:
+            """One streamed ffmpeg into `dst` (a .part); FFMPEG_FAILED when it fails or writes nothing."""
+            def on_progress(block: dict[str, str]) -> None:
+                try:
+                    f = int(block.get("frame", "0"))
+                except ValueError:
+                    return
+                on_frame(f)
+            r = token.stream(args, on_progress, timeout=6 * 3600, cwd=str(work))
+            if r.returncode != 0 or not dst.exists():
+                raise EngineError("FFMPEG_FAILED", {"step": step, "format": fmt}, detail=r.stderr[-1500:])
+
+        def video_graph(plan: dict[str, Any], gfx: dict[str, Any], fmt: str, tag: str, num: int, den: int):
+            def cfr(part: timeline.Part) -> bool:
+                key = (part.start_frame, part.last_frame)
+                if key not in cfr_cache:
+                    cfr_cache[key] = part_is_cfr(vod_path, part, num, den, token, gop_s)
+                return cfr_cache[key]
             gfx_list = None
             if not timeline.gfx_is_blank(gfx):
-                gfx_list = stage.dir / f"gfx_{fmt}.ffconcat"
+                gfx_list = stage.dir / f"gfx_{fmt}{tag}.ffconcat"
                 gfx_list.write_text(timeline.ffconcat(gfx), encoding="utf-8")
             sharpen = rcfg["vertical"].get("sharpen") if fmt == "9x16" else None
             vid_ids = sorted(timeline.layer_assets(plan))
@@ -266,52 +294,116 @@ def run_timeline_batch(core: "Core", batch: dict[str, Any], token: CancelToken) 
             vg = timeline.build_video(plan, catalog=cat, vod_path=vod_path,
                                       gfx_list=str(gfx_list) if gfx_list else None, sharpen=sharpen, cfr=cfr,
                                       stage_dir=stage.dir, asset_files=vfiles)
-            state["ts_parts"] += vg.timestamp_parts
-            script = timeline.write_script(work / f"graph_{fmt}.txt", vg.graph)
+            script = timeline.write_script(work / f"graph_{fmt}{tag}.txt", vg.graph)
+            inputs: list[str] = []
+            for inp in vg.inputs:
+                inputs += inp
+            return vg, inputs, media.filter_script_args(script, major)
+
+        def render_format(fmt: str, dst: Path, base: int) -> int:
+            """Write `dst`'s .part (part_path) and return the parts that used the timestamp chain.
+            `base` = units done before this format."""
+            plan, gfx = plans[fmt], gfxs[fmt]
+            num, den = plan["rate"]["num"], plan["rate"]["den"]
+            frames = plan["frames"]
+            cks = chunks[fmt]
+            vlen = frames * (2 if len(cks) > 1 else 1)        # encode (+ stitch) units of this format
+            bps = encoders.bitrate_bps(plan["out"]["w"], plan["out"]["h"], num / den, rcfg["bitrate_mbps"])
+            venc = [*encoders.video_args(enc, bps, num / den, rcfg), "-fps_mode", "cfr", "-r", f"{num}/{den}"]
+            assert part_path is not None
+
+            def at(done: int, **extra: Any) -> None:
+                done = min(done, vlen)
+                progress(fmt, "video", 100.0 * done / vlen, base + done, **extra)
+
+            if len(cks) == 1:
+                vg, inputs, script = video_graph(plan, gfx, fmt, "", num, den)
+                args = [*ffmpeg_head(), *inputs, "-i", str(work / "audio.m4a"), *script,
+                        "-map", "[vout]", "-map", f"{vg.n_inputs}:a:0", *venc, "-frames:v", str(frames),
+                        "-c:a", "copy", "-movflags", "+faststart", "-f", "mp4", str(part_path)]
+                _log.info("montage %s %s: %d inputs, %d frames, %s -> %s", bid, fmt, vg.n_inputs, frames, enc, dst.name)
+                run(args, "montage_video", fmt, lambda f: at(f), part_path)
+                return vg.timestamp_parts
+            # Chunks to MPEG-TS (each from an IDR: its own encode), then one stitch.
+            ts_parts = 0
+            names: list[str] = []
+            for i, c in enumerate(cks):
+                token.check()
+                sub, sg = timeline.sub_plan(plan, c.f0, c.f1), timeline.sub_gfx(gfx, c.f0, c.f1)
+                vg, inputs, script = video_graph(sub, sg, fmt, f"_{i:03d}", num, den)
+                ts_parts += vg.timestamp_parts
+                name = f"chunk_{fmt}_{i:03d}.ts"
+                tmp = work / (name + ".part")
+                args = [*ffmpeg_head(), *inputs, *script, "-map", "[vout]", *venc, "-frames:v", str(c.frames), "-an",
+                        "-output_ts_offset", f"{c.f0 * den / num:.9f}", "-f", "mpegts", str(tmp)]
+                _log.info("montage %s %s chunk %d/%d: frames %d-%d, %d items, %d inputs", bid, fmt, i + 1, len(cks),
+                          c.f0, c.f1, c.items, vg.n_inputs)
+                run(args, "montage_chunk", fmt, lambda f, c=c, i=i: at(c.f0 + f, chunk=i + 1, chunks=len(cks)), tmp)
+                os.replace(tmp, work / name)
+                names.append(name)
+                at(c.f1, chunk=i + 1, chunks=len(cks))
+            lst = work / f"chunks_{fmt}.ffconcat"
+            lst.write_text(timeline.chunk_list(names, [c.frames for c in cks], num, den), encoding="utf-8")
+            args = [*ffmpeg_head(), "-f", "concat", "-safe", "0", "-i", str(lst), "-i", str(work / "audio.m4a"),
+                    "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "-f", "mp4",
+                    str(part_path)]
+            try:
+                run(args, "montage_stitch", fmt, lambda f: at(frames + f), part_path)
+            finally:
+                for n in names:
+                    (work / n).unlink(missing_ok=True)
+            return ts_parts
+
+        # 2. + 3. Video per format, then its QC (and once more when the QC fails).
+        for fmt in formats:
+            token.check()
+            plan = plans[fmt]
+            num, den = plan["rate"]["num"], plan["rate"]["den"]
+            frames = plan["frames"]
+            vlen = frames * (2 if len(chunks[fmt]) > 1 else 1)
+            base = state["units"]
             dst = render.unique_path(out_dir, timeline.output_name(game, frames, num, den, fmt))
             part_path = dst.with_name(dst.stem + ".part")
-            bps = encoders.bitrate_bps(plan["out"]["w"], plan["out"]["h"], num / den, rcfg["bitrate_mbps"])
-            args = [media.find_tool("ffmpeg"), "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:1",
-                    "-stats_period", "0.5", "-y"]
-            for inp in vg.inputs:
-                args += inp
-            args += ["-i", str(work / "audio.m4a"), *media.filter_script_args(script, major),
-                     "-map", "[vout]", "-map", f"{vg.n_inputs}:a:0",
-                     *encoders.video_args(enc, bps, num / den, rcfg), "-fps_mode", "cfr", "-r", f"{num}/{den}",
-                     "-frames:v", str(frames), "-c:a", "copy", "-movflags", "+faststart", "-f", "mp4", str(part_path)]
-
-            def on_progress(block: dict[str, str], base: float = base, frames: int = frames, fmt: str = fmt) -> None:
-                try:
-                    f = int(block.get("frame", "0"))
-                except ValueError:
-                    return
-                pct = min(1.0, f / frames)
-                progress(fmt, "video", 100.0 * pct, base + per_fmt * (1 - QC_SHARE) * pct)
-
-            _log.info("montage %s %s: %d inputs, %d frames, %s → %s", bid, fmt, vg.n_inputs, frames, enc, dst.name)
+            # The row names its .part while it renders: an engine that dies leaves it for the restart to remove.
+            set_row(fmt, status="running", encoder=enc, path=str(part_path))
+            progress(fmt, "video", 0.0, base, force=True)
+            q: dict[str, Any] = {}
+            first_fail: dict[str, Any] | None = None
             try:
-                r = token.stream(args, on_progress, timeout=6 * 3600, cwd=str(work))
-                if r.returncode != 0 or not part_path.exists():
-                    raise EngineError("FFMPEG_FAILED", {"step": "montage_video", "format": fmt},
-                                      detail=r.stderr[-1500:])
-                os.replace(part_path, dst)
+                for attempt in range(1, QC_ATTEMPTS + 1):
+                    ts_parts = render_format(fmt, dst, base)
+                    os.replace(part_path, dst)
+                    progress(fmt, "qc", 0.0, base + vlen, force=True)
+                    q = montage_qc(dst, token, frames, num, den, a, bool(audio.get("silent")))
+                    q["timestamp_parts"] = ts_parts
+                    q["chunks"] = len(chunks[fmt])
+                    q["attempts"] = attempt
+                    if q["pass"] or attempt == QC_ATTEMPTS:
+                        break
+                    first_fail = {k: q.get(k) for k in ("frames", "lufs", "true_peak_db", "decode_errors")}
+                    first_fail["what"] = _qc_what(q)
+                    _log.warning("montage QC failed %s (%s): rendering it once more", dst.name, first_fail["what"])
+                    dst.unlink(missing_ok=True)
+                    progress(fmt, "video", 0.0, base, force=True)
             except EngineError as e:
                 _log.error("montage %s %s failed: %s", bid, fmt, e.detail[-600:])
-                set_row(fmt, status="failed", error_code=e.code)
+                set_row(fmt, status="failed", error_code=e.code, path=None)
                 state["done"] += 1
                 state["failed"] += 1
+                state["units"] = base + vlen + frames
                 emit("export.timeline.file", {"batch_id": bid, "format": fmt, "path": None, "frames": None,
                                               "duration_s": None, "lufs": None, "true_peak_db": None,
                                               "qc_pass": False, "encoder": enc, "size_bytes": None,
                                               "error": e.to_dict()})
                 continue
             finally:
-                if part_path.exists():
+                if part_path is not None and part_path.exists():
                     part_path.unlink()
                 part_path = None
-            progress(fmt, "qc", 0.0, base + per_fmt * (1 - QC_SHARE), force=True)
-            q = montage_qc(dst, token, frames, num, den, a, bool(audio.get("silent")))
-            q["timestamp_parts"] = vg.timestamp_parts
+            state["ts_parts"] += q["timestamp_parts"]
+            q["rerendered"] = first_fail is not None
+            if first_fail is not None:
+                q["first_qc"] = first_fail
             q["audio"] = {k: audio.get(k) for k in ("gain", "i", "tp", "silent")}
             size = dst.stat().st_size
             err = None if q["pass"] else EngineError("QC_FAILED", {"what": _qc_what(q)}).to_dict()
@@ -322,28 +414,62 @@ def run_timeline_batch(core: "Core", batch: dict[str, Any], token: CancelToken) 
                 _log.warning("montage QC FAILED %s: %s", dst.name, q)
             state["done"] += 1
             state["ok" if q["pass"] else "failed"] += 1
+            state["units"] = base + vlen + frames
             ev = {"batch_id": bid, "format": fmt, "path": str(dst), "frames": q["frames"],
                   "duration_s": q["duration_s"], "lufs": q["lufs"], "true_peak_db": q["true_peak_db"],
-                  "qc_pass": q["pass"], "encoder": enc, "size_bytes": size, "error": err}
+                  "qc_pass": q["pass"], "encoder": enc, "size_bytes": size, "error": err,
+                  "rerendered": q["rerendered"]}
             emit("export.timeline.file", ev)
-            progress(fmt, "qc", 100.0, base + per_fmt, force=True)
+            progress(fmt, "qc", 100.0, state["units"], force=True)
         core._end_timeline(batch, "done", None)
         emit("export.timeline.done", {"batch_id": bid, "out_dir": str(out_dir), "files_ok": state["ok"],
                                       "files_failed": state["failed"], "timestamp_parts": state["ts_parts"]})
-        _log.info("montage %s done: %d ok, %d failed → %s", bid, state["ok"], state["failed"], out_dir)
+        _log.info("montage %s done: %d ok, %d failed -> %s", bid, state["ok"], state["failed"], out_dir)
     except Cancelled:
         if part_path is not None and part_path.exists():
             part_path.unlink()
+        _drop_part_paths(core, bid)
         core._end_timeline(batch, "cancelled", "CANCELLED")
         emit("export.timeline.failed", {"batch_id": bid, "code": "CANCELLED", "key": "err.cancelled", "params": {}})
     except EngineError as e:
         _log.error("montage %s failed: %s %s", bid, e, e.detail[-600:])
+        if part_path is not None and part_path.exists():
+            part_path.unlink()
+        _drop_part_paths(core, bid)
         core._end_timeline(batch, "failed", e.code)
         emit("export.timeline.failed", {"batch_id": bid, **e.to_dict()})
     except Exception as e:  # noqa: BLE001 — a bug must end as a visible failure
         _log.exception("montage %s crashed", bid)
+        if part_path is not None and part_path.exists():
+            part_path.unlink()
+        _drop_part_paths(core, bid)
         core._end_timeline(batch, "failed", "INTERNAL")
         emit("export.timeline.failed", {"batch_id": bid, **EngineError("INTERNAL", detail=repr(e)).to_dict()})
+
+
+def _drop_part_paths(core: "Core", batch_id: str) -> None:
+    """A batch that stops: its rows no longer name a .part (it is gone)."""
+    core.store.run("UPDATE timeline_exports SET path=NULL WHERE batch_id=? AND path LIKE '%.part'", (batch_id,))
+
+
+def recover_interrupted(store: Any) -> int:
+    """Engine start (docs/05 §8.8, §9.3): montage rows still queued or running belong to an engine that
+    died. Their .part file (named on the row while it rendered) is removed, and they become failed /
+    INTERRUPTED; chunks and the sound sat in the stage, which goes at start anyway. Returns the rows."""
+    from .util import utc_now
+    rows = store.all("SELECT id, path FROM timeline_exports WHERE status IN ('running','queued')")
+    for r in rows:
+        p = r["path"]
+        if p and str(p).endswith(".part"):
+            try:
+                Path(p).unlink(missing_ok=True)
+            except OSError as e:
+                _log.warning("could not remove %s: %s", p, e)
+    if rows:
+        store.run("UPDATE timeline_exports SET status='failed', error_code='INTERRUPTED', "
+                  "path=CASE WHEN path LIKE '%.part' THEN NULL ELSE path END, updated_at=? "
+                  "WHERE status IN ('running','queued')", (utc_now(),))
+    return len(rows)
 
 
 def core_catalog() -> dict[str, Any]:

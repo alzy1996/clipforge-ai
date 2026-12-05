@@ -366,6 +366,25 @@
                       "repeatfields", "sab", "signature", "smartblur", "spp", "stereo3d", "super2xsai",
                       "tinterlace", "uspp", "vaguedenoiser"]
   },
+  "montage": {
+    "_note": "T6 Auto Montage (docs/05 \u00a79.3): app/src/editor/model/autoMontage.ts reads this. Seconds; the app turns them into frames at the recording's exact rate. Never adds shake, flash, zoom punch, RGB split or a speed change.",
+    "order": "score",
+    "orders": ["score", "rank", "interleave"],
+    "default_pace": "calm",
+    "default_length": "all",
+    "paces": {
+      "calm": {"window": null},
+      "fast": {"window": {"before_s": 2.5, "after_s": 1.5}}
+    },
+    "beat_snap": {"reach_s": 0.5, "min_clip_s": 3.0, "min_after_anchor_s": 1.0},
+    "transition": {"kind": "fade", "every": 3, "dur_s": 0.5},
+    "fade_in_s": 0.5,
+    "fade_out_s": 1.0,
+    "title": {"track_n": 1, "start_s": 0.0, "dur_s": 3.0, "y_169": 0.33, "at916_y": 0.40, "in": "pop", "out": "fade",
+              "key": "editor.montage.title"},
+    "music": {"track_n": 2, "fade_out_s": 2.0, "loop": false},
+    "captions": true
+  },
   "limits": {
     "timeline_max_inputs": 48
   }
